@@ -3,13 +3,17 @@ name: Rust Slint Android CI
 on:
   push:
     branches: [ "main" ]
+    paths:
+      - "proto/**"
+      - "rust/**"
+      - ".github/workflows/proto-ci.yml"
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: android-${{ github.ref }}
+  group: rust-slint-android-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
