@@ -1,0 +1,22 @@
+//! Ядро «Нейрогрузчика»: модели, схема территории, маршрутизация, SQLite-хранилище.
+//! Не зависит от UI — используется Slint-приложением и тестируется отдельно.
+
+pub mod board;
+pub mod model;
+pub mod route;
+pub mod storage;
+pub mod territory;
+
+pub use board::{demo_rolls, validate_location, Board};
+pub use model::*;
+pub use route::{build_route, Route, RouteStop, StopCell, WalkGraph};
+pub use storage::Storage;
+pub use territory::seed_territory;
+
+/// Текущее время в секундах Unix.
+pub fn now_ts() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
