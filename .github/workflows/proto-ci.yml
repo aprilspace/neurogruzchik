@@ -75,6 +75,16 @@ jobs:
           fi
           cargo apk2 --version
 
+      - name: Generate CI signing keystore
+        run: |
+          set -euo pipefail
+          keytool -genkeypair -v -keystore "$RUNNER_TEMP/release.keystore" \
+            -alias neurogruzchik -keyalg RSA -keysize 2048 -validity 3650 \
+            -storepass neuropass -keypass neuropass \
+            -dname "CN=NeuroGruzchik CI, OU=Dev, O=NeuroGruzchik, L=Moscow, C=RU"
+          echo "CARGO_APK_RELEASE_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=neuropass" >> "$GITHUB_ENV"
+
       - name: Build prototype APK (arm64-v8a)
         working-directory: proto
         run: |
