@@ -6,6 +6,14 @@
 
 Написано на **Rust + Slint** (NativeActivity), без Kotlin/Java/JNI и без Gradle.
 Сборка — `cargo-apk2` на GitHub Actions, целевой ABI — **arm64-v8a**, Android 8.0+ (API 26+).
+Package ID: `com.aprilspace.neurogruzchik`.
+
+- **Ядро `neurocore`** (`core/`, без UI) — модели, схема территории, маршрутизация,
+  SQLite. Подключено к приложению как настоящая зависимость `neurocore = { path = "../core" }`.
+- **Приложение `neurogruzchik`** (`app/`) — Slint-интерфейс (`app/ui/app.slint`) +
+  контроллер (`app/src/lib.rs`), который вызывает ядро для всех операций.
+- **Прототип `proto/`** — отдельный минимальный пример Rust+Slint, сохранён
+  как доказательство сборки; в релизный APK он **не** входит.
 
 ## Возможности
 
@@ -47,7 +55,16 @@
 4. Разрешите установку из неизвестных источников и установите APK.
    Требуется устройство с **arm64-v8a** и Android 8.0+.
 
-APK подписан тестовым CI-ключом (генерируется при каждой сборке в GitHub Actions).
+### Подпись
+
+Релизный APK подписывается **постоянным** ключом NeuroGruzchik Release
+(PKCS12, RSA 2048, CN=NeuroGruzchik Release). Ключ хранится только в секретах
+GitHub Actions (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`) и
+локально у владельца; в репозиторий он не попадает. Благодаря постоянному ключу
+следующие версии можно устанавливать поверх предыдущих (обновление APK).
+
+Если секреты не настроены, workflow предупреждает и собирает APK временным
+ключом — такой APK не предназначен для обновлений.
 
 ## Сборка
 
@@ -58,9 +75,16 @@ Workflow `.github/workflows/android-app.yml` запускается на push в
 
 1. JDK 17, Android SDK (platform 35, build-tools 35.0.0, NDK 30.0.16248370);
 2. Rust stable + цель `aarch64-linux-android`, `cargo-apk2`;
-3. `cargo test --release` в `core`;
-4. `cargo apk2 build --target aarch64-linux-android --lib --release` в `app`;
-5. проверка `aapt2`/`apksigner`, артефакт и GitHub Release `v1.0.0`.
+3. подготовка постоянного ключа подписи из секретов;
+4. `cargo test --release` в `core` (15 юнит-тестов + интеграционный тест
+   `core/tests/app_integration.rs`, повторяющий сценарий «как в приложении»);
+5. проверка связности: `app/Cargo.toml` зависит от `neurocore`, `app/src/lib.rs`
+   использует `neurocore::*`, `slint::include_modules!`, `android_main`, без
+   остатков прототипа;
+6. `cargo apk2 build --target aarch64-linux-android --lib --release` в `app`;
+7. проверка `aapt2` (package ID, версия, ABI) и `apksigner` (подпись), артефакт;
+8. публикация GitHub Release `v0.1.0` — только при ручном запуске
+   с `publish_release=true`.
 
 ### Локально
 
