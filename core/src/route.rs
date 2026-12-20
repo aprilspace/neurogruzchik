@@ -90,15 +90,17 @@ impl WalkGraph {
             } else {
                 (false, false)
             };
+            // Дейкстра требует неотрицательных весов: битые/отрицательные значения обнуляем.
+            let meters = if e.distance_m.is_finite() { e.distance_m.max(0.0) } else { 0.0 };
             adj[a].push(AdjEdge {
                 to: b,
-                meters: e.distance_m,
+                meters,
                 stairs_up: up_ab,
                 stairs_down: down_ab,
             });
             adj[b].push(AdjEdge {
                 to: a,
-                meters: e.distance_m,
+                meters,
                 stairs_up: down_ab,
                 stairs_down: up_ab,
             });
@@ -126,18 +128,25 @@ impl WalkGraph {
             cost: 0.0,
             node: src,
         });
+        let max_pops: usize = self.adj.iter().map(|a| a.len()).sum::<usize>().saturating_add(4);
+        let mut pops = 0usize;
         while let Some(QItem { cost, node }) = heap.pop() {
+            pops += 1;
+            if pops > max_pops {
+                break;
+            }
             if cost > dist[node] + 1e-12 {
                 continue;
             }
             for e in &self.adj[node] {
-                let pen = if e.stairs_up {
+                let raw_pen = if e.stairs_up {
                     t.settings.climb_penalty_m
                 } else if e.stairs_down {
                     t.settings.descent_penalty_m
                 } else {
                     0.0
                 };
+                let pen = if raw_pen.is_finite() { raw_pen.max(0.0) } else { 0.0 };
                 let nc = cost + e.meters + pen;
                 if nc + 1e-12 < dist[e.to] {
                     dist[e.to] = nc;
@@ -292,9 +301,7 @@ fn cells_for(
     let (inside_m, inside_climbs) = match cont {
         Some(c) if c.kind.has_racks() => {
             let max_depth = cells.iter().map(|c| c.depth_m).fold(0.0_f64, f64::max);
-            let has_top_level = cells
-                .iter()
-                .any(|c| matches!(c.level, 3) || (c.section == 1 && c.level == 2 && c.depth_m > 0.0 && false));
+            let has_top_level = cells.iter().any(|c| c.level == 3);
             (2.0 * max_depth, if has_top_level { 1 } else { 0 })
         }
         _ => (0.0, 0),
@@ -529,9 +536,10 @@ pub fn build_route(t: &Territory, rolls: &[(String, Location)]) -> Route {
 
     let all_climbs = climbs + ret_climbs;
     let all_descents = descents + ret_descents;
+    let inside_ascents: u32 = points.iter().map(|p| p.inside_climbs).sum();
     let speed = t.settings.walk_speed_m_per_min.max(1.0);
     let minutes = (outside_m + inside_m) / speed
-        + all_climbs as f64 * t.settings.climb_seconds / 60.0
+        + (all_climbs + inside_ascents) as f64 * t.settings.climb_seconds / 60.0
         + all_descents as f64 * t.settings.descent_seconds / 60.0
         + 0.25 * rolls.len() as f64;
 
