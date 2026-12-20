@@ -78,7 +78,7 @@ impl Storage {
 
     /// Загружает всё состояние. При первом запуске создаёт примерную схему и демо-данные.
     pub fn load_board(&mut self) -> Board {
-        let territory: Territory = match self.get_meta("territory") {
+        let mut territory: Territory = match self.get_meta("territory") {
             Some(s) => serde_json::from_str(&s).unwrap_or_else(|_| crate::territory::seed_territory()),
             None => {
                 let t = crate::territory::seed_territory();
@@ -86,6 +86,7 @@ impl Storage {
                 t
             }
         };
+        let migrated = crate::territory::migrate_legacy_names(&mut territory);
         let mut rolls: Vec<Roll> = self.load_all("rolls");
         let tasks: Vec<Task> = self.load_all("tasks");
         let history: Vec<HistoryEntry> = self.load_all("history");
@@ -117,6 +118,8 @@ impl Storage {
             board.rolls = demo;
             board.next_roll = board.rolls.len() as u32 + 1;
             let _ = self.set_meta("seeded", "1");
+            let _ = self.save_board(&board);
+        } else if migrated {
             let _ = self.save_board(&board);
         }
         board

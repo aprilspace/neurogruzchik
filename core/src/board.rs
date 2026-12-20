@@ -1,4 +1,4 @@
-//! Состояние приложения и операции над рулонами/заданиями (независимо от UI).
+//! Состояние приложения и операции над роликами/заданиями (независимо от UI).
 
 use crate::model::*;
 use crate::route::{build_route, Route};
@@ -16,7 +16,7 @@ pub struct Board {
     pub next_history: u32,
 }
 
-/// Демо-рулоны для первого запуска: покрывают все типы мест (стеллаж/уровни, куча, верх/низ).
+/// Демо-ролики для первого запуска: покрывают все типы мест (стеллаж/уровни, куча, верх/низ).
 pub fn demo_rolls(now: i64) -> Vec<Roll> {
     fn r(id: &str, name: &str, color: &str, batch: &str, len: f64, container: &str, storage: StorageKind, section: u32, level: u8, note: &str, now: i64) -> Roll {
         Roll {
@@ -92,7 +92,7 @@ impl Board {
         if roll.id.trim().is_empty() || self.roll(&roll.id).is_some() {
             roll.id = self.new_roll_id();
         } else {
-            // Синхронизируем счётчик, если импортировали/вставили рулон с бОльшим номером.
+            // Синхронизируем счётчик, если импортировали/вставили ролик с бОльшим номером.
             if let Some(num) = roll.id.rsplit('-').next().and_then(|n| n.parse::<u32>().ok()) {
                 self.next_roll = self.next_roll.max(num + 1);
             }
@@ -138,13 +138,13 @@ impl Board {
         }
     }
 
-    /// Перемещение рулона в другое место (с проверкой допустимости места).
+    /// Перемещение ролика в другое место (с проверкой допустимости места).
     pub fn move_roll(&mut self, roll_id: &str, to: Location, comment: &str, now: i64) -> Result<(), String> {
         let terr = self.territory.clone();
         validate_location(&terr, &to)?;
         let label = match self.roll(roll_id) {
             Some(r) => format!("{} {}", r.id, r.name),
-            None => return Err("Рулон не найден".to_string()),
+            None => return Err("Ролик не найден".to_string()),
         };
         let from = {
             let r = self.roll_mut(roll_id).unwrap();
@@ -158,7 +158,7 @@ impl Board {
         Ok(())
     }
 
-    /// Перемещение нескольких рулонов в одно место.
+    /// Перемещение нескольких роликов в одно место.
     pub fn move_rolls(&mut self, ids: &[String], to: Location, comment: &str, now: i64) -> Result<usize, String> {
         let terr = self.territory.clone();
         validate_location(&terr, &to)?;
@@ -171,7 +171,7 @@ impl Board {
         Ok(n)
     }
 
-    /// Создаёт активное задание. Повторяющиеся рулоны игнорируются.
+    /// Создаёт активное задание. Повторяющиеся ролики игнорируются.
     pub fn create_task(&mut self, title: &str, roll_ids: &[String], now: i64) -> String {
         let id = format!("З-{:03}", self.next_task.max(1));
         self.next_task += 1;
@@ -213,7 +213,7 @@ impl Board {
         added
     }
 
-    /// Удаляет рулон из задания. Возвращает true, если элемент был найден.
+    /// Удаляет ролик из задания. Возвращает true, если элемент был найден.
     /// Завершённое задание не изменяется — его нужно сначала открыть снова.
     pub fn remove_item_from_task(&mut self, task_id: &str, roll_id: &str) -> bool {
         let before = match self.task(task_id) {
@@ -269,7 +269,7 @@ impl Board {
     }
 
     /// Отметка «Забрал»: статус «выдан», запись в историю, отметка «собран»
-    /// в активных заданиях. Возвращает данные для отмены, либо None если рулон
+    /// в активных заданиях. Возвращает данные для отмены, либо None если ролик
     /// не найден или уже выдан.
     pub fn take_roll(&mut self, roll_id: &str, now: i64) -> Option<TakeUndo> {
         let (label, prev) = match self.roll(roll_id) {
@@ -352,7 +352,7 @@ impl Board {
         true
     }
 
-    /// Завершение задания: собранные рулоны помечаются «выдан».
+    /// Завершение задания: собранные ролики помечаются «выдан».
     /// Повторное завершение уже закрытого задания — без эффекта.
     pub fn finish_task(&mut self, task_id: &str, now: i64) -> bool {
         let (collected_ids, all_ids) = match self.task(task_id) {
@@ -374,7 +374,7 @@ impl Board {
             }
             self.hist(id, &label, now, None, None, "выдан по заданию", task_id);
         }
-        // Несобранные рулоны возвращаются в статус «на месте».
+        // Несобранные ролики возвращаются в статус «на месте».
         for id in all_ids {
             if !collected_ids.contains(&id) {
                 if let Some(r) = self.roll_mut(&id) {
@@ -390,7 +390,7 @@ impl Board {
 
     pub fn reopen_task(&mut self, task_id: &str, now: i64) -> bool {
         if self.task(task_id).map(|t| t.status == TaskStatus::Done).unwrap_or(false) {
-            // Рулоны, выданные другими завершёнными заданиями, не трогаем.
+            // Ролики, выданные другими завершёнными заданиями, не трогаем.
             let issued_elsewhere: std::collections::HashSet<String> = self
                 .tasks
                 .iter()
@@ -432,7 +432,7 @@ impl Board {
         v
     }
 
-    /// Маршрут по заданию: только несобранным рулонам.
+    /// Маршрут по заданию: только несобранным роликам.
     pub fn route_for_task(&self, task_id: &str) -> Option<Route> {
         let t = self.task(task_id)?;
         let ids: Vec<String> = t.items.iter().filter(|i| !i.collected).map(|i| i.roll_id.clone()).collect();
@@ -443,7 +443,7 @@ impl Board {
         Some(build_route(&self.territory, &pairs))
     }
 
-    /// Маршрут по произвольному списку рулонов.
+    /// Маршрут по произвольному списку роликов.
     pub fn route_for_rolls(&self, ids: &[String]) -> Route {
         let pairs: Vec<(String, Location)> = ids
             .iter()
@@ -470,6 +470,7 @@ impl Board {
     /// Проверяет и приводит импортированные данные к безопасному виду:
     /// убирает дубли и недопустимые значения, чтобы маршрут и UI не ломались на битом JSON.
     fn normalize(&mut self) -> Result<(), String> {
+        crate::territory::migrate_legacy_names(&mut self.territory);
         if self.territory.containers.is_empty() {
             return Err("В схеме территории нет ни одного контейнера".to_string());
         }
@@ -505,12 +506,12 @@ impl Board {
         let mut roll_ids = std::collections::HashSet::new();
         for r in self.rolls.iter_mut() {
             if r.id.trim().is_empty() || !roll_ids.insert(r.id.clone()) {
-                return Err(format!("Повторяющийся или пустой номер рулона: «{}»", r.id));
+                return Err(format!("Повторяющийся или пустой номер ролика: «{}»", r.id));
             }
             if !r.length_m.is_finite() || r.length_m < 0.0 {
                 r.length_m = 0.0;
             }
-            validate_location(&self.territory, &r.location).map_err(|e| format!("Рулон {}: {}", r.id, e))?;
+            validate_location(&self.territory, &r.location).map_err(|e| format!("Ролик {}: {}", r.id, e))?;
         }
         for t in self.tasks.iter_mut() {
             let mut seen_items = std::collections::HashSet::new();
@@ -524,7 +525,7 @@ impl Board {
         Ok(())
     }
 
-    /// Сводка по контейнерам: сколько рулонов в каждом.
+    /// Сводка по контейнерам: сколько роликов в каждом.
     pub fn counts_by_container(&self) -> HashMap<String, usize> {
         let mut m = HashMap::new();
         for r in &self.rolls {
@@ -539,7 +540,7 @@ impl Board {
 pub struct TakeUndo {
     pub roll_id: String,
     pub prev_status: RollStatus,
-    /// Активные задания, в которых рулон был отмечен «собран».
+    /// Активные задания, в которых ролик был отмечен «собран».
     pub task_ids: Vec<String>,
 }
 
@@ -549,7 +550,7 @@ pub fn validate_location(t: &Territory, loc: &Location) -> Result<(), String> {
     match c.kind {
         ContainerKind::Small => {
             if loc.storage != StorageKind::Pile {
-                return Err(format!("{}: рулоны лежат общей кучей, выберите «общая куча»", c.name));
+                return Err(format!("{}: ролики лежат общей кучей, выберите «общая куча»", c.name));
             }
             if loc.note.chars().count() > 60 {
                 return Err("Слишком длинная заметка о месте (максимум 60 символов)".to_string());
@@ -775,7 +776,7 @@ mod tests {
         assert_eq!(b.task(&tid).unwrap().collected_count(), 1);
         assert_eq!(b.history.len(), hist_before + 1);
         assert!(b.history.last().unwrap().action.contains("забрал"));
-        // Повторный «забрал» уже выданного рулона — без эффекта.
+        // Повторный «забрал» уже выданного ролика — без эффекта.
         assert!(b.take_roll("Р-001", 21).is_none());
         assert_eq!(b.history.len(), hist_before + 1);
         // Отмена.

@@ -46,24 +46,24 @@ fn full_worker_flow_through_app_api_and_sqlite() {
     let mut board: Board = storage.load_board();
     let t = 1_000_000i64;
 
-    // Первый запуск: примерная схема и демо-рулоны из ядра.
+    // Первый запуск: примерная схема и демо-ролики из ядра.
     assert_eq!(board.territory.containers.len(), 10);
     assert!(!board.rolls.is_empty());
 
-    // 1. Добавление рулона из карточки (валидация места — как в UI).
+    // 1. Добавление ролика из карточки (валидация места — как в UI).
     let loc_a = rack("К03", 2, 2);
     assert!(neurocore::validate_location(&board.territory, &loc_a).is_ok());
     let id_a = board.add_roll(roll("", "Лён белый", loc_a.clone()), t);
     assert!(id_a.starts_with("Р-"));
     assert_eq!(board.roll(&id_a).unwrap().location, loc_a);
 
-    // 2. Перемещение рулона в верхний контейнер (через лестницу).
+    // 2. Перемещение ролика в верхний контейнер (через лестницу).
     let loc_b = rack("К06", 4, 1);
     board.move_roll(&id_a, loc_b.clone(), "переставили", t + 10).expect("move");
     assert_eq!(board.roll(&id_a).unwrap().location, loc_b);
     assert!(board.history.iter().any(|h| h.roll_id == id_a && h.to.is_some()));
 
-    // 3. Второй рулон — в маленький контейнер (куча, без секций).
+    // 3. Второй ролик — в маленький контейнер (куча, без секций).
     let loc_pile = Location {
         container: "К09".to_string(),
         storage: StorageKind::Pile,
@@ -77,7 +77,7 @@ fn full_worker_flow_through_app_api_and_sqlite() {
     // Некорректное место (стеллаж в маленьком контейнере) отклоняется.
     assert!(neurocore::validate_location(&board.territory, &rack("К09", 1, 1)).is_err());
 
-    // 4. Задание из отмеченных рулонов.
+    // 4. Задание из отмеченных роликов.
     let task_id = board.create_task("Сборка на утро", &[id_a.clone(), id_b.clone()], t + 30);
     assert_eq!(board.task(&task_id).unwrap().items.len(), 2);
     assert_eq!(board.active_tasks().len(), 1);
@@ -92,7 +92,7 @@ fn full_worker_flow_through_app_api_and_sqlite() {
     // Верхний контейнер требует лестницу (подъём или спуск на пути).
     assert!(route.climbs + route.descents + route.return_climbs + route.return_descents > 0);
 
-    // 6. Отметка «собран» + завершение задания → рулоны выданы.
+    // 6. Отметка «собран» + завершение задания → ролики выданы.
     assert!(board.mark_collected(&task_id, &id_a, true, t + 40));
     assert_eq!(board.task(&task_id).unwrap().collected_count(), 1);
     assert!(board.finish_task(&task_id, t + 50));

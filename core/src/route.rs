@@ -2,7 +2,7 @@
 //!
 //! Два уровня маршрутизации:
 //! 1. Внутри контейнера: секции посещаются по возрастанию (от входа вглубь), без возвратов
-//!    к пройденным секциям; рулоны одной ячейки объединяются в одну остановку.
+//!    к пройденным секциям; ролики одной ячейки объединяются в одну остановку.
 //! 2. На территории: кратчайшие расстояния между входами контейнеров считаются алгоритмом
 //!    Дейкстры по графу пешеходных путей с учётом направления лестницы (подъём/спуск),
 //!    затем порядок посещения оптимизируется точным алгоритмом Хелда–Карпа (мало точек)
@@ -180,7 +180,7 @@ impl WalkGraph {
     }
 }
 
-/// Ячейка хранения: рулоны в одной секции одного уровня (или в общей куче) объединяются.
+/// Ячейка хранения: ролики в одной секции одного уровня (или в общей куче) объединяются.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct StopCell {
     pub section: u32,
@@ -211,7 +211,7 @@ pub struct RouteStop {
     pub descents: u32,
     /// Метры внутри контейнера (от входа до самой глубокой нужной секции и обратно).
     pub inside_m: f64,
-    /// Условные «внутренние подъёмы» (рулоны на верхнем уровне стеллажа).
+    /// Условные «внутренние подъёмы» (ролики на верхнем уровне стеллажа).
     pub inside_climbs: u32,
     pub roll_ids: Vec<String>,
 }
@@ -232,7 +232,7 @@ pub struct Route {
     pub return_m: f64,
     pub minutes: f64,
     pub stops: Vec<RouteStop>,
-    /// Рулоны, до которых невозможно дойти (закрытые проходы, нет пути и т.п.).
+    /// Ролики, до которых невозможно дойти (закрытые проходы, нет пути и т.п.).
     pub unreachable: Vec<String>,
     pub containers: Vec<String>,
     pub total_rolls: usize,
@@ -252,7 +252,7 @@ struct Point {
     inside_climbs: u32,
 }
 
-/// Объединяет рулоны контейнера в ячейки; возвращает (ячейки, метры внутри, внутр. подъёмы).
+/// Объединяет ролики контейнера в ячейки; возвращает (ячейки, метры внутри, внутр. подъёмы).
 fn cells_for(
     t: &Territory,
     container_id: &str,
@@ -269,18 +269,21 @@ fn cells_for(
         by_key.entry(key).or_default().push(rid.clone());
     }
     let kind = cont.map(|c| c.kind).unwrap_or(ContainerKind::Regular);
+    let cname = cont
+        .map(|c| c.name.clone())
+        .unwrap_or_else(|| container_id.to_string());
     let mut cells = Vec::new();
     for ((section, level, note), roll_ids) in by_key {
         let depth = cont.map(|c| c.section_depth_m(section)).unwrap_or(0.0);
         let code = match kind {
             ContainerKind::Small => {
                 if note.is_empty() {
-                    format!("{} / Общая куча", container_id)
+                    format!("{} / Общая куча", cname)
                 } else {
-                    format!("{} / Общая куча ({})", container_id, note)
+                    format!("{} / Общая куча ({})", cname, note)
                 }
             }
-            _ => format!("{} / С{:02} / У{:02}", container_id, section, level),
+            _ => format!("{} / С{:02} / У{:02}", cname, section, level),
         };
         cells.push(StopCell {
             section,
@@ -309,7 +312,7 @@ fn cells_for(
     (cells, inside_m, inside_climbs)
 }
 
-/// Группирует рулоны по контейнерам. Возвращает ошибки для рулонов с неизвестным контейнером.
+/// Группирует ролики по контейнерам. Возвращает ошибки для роликов с неизвестным контейнером.
 fn build_points(
     t: &Territory,
     rolls: &[(String, Location)],
@@ -347,7 +350,7 @@ fn build_points(
 }
 
 /// Строит оптимальный маршрут от здания склада и обратно.
-/// `rolls` — список (id рулона, местоположение).
+/// `rolls` — список (id ролика, местоположение).
 pub fn build_route(t: &Territory, rolls: &[(String, Location)]) -> Route {
     let graph = WalkGraph::build(t);
     let wh = match graph.warehouse {
@@ -810,7 +813,7 @@ mod tests {
         assert_eq!(r.stops.len(), 1);
         let cells = &r.stops[0].cells;
         assert_eq!(cells.len(), 3);
-        // Рулоны одной ячейки объединены в одну остановку.
+        // Ролики одной ячейки объединены в одну остановку.
         let cell8 = cells.iter().find(|c| c.section == 8 && c.note.is_empty()).unwrap();
         assert_eq!(cell8.roll_ids.len(), 2);
         // Ячейки отсортированы по секции: 2 раньше 8.

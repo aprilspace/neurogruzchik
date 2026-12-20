@@ -2,6 +2,7 @@ import { LineEdit, ScrollView } from "std-widgets.slint";
 
 export struct RollRow { id: string, title: string, subtitle: string, selected: bool, taken: bool, }
 export struct TaskRow { id: string, title: string, subtitle: string, taken: bool, }
+export struct TaskPickRow { id: string, title: string, subtitle: string, in_task: bool, }
 export struct TextRow { id: string, title: string, subtitle: string, }
 export struct GroupTile { id: string, title: string, subtitle: string, }
 export struct ContainerTile { id: string, title: string, subtitle: string, }
@@ -107,6 +108,8 @@ component RackGrid inherits Rectangle {
     background: transparent;
     property <length> cw: (root.width - 5px * (root.cols - 1) - 1px) / root.cols;
     FlexboxLayout {
+        x: 0;
+        y: 0;
         spacing: 5px;
         for c in root.cells : Rectangle {
             width: root.cw;
@@ -147,7 +150,7 @@ export component MainWindow inherits Window {
     background: #0F2A43;
 
     in-out property <int> screen: 0;
-    // 0 Главная, 1 Рулоны, 2 Карточка, 3 Задания, 4 Задание, 5 Маршрут,
+    // 0 Главная, 1 Ролики, 2 Карточка, 3 Задания, 4 Задание, 5 Маршрут,
     // 6 Карта, 7 Ещё, 8 Редактор расстояний, 9 Мастер места, 10 Схема контейнера
     in-out property <bool> expert: false;
     in-out property <string> status_line: "";
@@ -162,12 +165,12 @@ export component MainWindow inherits Window {
     in-out property <string> home_task_title: "";
     in-out property <string> home_task_meta: "";
 
-    // Рулоны
+    // Ролики
     in-out property <[RollRow]> rolls;
     in-out property <string> search_text: "";
     in-out property <string> rolls_info: "";
 
-    // Карточка рулона
+    // Карточка ролика
     in-out property <string> detail_id: "";
     in-out property <string> detail_title: "";
     in-out property <string> detail_name: "";
@@ -202,6 +205,12 @@ export component MainWindow inherits Window {
     in-out property <[MapLine]> map_lines;
     in-out property <[MapBox]> map_boxes;
     in-out property <[MapDot]> map_dots;
+    in-out property <int> map_floor: 1;
+
+    // Выбор роликов для задания
+    in-out property <[TaskPickRow]> task_pick_rows;
+    in-out property <string> task_pick_search: "";
+    in-out property <string> task_pick_info: "";
 
     // Мастер места / схема контейнера
     in-out property <int> picker_mode: 0;
@@ -212,7 +221,7 @@ export component MainWindow inherits Window {
     in-out property <[GroupTile]> picker_groups;
     in-out property <[ContainerTile]> picker_containers;
     in-out property <string> picker_place_summary: "";
-    in-out property <string> picker_save_label: "Сохранить рулон";
+    in-out property <string> picker_save_label: "Сохранить ролик";
     in-out property <string> picker_pile_note: "";
     in-out property <string> container_title: "";
     in-out property <bool> rack_is_rack: true;
@@ -250,6 +259,11 @@ export component MainWindow inherits Window {
     callback picker_save();
     callback cell_click(int, int);
     callback map_box_click(string);
+    callback map_floor_set(int);
+    callback task_pick_open();
+    callback task_pick_close();
+    callback task_pick_toggle(string);
+    callback task_pick_search_changed(string);
     callback task_new();
     callback task_open(string);
     callback task_finish(string);
@@ -319,18 +333,17 @@ export component MainWindow inherits Window {
         // ---- Основная область ----
         ScrollView {
             vertical-stretch: 1;
-            Viewport := Rectangle {
-                background: #0F2A43;
-
-                VerticalLayout {
-                    padding: 12px;
-                    spacing: 10px;
+            // Прямой VerticalLayout внутри ScrollView: высота содержимого считается по layout,
+            // поэтому прокрутка работает на всех экранах (список роликов, задания и т.д.).
+            VerticalLayout {
+                padding: 12px;
+                spacing: 10px;
 
                     // ================= ГЛАВНАЯ =================
                     if (root.screen == 0) : VerticalLayout {
                         spacing: 10px;
                         BigBtn {
-                            label: "+ Добавить рулон";
+                            label: "+ Добавить ролик";
                             sub: "название, цвет, метраж и место на схеме";
                             kind: 0;
                             bh: 78px;
@@ -367,7 +380,7 @@ export component MainWindow inherits Window {
                         }
                         BigBtn {
                             label: "Карта склада";
-                            sub: "выбрать контейнер и ячейку, забрать рулоны";
+                            sub: "выбрать контейнер и ячейку, забрать ролики";
                             kind: 1;
                             bh: 62px;
                             clicked => { root.nav(6); }
@@ -375,7 +388,7 @@ export component MainWindow inherits Window {
                         Text { text: root.home_summary; color: #A9C0D8; font-size: 13px; wrap: word-wrap; }
                     }
 
-                    // ================= РУЛОНЫ =================
+                    // ================= РОЛИКЫ =================
                     if (root.screen == 1) : VerticalLayout {
                         spacing: 8px;
                         LineEdit {
@@ -385,7 +398,7 @@ export component MainWindow inherits Window {
                             font-size: 16px;
                             edited(t) => { root.search_changed(t); }
                         }
-                        BigBtn { label: "+ Добавить рулон"; kind: 0; bh: 58px; clicked => { root.picker_new(); } }
+                        BigBtn { label: "+ Добавить ролик"; kind: 0; bh: 58px; clicked => { root.picker_new(); } }
                         Text { text: root.rolls_info; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
                         if (root.selected_count > 0) : VerticalLayout {
                             spacing: 8px;
@@ -422,7 +435,7 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    // ================= КАРТОЧКА РУЛОНА =================
+                    // ================= КАРТОЧКА РОЛИКА =================
                     if (root.screen == 2) : VerticalLayout {
                         spacing: 10px;
                         HorizontalLayout {
@@ -432,7 +445,7 @@ export component MainWindow inherits Window {
                         }
                         BigBtn {
                             label: root.detail_taken ? "Отменить «Забрал»" : "Забрал";
-                            sub: root.detail_taken ? "рулон отмечен как выданный" : "один тап: выдан, история, прогресс задания";
+                            sub: root.detail_taken ? "ролик отмечен как выданный" : "один тап: выдан, история, прогресс задания";
                             kind: root.detail_taken ? 1 : 2;
                             bh: 68px;
                             clicked => { root.roll_take_toggle(root.detail_id); }
@@ -444,7 +457,7 @@ export component MainWindow inherits Window {
                         if (root.expert) : VerticalLayout {
                             spacing: 8px;
                             LineEdit { text <=> root.detail_batch; placeholder-text: "Партия (необязательно)"; height: 48px; font-size: 15px; }
-                            LineEdit { text <=> root.detail_notes; placeholder-text: "Заметка к рулону"; height: 48px; font-size: 15px; }
+                            LineEdit { text <=> root.detail_notes; placeholder-text: "Заметка к ролику"; height: 48px; font-size: 15px; }
                         }
                         Rectangle {
                             background: #16344F;
@@ -473,7 +486,7 @@ export component MainWindow inherits Window {
                                 MiniBtn { label: "Собир."; kind: 1; bw: 70px; bh: 46px; fs: 12px; clicked => { root.roll_set_status(2); } }
                                 MiniBtn { label: "Выдан"; kind: 1; bw: 70px; bh: 46px; fs: 12px; clicked => { root.roll_set_status(3); } }
                             }
-                            BigBtn { label: "Удалить рулон"; kind: 3; bh: 48px; clicked => { root.roll_delete(); } }
+                            BigBtn { label: "Удалить ролик"; kind: 3; bh: 48px; clicked => { root.roll_delete(); } }
                         }
                         if (root.detail_history.length > 0) : Text { text: "История"; color: #A9C0D8; font-size: 13px; font-weight: 700; }
                         for h in root.detail_history : VerticalLayout {
@@ -514,6 +527,13 @@ export component MainWindow inherits Window {
                             Text { text: root.task_title; color: #F2C14E; font-size: 17px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; }
                         }
                         Text { text: root.task_summary; color: #DCE7F3; font-size: 14px; wrap: word-wrap; }
+                        if (!root.task_done) : BigBtn {
+                            label: "+ Добавить ролики в задание";
+                            sub: "выбрать из списка: в один тап добавить или убрать";
+                            kind: 1;
+                            bh: 62px;
+                            clicked => { root.task_pick_open(); }
+                        }
                         BigBtn { label: "Построить маршрут"; kind: 0; bh: 58px; clicked => { root.task_route(); } }
                         Rectangle {
                             background: #16344F;
@@ -523,8 +543,8 @@ export component MainWindow inherits Window {
                             VerticalLayout {
                                 padding: 10px;
                                 spacing: 8px;
-                                Text { text: "Рулоны задания"; color: #A9C0D8; font-size: 12px; font-weight: 700; }
-                                if (root.task_items.length == 0) : Text { text: "В задании пока нет рулонов."; color: #8FA6BC; font-size: 13px; }
+                                Text { text: "Ролики задания"; color: #A9C0D8; font-size: 12px; font-weight: 700; }
+                                if (root.task_items.length == 0) : Text { text: "В задании пока нет роликов."; color: #8FA6BC; font-size: 13px; }
                                 for it in root.task_items : HorizontalLayout {
                                     spacing: 6px;
                                     height: 62px;
@@ -585,7 +605,12 @@ export component MainWindow inherits Window {
                             MiniBtn { label: "<"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.nav(0); } }
                             Text { text: "Карта склада"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
                         }
-                        Text { text: "Нажмите на контейнер, чтобы открыть его схему, увидеть рулоны в ячейке и отметить «Забрал»."; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            BigBtn { label: "1 этаж"; sub: "1-й - 4-й, Микро-Чашкин, Чашкин"; kind: root.map_floor == 1 ? 0 : 1; bh: 56px; horizontal-stretch: 1; clicked => { root.map_floor_set(1); } }
+                            BigBtn { label: "2 этаж"; sub: "5-й - 8-й"; kind: root.map_floor == 2 ? 0 : 1; bh: 56px; horizontal-stretch: 1; clicked => { root.map_floor_set(2); } }
+                        }
+                        Text { text: "Выберите этаж, затем нажмите на контейнер, чтобы открыть его схему, увидеть ролики в ячейке и отметить «Забрал»."; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
                         map_area := Rectangle {
                             width: 100%;
                             height: map_area.width * 380 / 360;
@@ -633,7 +658,7 @@ export component MainWindow inherits Window {
                             }
                         }
                         Text { text: root.map_note; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
-                        Text { text: "Цвета: синий - нижние, бирюзовый - верхние (по лестнице), зелёный - маленький (куча), оранжевый - отдельный, фиолетовый - склад."; color: #8FA6BC; font-size: 11px; wrap: word-wrap; }
+                        Text { text: "Цвета: синий - 1 этаж (1-й - 4-й), бирюзовый - 2 этаж (5-й - 8-й), зелёный - Микро-Чашкин (куча), оранжевый - Чашкин, фиолетовый - склад."; color: #8FA6BC; font-size: 11px; wrap: word-wrap; }
                         if (root.expert) : BigBtn { label: "Редактор расстояний"; kind: 1; bh: 52px; clicked => { root.nav(8); } }
                     }
 
@@ -649,7 +674,7 @@ export component MainWindow inherits Window {
                             clicked => { root.set_mode(!root.expert); }
                         }
                         if (!root.expert) : Text {
-                            text: "Рабочий режим: добавление рулона, список рулонов, задания, маршрут и схема склада. Настройки склада скрыты - они в режиме эксперта.";
+                            text: "Рабочий режим: добавление ролика, список роликов, задания, маршрут и схема склада. Настройки склада скрыты - они в режиме эксперта.";
                             color: #A9C0D8;
                             font-size: 13px;
                             wrap: word-wrap;
@@ -671,7 +696,7 @@ export component MainWindow inherits Window {
                             BigBtn { label: "Сбросить схему и демо-данные"; kind: 3; bh: 50px; clicked => { root.reset_demo(); } }
                         }
                         Text {
-                            text: "Маршрут строится от здания склада и обратно. Внутри контейнера секции посещаются по возрастанию от входа вглубь; рулоны одной ячейки - одна остановка. Верхние контейнеры доступны только по лестнице, в маленьком контейнере рулоны лежат общей кучей.";
+                            text: "Маршрут строится от здания склада и обратно. Внутри контейнера секции посещаются по возрастанию от входа вглубь; ролики одной ячейки - одна остановка. Верхние контейнеры доступны только по лестнице, в маленьком контейнере ролики лежат общей кучей.";
                             color: #8FA6BC;
                             font-size: 12px;
                             wrap: word-wrap;
@@ -703,13 +728,13 @@ export component MainWindow inherits Window {
                         BigBtn { label: "Назад"; kind: 1; bh: 50px; clicked => { root.nav(7); } }
                     }
 
-                    // ================= МАСТЕР: НОВЫЙ РУЛОН / НОВОЕ МЕСТО =================
+                    // ================= МАСТЕР: НОВЫЙ РОЛИК / НОВОЕ МЕСТО =================
                     if (root.screen == 9) : VerticalLayout {
                         spacing: 10px;
                         HorizontalLayout {
                             spacing: 8px;
                             MiniBtn { label: "<"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.picker_back(); } }
-                            Text { text: root.picker_mode == 0 ? "Новый рулон" : "Новое место рулона"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                            Text { text: root.picker_mode == 0 ? "Новый ролик" : "Новое место ролика"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
                         }
                         if (root.picker_mode == 0) : VerticalLayout {
                             spacing: 8px;
@@ -769,8 +794,8 @@ export component MainWindow inherits Window {
                                     VerticalLayout {
                                         alignment: center;
                                         spacing: 2px;
-                                        Text { text: "Общая куча рулонов"; color: #FFFFFF; font-size: 16px; font-weight: 700; horizontal-alignment: center; }
-                                        Text { text: "Стеллажей нет - рулоны лежат кучей"; color: #A9C0D8; font-size: 12px; horizontal-alignment: center; }
+                                        Text { text: "Общая куча роликов"; color: #FFFFFF; font-size: 16px; font-weight: 700; horizontal-alignment: center; }
+                                        Text { text: "Стеллажей нет - ролики лежат кучей"; color: #A9C0D8; font-size: 12px; horizontal-alignment: center; }
                                     }
                                 }
                                 LineEdit { text <=> root.picker_pile_note; placeholder-text: "Где лежит (необязательно): у окна, проход..."; height: 52px; font-size: 16px; }
@@ -800,7 +825,7 @@ export component MainWindow inherits Window {
                             spacing: 8px;
                             RackGrid { cols: root.rack_cols; cells: root.rack_cells; cell_clicked(s, l) => { root.cell_click(s, l); } }
                             Text { text: root.cell_title; color: #FFFFFF; font-size: 15px; font-weight: 700; wrap: word-wrap; }
-                            if (root.cell_rolls.length == 0) : Text { text: "В этой ячейке рулонов нет."; color: #8FA6BC; font-size: 13px; }
+                            if (root.cell_rolls.length == 0) : Text { text: "В этой ячейке роликов нет."; color: #8FA6BC; font-size: 13px; }
                             for r in root.cell_rolls : HorizontalLayout {
                                 spacing: 6px;
                                 height: 62px;
@@ -832,8 +857,8 @@ export component MainWindow inherits Window {
                                 VerticalLayout {
                                     alignment: center;
                                     spacing: 2px;
-                                    Text { text: "Общая куча рулонов"; color: #FFFFFF; font-size: 16px; font-weight: 700; horizontal-alignment: center; }
-                                    Text { text: "Рулоны в маленьком контейнере"; color: #A9C0D8; font-size: 12px; horizontal-alignment: center; }
+                                    Text { text: "Общая куча роликов"; color: #FFFFFF; font-size: 16px; font-weight: 700; horizontal-alignment: center; }
+                                    Text { text: "Ролики в маленьком контейнере"; color: #A9C0D8; font-size: 12px; horizontal-alignment: center; }
                                 }
                             }
                             for r in root.pile_rolls : HorizontalLayout {
@@ -857,7 +882,44 @@ export component MainWindow inherits Window {
                             }
                         }
                     }
-                }
+
+                    // ================= ВЫБОР РОЛИКОВ ДЛЯ ЗАДАНИЯ =================
+                    if (root.screen == 11) : VerticalLayout {
+                        spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            MiniBtn { label: "<"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.task_pick_close(); } }
+                            Text { text: "Ролики для задания"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                        }
+                        Text { text: root.task_pick_info; color: #DCE7F3; font-size: 13px; wrap: word-wrap; }
+                        LineEdit {
+                            text <=> root.task_pick_search;
+                            placeholder-text: "Поиск: название, цвет, партия, место";
+                            height: 52px;
+                            font-size: 16px;
+                            edited(t) => { root.task_pick_search_changed(t); }
+                        }
+                        for r in root.task_pick_rows : Rectangle {
+                            height: 68px;
+                            background: r.in_task ? #1F4A6E : #16344F;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: r.in_task ? #F2C14E : #24486A;
+                            HorizontalLayout {
+                                padding: 6px;
+                                spacing: 6px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: r.title; color: #FFFFFF; font-size: 15px; font-weight: 700; overflow: elide; }
+                                    Text { text: r.subtitle; color: #A9C0D8; font-size: 12px; overflow: elide; }
+                                }
+                                MiniBtn { label: r.in_task ? "Убрать" : "Добавить"; kind: r.in_task ? 4 : 2; bw: 98px; bh: 54px; fs: 14px; clicked => { root.task_pick_toggle(r.id); } }
+                            }
+                        }
+                        BigBtn { label: "Готово"; kind: 0; bh: 54px; clicked => { root.task_pick_close(); } }
+                    }
             }
         }
 
@@ -869,7 +931,7 @@ export component MainWindow inherits Window {
                 padding: 6px;
                 spacing: 6px;
                 NavTab { label: "Главная"; active: root.screen == 0; clicked => { root.nav(0); } }
-                NavTab { label: "Рулоны"; active: root.screen == 1; clicked => { root.nav(1); } }
+                NavTab { label: "Ролики"; active: root.screen == 1; clicked => { root.nav(1); } }
                 NavTab { label: "Задания"; active: root.screen == 3 || root.screen == 4; clicked => { root.nav(3); } }
                 NavTab { label: "Ещё"; active: root.screen == 7; clicked => { root.nav(7); } }
             }

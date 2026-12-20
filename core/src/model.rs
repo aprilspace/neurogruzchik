@@ -1,4 +1,4 @@
-//! Модели данных «Нейрогрузчика»: рулоны, задания, история, территория склада.
+//! Модели данных «Нейрогрузчика»: ролики, задания, история, территория склада.
 
 use serde::{Deserialize, Serialize};
 
@@ -285,6 +285,12 @@ impl Territory {
     }
     pub fn container_mut(&mut self, id: &str) -> Option<&mut Container> {
         self.containers.iter_mut().find(|c| c.id == id)
+    }
+    /// Отображаемое имя контейнера (например, «1-й», «Микро-Чашкин»); если не найден — сам id.
+    pub fn container_name(&self, id: &str) -> String {
+        self.container(id)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| id.to_string())
     }
     pub fn warehouse_node(&self) -> Option<&MapNode> {
         self.nodes.iter().find(|n| n.kind == NodeKind::Warehouse)
