@@ -378,26 +378,34 @@ impl Controller {
 
         // Черновик места: текущие значения из рулона.
         let t = &st.board.territory;
-        let cidx = t.containers.iter().position(|c| c.id == r.location.container).unwrap_or(0);
-        let c = &t.containers[cidx];
-        ui.set_detail_place(format!("{} ({})", c.name, c.kind.label()).into());
-        ui.set_detail_storage(r.location.storage.label().into());
-        ui.set_detail_section(
-            if c.kind.has_racks() {
-                format!("{} из {}", r.location.section.max(1), c.sections.max(1))
-            } else {
-                "—".to_string()
+        match t.container(&r.location.container) {
+            Some(c) => {
+                ui.set_detail_place(format!("{} ({})", c.name, c.kind.label()).into());
+                ui.set_detail_storage(r.location.storage.label().into());
+                ui.set_detail_section(
+                    if c.kind.has_racks() {
+                        format!("{} из {}", r.location.section.max(1), c.sections.max(1))
+                    } else {
+                        "—".to_string()
+                    }
+                    .into(),
+                );
+                ui.set_detail_level(
+                    if c.kind.has_racks() {
+                        format!("{} из 3", r.location.level.clamp(1, 3))
+                    } else {
+                        "—".to_string()
+                    }
+                    .into(),
+                );
             }
-            .into(),
-        );
-        ui.set_detail_level(
-            if c.kind.has_racks() {
-                format!("{} из 3", r.location.level.clamp(1, 3))
-            } else {
-                "—".to_string()
+            None => {
+                ui.set_detail_place(format!("Контейнер «{}» не найден на схеме", r.location.container).into());
+                ui.set_detail_storage(r.location.storage.label().into());
+                ui.set_detail_section("—".into());
+                ui.set_detail_level("—".into());
             }
-            .into(),
-        );
+        }
         ui.set_detail_note(r.location.note.clone().into());
 
         // История рулона (новые сверху, последние 30).
@@ -679,25 +687,7 @@ impl Controller {
             let cc = c.clone();
             ui.on_roll_save(move || {
                 let mut s = cc.borrow_mut();
-                let id = s.state.detail_id.clone();
-                let name = s.ui.get_detail_name().to_string();
-                let color = s.ui.get_detail_color().to_string();
-                let batch = s.ui.get_detail_batch().to_string();
-                let length: f64 = s.ui.get_detail_length().to_string().trim().replace(',', ".").parse().unwrap_or(0.0);
-                let notes = s.ui.get_detail_notes().to_string();
-                let now = neurocore::now_ts();
-                let ok = if let Some(r) = s.state.board.roll_mut(&id) {
-                    r.name = if name.trim().is_empty() { "Без названия".to_string() } else { name.trim().to_string() };
-                    r.color = color.trim().to_string();
-                    r.batch = batch.trim().to_string();
-                    r.length_m = if length.is_finite() && length > 0.0 { length } else { 0.0 };
-                    r.notes = notes.trim().to_string();
-                    r.updated_at = now;
-                    true
-                } else {
-                    false
-                };
-                if ok {
+                if s.apply_card_fields() {
                     s.sync_draft_from_roll();
                     s.state.persist();
                     s.refresh_all();
@@ -713,10 +703,12 @@ impl Controller {
             ui.on_roll_move(move || {
                 let mut s = cc.borrow_mut();
                 let id = s.state.detail_id.clone();
+                s.apply_card_fields();
                 s.state.draft_note = s.ui.get_detail_note().to_string();
                 let loc = s.draft_location();
                 match s.state.board.move_roll(&id, loc, "из карточки рулона", neurocore::now_ts()) {
                     Ok(()) => {
+                        s.sync_draft_from_roll();
                         s.state.persist();
                         s.refresh_all();
                         s.refresh_detail();
@@ -734,11 +726,17 @@ impl Controller {
                 let mut s = cc.borrow_mut();
                 let id = s.state.detail_id.clone();
                 let status = RollStatus::from_index(idx as i64);
+                let fields_ok = s.apply_card_fields();
                 if s.state.board.change_status(&id, status, "из карточки рулона", neurocore::now_ts()) {
                     s.state.persist();
                     s.refresh_all();
                     s.refresh_detail();
                     s.toast(&format!("Статус: {}", status.label()));
+                } else if fields_ok {
+                    s.state.persist();
+                    s.refresh_all();
+                    s.refresh_detail();
+                    s.toast("Статус уже установлен");
                 } else {
                     s.toast("Статус не изменён");
                 }
@@ -879,17 +877,25 @@ impl Controller {
                     s.toast("Сначала откройте задание, затем добавляйте рулоны");
                     return;
                 }
+                if s.state.board.task(&tid).map(|t| t.status == TaskStatus::Done).unwrap_or(false) {
+                    s.toast("Задание завершено — сначала откройте его снова");
+                    return;
+                }
                 let ids: Vec<String> = s.state.selected.iter().cloned().collect();
-                let added = if ids.is_empty() {
-                    0
+                if ids.is_empty() {
+                    s.toast("Сначала отметьте рулоны на экране «Рулоны»");
+                    return;
+                }
+                let added = s.state.board.add_items_to_task(&tid, &ids);
+                if added > 0 {
+                    s.state.selected.clear();
+                    s.state.persist();
+                    s.refresh_all();
+                    s.refresh_task();
+                    s.toast(&format!("Добавлено рулонов: {}", added));
                 } else {
-                    s.state.board.add_items_to_task(&tid, &ids)
-                };
-                s.state.selected.clear();
-                s.state.persist();
-                s.refresh_all();
-                s.refresh_task();
-                s.toast(&format!("Добавлено рулонов: {}", added));
+                    s.toast("Отмеченные рулоны уже есть в задании");
+                }
             });
         }
 
@@ -944,6 +950,10 @@ impl Controller {
                 let mut s = cc.borrow_mut();
                 let tid = s.state.task_id.clone();
                 let rid = roll_id.to_string();
+                if s.state.board.task(&tid).map(|t| t.status == TaskStatus::Done).unwrap_or(false) {
+                    s.toast("Задание завершено — сначала откройте его снова");
+                    return;
+                }
                 if s.state.board.remove_item_from_task(&tid, &rid) {
                     s.state.persist();
                     s.refresh_all();
@@ -960,6 +970,10 @@ impl Controller {
                 let mut s = cc.borrow_mut();
                 let tid = s.state.task_id.clone();
                 let rid = roll_id.to_string();
+                if s.state.board.task(&tid).map(|t| t.status == TaskStatus::Done).unwrap_or(false) {
+                    s.toast("Задание завершено — сначала откройте его снова");
+                    return;
+                }
                 let cur = s
                     .state
                     .board
@@ -1180,16 +1194,50 @@ impl Controller {
 
     /// Синхронизирует черновик места с открытым рулоном.
     fn sync_draft_from_roll(&mut self) {
-        let st = &mut self.state;
-        if let Some(r) = st.board.roll(&st.detail_id) {
-            let t = &st.board.territory;
-            let cidx = t.containers.iter().position(|c| c.id == r.location.container).unwrap_or(0);
-            st.draft_container_idx = cidx;
-            let c = &t.containers[cidx];
-            st.draft_storage = if c.kind == ContainerKind::Small { StorageKind::Pile } else { StorageKind::Rack };
-            st.draft_section = if c.kind.has_racks() { r.location.section.max(1) } else { 0 };
-            st.draft_level = if c.kind.has_racks() { r.location.level.clamp(1, 3) } else { 0 };
-            st.draft_note = r.location.note.clone();
+        let id = self.state.detail_id.clone();
+        let roll = match self.state.board.roll(&id) {
+            Some(r) => r.clone(),
+            None => return,
+        };
+        let t = &self.state.board.territory;
+        match t.containers.iter().position(|c| c.id == roll.location.container) {
+            Some(cidx) => {
+                let c = &t.containers[cidx];
+                self.state.draft_container_idx = cidx;
+                self.state.draft_storage = if c.kind == ContainerKind::Small { StorageKind::Pile } else { StorageKind::Rack };
+                self.state.draft_section = if c.kind.has_racks() { roll.location.section.max(1) } else { 0 };
+                self.state.draft_level = if c.kind.has_racks() { roll.location.level.clamp(1, 3) } else { 0 };
+                self.state.draft_note = roll.location.note.clone();
+            }
+            None => {
+                self.state.draft_container_idx = 0;
+                self.state.draft_storage = roll.location.storage;
+                self.state.draft_section = roll.location.section.max(1);
+                self.state.draft_level = roll.location.level.clamp(1, 3);
+                self.state.draft_note = roll.location.note.clone();
+            }
+        }
+    }
+
+    /// Переносит введённые в карточке поля в модель рулона (без записи в БД).
+    fn apply_card_fields(&mut self) -> bool {
+        let id = self.state.detail_id.clone();
+        let name = self.ui.get_detail_name().to_string();
+        let color = self.ui.get_detail_color().to_string();
+        let batch = self.ui.get_detail_batch().to_string();
+        let length: f64 = self.ui.get_detail_length().to_string().trim().replace(',', ".").parse().unwrap_or(0.0);
+        let notes = self.ui.get_detail_notes().to_string();
+        let now = neurocore::now_ts();
+        if let Some(r) = self.state.board.roll_mut(&id) {
+            r.name = if name.trim().is_empty() { "Без названия".to_string() } else { name.trim().to_string() };
+            r.color = color.trim().to_string();
+            r.batch = batch.trim().to_string();
+            r.length_m = if length.is_finite() && length > 0.0 { length } else { 0.0 };
+            r.notes = notes.trim().to_string();
+            r.updated_at = now;
+            true
+        } else {
+            false
         }
     }
 
