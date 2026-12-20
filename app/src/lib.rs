@@ -678,6 +678,7 @@ impl Controller {
                     false
                 };
                 if ok {
+                    s.sync_draft_from_roll();
                     s.state.persist();
                     s.refresh_all();
                     s.refresh_detail();
@@ -733,6 +734,7 @@ impl Controller {
                 if n == 0 {
                     return;
                 }
+                s.state.draft_note = s.ui.get_detail_note().to_string();
                 // Берём контейнер из черновика (по индексу).
                 let cur = s.state.draft_container_idx.min(n - 1);
                 let next = if dir >= 0 { (cur + 1) % n } else { (cur + n - 1) % n };
@@ -754,6 +756,7 @@ impl Controller {
                 if n == 0 {
                     return;
                 }
+                s.state.draft_note = s.ui.get_detail_note().to_string();
                 let c = s.state.board.territory.containers[s.state.draft_container_idx.min(n - 1)].clone();
                 if !c.kind.has_racks() {
                     s.toast("В маленьком контейнере секций нет — общая куча");
@@ -782,6 +785,7 @@ impl Controller {
                 if n == 0 {
                     return;
                 }
+                s.state.draft_note = s.ui.get_detail_note().to_string();
                 let c = s.state.board.territory.containers[s.state.draft_container_idx.min(n - 1)].clone();
                 if !c.kind.has_racks() {
                     s.toast("В маленьком контейнере уровней нет — общая куча");
@@ -809,6 +813,7 @@ impl Controller {
                 if n == 0 {
                     return;
                 }
+                s.state.draft_note = s.ui.get_detail_note().to_string();
                 let c = s.state.board.territory.containers[s.state.draft_container_idx.min(n - 1)].clone();
                 if !c.kind.has_racks() {
                     s.state.draft_storage = StorageKind::Pile;
@@ -943,7 +948,6 @@ impl Controller {
                     Some(r) => {
                         s.state.route = Some(r);
                         s.state.route_back_screen = 4;
-                        s.state.detail_id = tid.clone();
                         s.ui.set_route_title(format!("Маршрут по заданию {}", tid).into());
                         s.refresh_route();
                         s.ui.set_screen(5);
