@@ -1,6 +1,6 @@
 [package]
 name = "neurogruzchik"
-version = "1.0.0"
+version = "0.1.0"
 edition = "2021"
 publish = false
 description = "Нейрогрузчик — пеший сборщик рулонов ткани (Rust + Slint, без Kotlin/Java/JNI)"
@@ -27,7 +27,7 @@ resources = "android-res"
 min_sdk_version = 26
 target_sdk_version = 35
 
-[package.metadata.android.uses_feature]
+[[package.metadata.android.uses_feature]]
 name = "android.hardware.touchscreen"
 required = false
 
