@@ -1,0 +1,53 @@
+[package]
+name = "neurogruzchik"
+version = "1.0.0"
+edition = "2021"
+publish = false
+description = "Нейрогрузчик — пеший сборщик рулонов ткани (Rust + Slint, без Kotlin/Java/JNI)"
+license = "MIT"
+
+[lib]
+name = "neurogruzchik"
+crate-type = ["cdylib"]
+
+[dependencies]
+slint = { version = "1.19.1", features = ["backend-android-activity-06"] }
+neurocore = { path = "../core" }
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[package.metadata.android]
+use_aapt2 = true
+package = "com.aprilspace.neurogruzchik"
+apk_name = "neurogruzchik"
+resources = "android-res"
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 35
+
+[package.metadata.android.uses_feature]
+name = "android.hardware.touchscreen"
+required = false
+
+[package.metadata.android.application]
+label = "Нейрогрузчик"
+icon = "@mipmap/ic_launcher"
+
+[[package.metadata.android.application.activity]]
+name = "android.app.NativeActivity"
+exported = true
+
+[[package.metadata.android.application.activity.meta_data]]
+name = "android.app.lib_name"
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.MAIN"]
+categories = ["android.intent.category.LAUNCHER"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
