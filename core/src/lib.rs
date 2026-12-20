@@ -7,7 +7,7 @@ pub mod route;
 pub mod storage;
 pub mod territory;
 
-pub use board::{demo_rolls, validate_location, Board};
+pub use board::{demo_rolls, validate_location, Board, TakeUndo};
 pub use model::*;
 pub use route::{build_route, Route, RouteStop, StopCell, WalkGraph};
 pub use storage::Storage;

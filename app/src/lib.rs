@@ -5,10 +5,10 @@ slint::include_modules!();
 
 use neurocore::model::*;
 use neurocore::route::Route;
-use neurocore::{Board, Storage};
+use neurocore::{validate_location, Board, Storage, TakeUndo};
 use slint::{ModelRc, VecModel};
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -16,23 +16,24 @@ struct AppState {
     board: Board,
     storage: Storage,
     selected: BTreeSet<String>,
-    /// Текущий открытый рулон (карточка).
     detail_id: String,
-    /// Черновик места в карточке рулона.
-    draft_container_idx: usize,
-    draft_section: u32,
-    draft_level: u8,
-    draft_storage: StorageKind,
-    draft_note: String,
-    /// Текущее открытое задание.
     task_id: String,
-    /// Последний построенный маршрут (для экрана «Маршрут»).
     route: Option<Route>,
-    /// Куда вернуться из маршрута (экран).
     route_back_screen: i32,
     search: String,
-    /// Экран карты, из которого пришли в редактор расстояний.
-    map_back_screen: i32,
+    expert: bool,
+    picker_mode: i32,
+    picker_step: i32,
+    picker_group: String,
+    picker_container_id: String,
+    picker_section: u32,
+    picker_level: u8,
+    picker_note: String,
+    picker_back_screen: i32,
+    browse_container_id: String,
+    browse_section: u32,
+    browse_level: u8,
+    undos: HashMap<String, TakeUndo>,
 }
 
 impl AppState {
@@ -47,16 +48,23 @@ impl AppState {
             storage,
             selected: BTreeSet::new(),
             detail_id: String::new(),
-            draft_container_idx: 0,
-            draft_section: 1,
-            draft_level: 1,
-            draft_storage: StorageKind::Rack,
-            draft_note: String::new(),
             task_id: String::new(),
             route: None,
             route_back_screen: 0,
             search: String::new(),
-            map_back_screen: 6,
+            expert: false,
+            picker_mode: 0,
+            picker_step: 0,
+            picker_group: String::new(),
+            picker_container_id: String::new(),
+            picker_section: 1,
+            picker_level: 1,
+            picker_note: String::new(),
+            picker_back_screen: 0,
+            browse_container_id: String::new(),
+            browse_section: 1,
+            browse_level: 1,
+            undos: HashMap::new(),
         }
     }
 
@@ -65,17 +73,27 @@ impl AppState {
     }
 }
 
+fn parse_len(s: &str) -> f64 {
+    s.trim()
+        .replace(',', ".")
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(0.0)
+}
+
+fn round1(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0
+}
+
 fn fmt_time(ts: i64) -> String {
     if ts <= 0 {
         return "—".to_string();
     }
-    // Простое локальное время без внешних крейтов: UTC + московское смещение не знаем,
-    // поэтому показываем дату/время в UTC с пометкой.
     let secs = ts;
     let days = secs / 86400;
     let rem = secs % 86400;
     let (h, m) = (rem / 3600, (rem % 3600) / 60);
-    // Гражданская дата из дней с 1970-01-01 (алгоритм Говарда Хиннанта).
     let z = days + 719468;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;
     let doe = z - era * 146097;
@@ -89,8 +107,19 @@ fn fmt_time(ts: i64) -> String {
     format!("{:02}.{:02}.{} {:02}:{:02} UTC", d, mo, y, h, m)
 }
 
-fn round1(v: f64) -> f64 {
-    (v * 10.0).round() / 10.0
+/// Группа контейнера для графического выбора места.
+fn group_of(c: &Container) -> &'static str {
+    match c.kind {
+        ContainerKind::Small => "small",
+        ContainerKind::Detached => "detached",
+        ContainerKind::Regular => {
+            if c.level >= 2 {
+                "upper"
+            } else {
+                "lower"
+            }
+        }
+    }
 }
 
 struct Controller {
@@ -113,64 +142,308 @@ impl Controller {
         self.ui.set_status_line(msg.into());
     }
 
+    fn roll_row(&self, r: &Roll, selected: bool) -> RollRow {
+        RollRow {
+            id: r.id.clone().into(),
+            title: format!("{} — {}", r.id, r.name).into(),
+            subtitle: format!("{} • {}", r.location.compact(), r.status.label()).into(),
+            selected,
+            taken: r.status == RollStatus::Issued,
+        }
+    }
+
+    fn cell_roll_row(&self, r: &Roll) -> RollRow {
+        let len = if r.length_m > 0.0 {
+            format!("{} м", round1(r.length_m))
+        } else {
+            "— м".to_string()
+        };
+        RollRow {
+            id: r.id.clone().into(),
+            title: format!("{} — {}", r.id, r.name).into(),
+            subtitle: format!("{} • {}", len, r.status.label()).into(),
+            selected: false,
+            taken: r.status == RollStatus::Issued,
+        }
+    }
+
+    fn pile_roll_row(&self, r: &Roll) -> RollRow {
+        let note = r.location.note.trim();
+        let place = if note.is_empty() {
+            "общая куча".to_string()
+        } else {
+            format!("куча: {}", note)
+        };
+        RollRow {
+            id: r.id.clone().into(),
+            title: format!("{} — {}", r.id, r.name).into(),
+            subtitle: format!("{} • {}", place, r.status.label()).into(),
+            selected: false,
+            taken: r.status == RollStatus::Issued,
+        }
+    }
+
+    /// Заполняет UI-свойства схемы контейнера (стеллаж или куча) и выбранной ячейки.
+    fn fill_container_ui(&self, container_id: &str, section: u32, level: u8) {
+        let ui = &self.ui;
+        let board = &self.state.board;
+        let c = match board.territory.container(container_id) {
+            Some(c) => c,
+            None => {
+                ui.set_container_title("Контейнер не найден".into());
+                ui.set_rack_is_rack(true);
+                ui.set_rack_cols(1);
+                ui.set_rack_cells(ModelRc::new(VecModel::from(Vec::<RackCell>::new())));
+                ui.set_cell_title("".into());
+                ui.set_cell_rolls(ModelRc::new(VecModel::from(Vec::<RollRow>::new())));
+                ui.set_pile_rolls(ModelRc::new(VecModel::from(Vec::<RollRow>::new())));
+                return;
+            }
+        };
+        ui.set_container_title(c.name.clone().into());
+        ui.set_rack_is_rack(c.kind.has_racks());
+        if c.kind.has_racks() {
+            let secs = c.sections.max(1);
+            let sel_sec = section.clamp(1, secs);
+            let sel_lvl = level.clamp(1, 3);
+            ui.set_rack_cols(secs as i32);
+            let mut cells: Vec<RackCell> = Vec::new();
+            for lv in (1..=3u8).rev() {
+                for sec in 1..=secs {
+                    let count = board
+                        .rolls
+                        .iter()
+                        .filter(|r| {
+                            r.location.container == c.id
+                                && r.location.storage == StorageKind::Rack
+                                && r.location.section == sec
+                                && r.location.level == lv
+                        })
+                        .count();
+                    cells.push(RackCell {
+                        section: sec as i32,
+                        level: lv as i32,
+                        label: format!("С{}", sec).into(),
+                        sub: format!("У{}·{}", lv, count).into(),
+                        count: count as i32,
+                        selected: sec == sel_sec && lv == sel_lvl,
+                        empty: count == 0,
+                    });
+                }
+            }
+            ui.set_rack_cells(ModelRc::new(VecModel::from(cells)));
+            ui.set_cell_title(format!("{} — секция {}, уровень {}", c.name, sel_sec, sel_lvl).into());
+            let rows: Vec<RollRow> = board
+                .rolls
+                .iter()
+                .filter(|r| {
+                    r.location.container == c.id
+                        && r.location.storage == StorageKind::Rack
+                        && r.location.section == sel_sec
+                        && r.location.level == sel_lvl
+                })
+                .map(|r| self.cell_roll_row(r))
+                .collect();
+            ui.set_cell_rolls(ModelRc::new(VecModel::from(rows)));
+            ui.set_pile_rolls(ModelRc::new(VecModel::from(Vec::<RollRow>::new())));
+        } else {
+            ui.set_rack_cols(1);
+            ui.set_rack_cells(ModelRc::new(VecModel::from(Vec::<RackCell>::new())));
+            ui.set_cell_title(format!("{} — общая куча", c.name).into());
+            ui.set_cell_rolls(ModelRc::new(VecModel::from(Vec::<RollRow>::new())));
+            let rows: Vec<RollRow> = board
+                .rolls
+                .iter()
+                .filter(|r| r.location.container == c.id)
+                .map(|r| self.pile_roll_row(r))
+                .collect();
+            ui.set_pile_rolls(ModelRc::new(VecModel::from(rows)));
+        }
+    }
+
+    fn refresh_picker(&self) {
+        let ui = &self.ui;
+        let st = &self.state;
+        ui.set_picker_mode(st.picker_mode);
+        ui.set_picker_step(st.picker_step);
+        ui.set_picker_save_label(
+            (if st.picker_mode == 0 {
+                "Сохранить рулон"
+            } else {
+                "Переместить сюда"
+            })
+            .into(),
+        );
+
+        let group_defs = [
+            ("lower", "Нижний уровень", "без лестницы"),
+            ("upper", "Верхний уровень", "только по лестнице"),
+            ("small", "Маленький контейнер", "общая куча, без стеллажей"),
+            ("detached", "Отдельный контейнер", "стоит отдельно"),
+        ];
+        let mut groups: Vec<GroupTile> = Vec::new();
+        for (gid, title, hint) in group_defs {
+            let ids: Vec<&str> = st
+                .board
+                .territory
+                .containers
+                .iter()
+                .filter(|c| group_of(c) == gid)
+                .map(|c| c.id.as_str())
+                .collect();
+            if ids.is_empty() {
+                continue;
+            }
+            groups.push(GroupTile {
+                id: gid.into(),
+                title: title.into(),
+                subtitle: format!("{} • {}", ids.join(", "), hint).into(),
+            });
+        }
+        ui.set_picker_groups(ModelRc::new(VecModel::from(groups)));
+
+        let conts: Vec<ContainerTile> = st
+            .board
+            .territory
+            .containers
+            .iter()
+            .filter(|c| group_of(c) == st.picker_group.as_str())
+            .map(|c| {
+                let cnt = st.board.rolls.iter().filter(|r| r.location.container == c.id).count();
+                let info = if c.kind.has_racks() {
+                    format!("рулонов: {} • секций: {}", cnt, c.sections.max(1))
+                } else {
+                    format!("рулонов: {} • общая куча", cnt)
+                };
+                ContainerTile {
+                    id: c.id.clone().into(),
+                    title: c.name.clone().into(),
+                    subtitle: info.into(),
+                }
+            })
+            .collect();
+        ui.set_picker_containers(ModelRc::new(VecModel::from(conts)));
+
+        if st.picker_step >= 2 && !st.picker_container_id.is_empty() {
+            self.fill_container_ui(&st.picker_container_id, st.picker_section, st.picker_level);
+            if let Some(c) = st.board.territory.container(&st.picker_container_id) {
+                if c.kind.has_racks() {
+                    let secs = c.sections.max(1);
+                    ui.set_picker_place_summary(
+                        format!(
+                            "Куда: {} • секция {} • уровень {}",
+                            c.name,
+                            st.picker_section.clamp(1, secs),
+                            st.picker_level.clamp(1, 3)
+                        )
+                        .into(),
+                    );
+                } else {
+                    let note = ui.get_picker_pile_note().to_string();
+                    let note = note.trim();
+                    ui.set_picker_place_summary(
+                        if note.is_empty() {
+                            format!("Куда: {} • общая куча", c.name)
+                        } else {
+                            format!("Куда: {} • общая куча ({})", c.name, note)
+                        }
+                        .into(),
+                    );
+                }
+            }
+        }
+    }
+
+    fn refresh_container_view(&self) {
+        self.fill_container_ui(
+            &self.state.browse_container_id,
+            self.state.browse_section,
+            self.state.browse_level,
+        );
+    }
+
     /// Полностью обновляет все данные UI из состояния.
     fn refresh_all(&self) {
         let ui = &self.ui;
         let st = &self.state;
         let b = &st.board;
 
-        // Главная.
-        let active_tasks = b.active_tasks().len();
-        let selected = st.selected.len();
-        ui.set_home_summary(
-            format!(
-                "Рулонов: {}  •  Контейнеров: {}  •  Активных заданий: {}  •  Отмечено рулонов: {}",
-                b.rolls.len(),
-                b.territory.containers.len(),
-                active_tasks,
-                selected
-            )
+        ui.set_expert(st.expert);
+
+        let sel = st.selected.len();
+        ui.set_selected_count(sel as i32);
+        ui.set_sel_task_label(
+            if sel > 0 {
+                format!("Создать задание из отмеченных ({})", sel)
+            } else {
+                "Создать задание".to_string()
+            }
+            .into(),
+        );
+        ui.set_sel_route_label(
+            if sel > 0 {
+                format!("Маршрут по отмеченным ({})", sel)
+            } else {
+                "Маршрут по отмеченным".to_string()
+            }
             .into(),
         );
 
+        // Главная.
+        let active = b.active_tasks();
+        ui.set_home_summary(
+            format!(
+                "Рулонов: {} • Контейнеров: {} • Активных заданий: {}",
+                b.rolls.len(),
+                b.territory.containers.len(),
+                active.len()
+            )
+            .into(),
+        );
+        if let Some(t) = active.first() {
+            ui.set_home_has_task(true);
+            ui.set_home_task_id(t.id.clone().into());
+            ui.set_home_task_title(format!("{} — {}", t.id, t.title).into());
+            ui.set_home_task_meta(
+                format!(
+                    "Собрано {} из {} • осталось {}",
+                    t.collected_count(),
+                    t.items.len(),
+                    t.items.len().saturating_sub(t.collected_count())
+                )
+                .into(),
+            );
+        } else {
+            ui.set_home_has_task(false);
+            ui.set_home_task_id("".into());
+            ui.set_home_task_title("".into());
+            ui.set_home_task_meta("".into());
+        }
+
         // Список рулонов (с поиском).
         let q = st.search.trim().to_lowercase();
+        let matches = |r: &Roll| -> bool {
+            q.is_empty()
+                || r.id.to_lowercase().contains(&q)
+                || r.name.to_lowercase().contains(&q)
+                || r.color.to_lowercase().contains(&q)
+                || r.batch.to_lowercase().contains(&q)
+                || r.location.container.to_lowercase().contains(&q)
+                || r.location.code().to_lowercase().contains(&q)
+                || r.notes.to_lowercase().contains(&q)
+        };
         let rows: Vec<RollRow> = b
             .rolls
             .iter()
-            .filter(|r| {
-                q.is_empty()
-                    || r.id.to_lowercase().contains(&q)
-                    || r.name.to_lowercase().contains(&q)
-                    || r.color.to_lowercase().contains(&q)
-                    || r.batch.to_lowercase().contains(&q)
-                    || r.location.container.to_lowercase().contains(&q)
-                    || r.location.code().to_lowercase().contains(&q)
-                    || r.notes.to_lowercase().contains(&q)
-            })
-            .map(|r| RollRow {
-                id: r.id.clone().into(),
-                title: format!("{} • {} — {} [{}]", r.id, r.name, r.location.compact(), r.status.label()).into(),
-                selected: st.selected.contains(&r.id),
-            })
+            .filter(|r| matches(r))
+            .map(|r| self.roll_row(r, st.selected.contains(&r.id)))
             .collect();
+        let shown = rows.len();
         ui.set_rolls(ModelRc::new(VecModel::from(rows)));
         ui.set_rolls_info(
             format!(
-                "Показано {} из {}. «＋» — отметить рулон для задания и маршрута.",
-                b.rolls
-                    .iter()
-                    .filter(|r| {
-                        q.is_empty()
-                            || r.id.to_lowercase().contains(&q)
-                            || r.name.to_lowercase().contains(&q)
-                            || r.color.to_lowercase().contains(&q)
-                            || r.batch.to_lowercase().contains(&q)
-                            || r.location.container.to_lowercase().contains(&q)
-                            || r.location.code().to_lowercase().contains(&q)
-                            || r.notes.to_lowercase().contains(&q)
-                    })
-                    .count(),
+                "Показано {} из {}. «Забрал» — отметить рулон выданным (↩ — отменить), «＋» — отметить для задания.",
+                shown,
                 b.rolls.len()
             )
             .into(),
@@ -183,7 +456,7 @@ impl Controller {
                 id: t.id.clone().into(),
                 title: format!("{} — {}", t.id, t.title).into(),
                 subtitle: format!(
-                    "{}  •  собрано {} из {}  •  создано {}",
+                    "{} • собрано {} из {} • создано {}",
                     t.status.label(),
                     t.collected_count(),
                     t.items.len(),
@@ -194,14 +467,14 @@ impl Controller {
         }
         ui.set_tasks(ModelRc::new(VecModel::from(trows)));
         ui.set_tasks_info(
-            "Задания используют отмеченные рулоны. Отметьте рулоны на экране «Рулоны» или создайте пустое задание."
+            "Отметьте рулоны в списке «Рулоны» кнопкой «＋», затем создайте задание. Кнопка «Забрал» в задании отмечает рулон выданным и обновляет прогресс."
                 .into(),
         );
 
         // Карта и рёбра.
         self.refresh_map();
 
-        // Настройки.
+        // Настройки (эксперт).
         let s = &b.territory.settings;
         ui.set_settings_speed(format!("{}", round1(s.walk_speed_m_per_min)).into());
         ui.set_settings_climb_penalty(format!("{}", round1(s.climb_penalty_m)).into());
@@ -224,7 +497,9 @@ impl Controller {
     fn refresh_map(&self) {
         let ui = &self.ui;
         let t = &self.state.board.territory;
-        // Масштабирование схемы в поле 360 x 380.
+        // Масштабирование схемы в логическое поле 360 x 380; в UI координаты передаются долями.
+        const VW: f64 = 360.0;
+        const VH: f64 = 380.0;
         let mut minx = f64::INFINITY;
         let mut maxx = f64::NEG_INFINITY;
         let mut miny = f64::INFINITY;
@@ -250,13 +525,18 @@ impl Controller {
         let pad = 14.0;
         let spanx = (maxx - minx).max(1.0);
         let spany = (maxy - miny).max(1.0);
-        let k = ((360.0 - 2.0 * pad) / spanx).min((380.0 - 2.0 * pad) / spany);
-        let sx = |x: f64| -> f32 { (pad + (x - minx) * k) as f32 };
-        let sy = |y: f64| -> f32 { (pad + (y - miny) * k) as f32 };
+        let k = ((VW - 2.0 * pad) / spanx).min((VH - 2.0 * pad) / spany);
+        let sx = |x: f64| -> f64 { pad + (x - minx) * k };
+        let sy = |y: f64| -> f64 { pad + (y - miny) * k };
+        let fx = |x: f64| -> f32 { (sx(x) / VW) as f32 };
+        let fy = |y: f64| -> f32 { (sy(y) / VH) as f32 };
 
         let mut lines: Vec<MapLine> = Vec::new();
         for e in &t.edges {
-            let (a, b) = match (t.nodes.iter().find(|n| n.id == e.a), t.nodes.iter().find(|n| n.id == e.b)) {
+            let (a, b) = match (
+                t.nodes.iter().find(|n| n.id == e.a),
+                t.nodes.iter().find(|n| n.id == e.b),
+            ) {
                 (Some(a), Some(b)) => (a, b),
                 _ => continue,
             };
@@ -277,39 +557,34 @@ impl Controller {
         ui.set_map_lines(ModelRc::new(VecModel::from(lines)));
 
         let mut boxes: Vec<MapBox> = Vec::new();
-        // Здание склада.
         if let Some(w) = t.warehouse_node() {
             boxes.push(MapBox {
-                mx: sx(w.x) - 18.0,
-                my: sy(w.y) - 12.0,
-                mw: 36.0,
-                mh: 24.0,
+                id: "W".into(),
+                mx: (sx(w.x) - 18.0) as f32 / VW as f32,
+                my: (sy(w.y) - 12.0) as f32 / VH as f32,
+                mw: 36.0 / VW as f32,
+                mh: 24.0 / VH as f32,
                 label: "Склад".into(),
                 kind: 4,
                 hi: false,
             });
         }
-        // Контейнеры текущего маршрута подсвечиваются на схеме.
         let route_containers: std::collections::HashSet<String> = self
             .state
             .route
             .as_ref()
             .map(|r| r.stops.iter().map(|s| s.container_id.clone()).collect())
             .unwrap_or_default();
-        // Узлы-развилки.
         let mut dots: Vec<MapDot> = Vec::new();
         for n in &t.nodes {
             match n.kind {
-                NodeKind::Junction | NodeKind::Entrance => dots.push(MapDot {
-                    mx: sx(n.x),
-                    my: sy(n.y),
-                    label: n.label.clone().into(),
-                }),
-                NodeKind::StairsBottom | NodeKind::StairsTop => dots.push(MapDot {
-                    mx: sx(n.x),
-                    my: sy(n.y),
-                    label: n.label.clone().into(),
-                }),
+                NodeKind::Junction | NodeKind::Entrance | NodeKind::StairsBottom | NodeKind::StairsTop => {
+                    dots.push(MapDot {
+                        mx: fx(n.x),
+                        my: fy(n.y),
+                        label: n.label.clone().into(),
+                    })
+                }
                 _ => {}
             }
         }
@@ -317,16 +592,17 @@ impl Controller {
 
         for c in &t.containers {
             let kind = match c.kind {
-                ContainerKind::Regular if c.level == 1 => 0,
+                ContainerKind::Regular if c.level <= 1 => 0,
                 ContainerKind::Regular => 1,
                 ContainerKind::Small => 2,
                 ContainerKind::Detached => 3,
             };
             boxes.push(MapBox {
-                mx: sx(c.x),
-                my: sy(c.y),
-                mw: (c.w * k) as f32,
-                mh: (c.h * k) as f32,
+                id: c.id.clone().into(),
+                mx: fx(c.x),
+                my: fy(c.y),
+                mw: ((c.w * k) / VW) as f32,
+                mh: ((c.h * k) / VH) as f32,
                 label: c.id.clone().into(),
                 kind,
                 hi: route_containers.contains(&c.id),
@@ -347,17 +623,33 @@ impl Controller {
             .edges
             .iter()
             .map(|e| {
-                let la = t.nodes.iter().find(|n| n.id == e.a).map(|n| n.label.clone()).unwrap_or(e.a.clone());
-                let lb = t.nodes.iter().find(|n| n.id == e.b).map(|n| n.label.clone()).unwrap_or(e.b.clone());
+                let la = t
+                    .nodes
+                    .iter()
+                    .find(|n| n.id == e.a)
+                    .map(|n| n.label.clone())
+                    .unwrap_or(e.a.clone());
+                let lb = t
+                    .nodes
+                    .iter()
+                    .find(|n| n.id == e.b)
+                    .map(|n| n.label.clone())
+                    .unwrap_or(e.b.clone());
                 EdgeRow {
                     id: e.id.clone().into(),
-                    title: format!("{} — {} ({})", la, lb, if e.label.is_empty() { e.id.as_str() } else { e.label.as_str() }).into(),
+                    title: format!(
+                        "{} — {} ({})",
+                        la,
+                        lb,
+                        if e.label.is_empty() { e.id.as_str() } else { e.label.as_str() }
+                    )
+                    .into(),
                     distance: format!("{}", round1(e.distance_m)).into(),
                     closed: e.closed,
                 }
             })
             .collect();
-        self.ui.set_edges(ModelRc::new(VecModel::from(erows)));
+        ui.set_edges(ModelRc::new(VecModel::from(erows)));
     }
 
     fn refresh_detail(&self) {
@@ -372,52 +664,58 @@ impl Controller {
         ui.set_detail_name(r.name.clone().into());
         ui.set_detail_color(r.color.clone().into());
         ui.set_detail_batch(r.batch.clone().into());
-        ui.set_detail_length(format!("{}", if r.length_m > 0.0 { r.length_m } else { 0.0 }).into());
+        ui.set_detail_length(
+            format!(
+                "{}",
+                if r.length_m > 0.0 {
+                    round1(r.length_m)
+                } else {
+                    0.0
+                }
+            )
+            .into(),
+        );
         ui.set_detail_notes(r.notes.clone().into());
         ui.set_detail_status(format!("Статус: {}", r.status.label()).into());
+        ui.set_detail_taken(r.status == RollStatus::Issued);
 
-        // Черновик места: текущие значения из рулона.
         let t = &st.board.territory;
-        match t.container(&r.location.container) {
+        let place = match t.container(&r.location.container) {
             Some(c) => {
-                ui.set_detail_place(format!("{} ({})", c.name, c.kind.label()).into());
-                ui.set_detail_storage(r.location.storage.label().into());
-                ui.set_detail_section(
-                    if c.kind.has_racks() {
-                        format!("{} из {}", r.location.section.max(1), c.sections.max(1))
+                if c.kind.has_racks() {
+                    format!(
+                        "{} • секция {} • уровень {}",
+                        c.name,
+                        r.location.section.max(1),
+                        r.location.level.clamp(1, 3)
+                    )
+                } else {
+                    let note = r.location.note.trim();
+                    if note.is_empty() {
+                        format!("{} • общая куча", c.name)
                     } else {
-                        "—".to_string()
+                        format!("{} • общая куча ({})", c.name, note)
                     }
-                    .into(),
-                );
-                ui.set_detail_level(
-                    if c.kind.has_racks() {
-                        format!("{} из 3", r.location.level.clamp(1, 3))
-                    } else {
-                        "—".to_string()
-                    }
-                    .into(),
-                );
+                }
             }
-            None => {
-                ui.set_detail_place(format!("Контейнер «{}» не найден на схеме", r.location.container).into());
-                ui.set_detail_storage(r.location.storage.label().into());
-                ui.set_detail_section("—".into());
-                ui.set_detail_level("—".into());
-            }
-        }
-        ui.set_detail_note(r.location.note.clone().into());
+            None => format!("Контейнер «{}» не найден на схеме", r.location.container),
+        };
+        ui.set_detail_place(place.into());
 
-        // История рулона (новые сверху, последние 30).
         let mut hrows: Vec<HistRow> = Vec::new();
-        for h in st.board.history.iter().rev().filter(|h| h.roll_id == r.id).take(30) {
+        for h in st.board.history.iter().rev().filter(|h| h.roll_id == r.id).take(15) {
             let extra = match (&h.from, &h.to) {
                 (Some(from), Some(to)) => format!(" : {} → {}", from.compact(), to.compact()),
                 _ => String::new(),
             };
             hrows.push(HistRow {
                 title: format!("{} — {}{}", fmt_time(h.at), h.action, extra).into(),
-                subtitle: if h.comment.is_empty() { h.roll_label.clone() } else { h.comment.clone() }.into(),
+                subtitle: if h.comment.is_empty() {
+                    h.roll_label.clone()
+                } else {
+                    h.comment.clone()
+                }
+                .into(),
             });
         }
         ui.set_detail_history(ModelRc::new(VecModel::from(hrows)));
@@ -431,12 +729,14 @@ impl Controller {
             None => {
                 ui.set_task_title("Задание не найдено".into());
                 ui.set_task_summary("".into());
-                ui.set_task_items(ModelRc::new(VecModel::from(Vec::new())));
+                ui.set_task_done(false);
+                ui.set_task_items(ModelRc::new(VecModel::from(Vec::<TaskRow>::new())));
                 return;
             }
         };
         ui.set_task_id(t.id.clone().into());
         ui.set_task_title(format!("{} — {}", t.id, t.title).into());
+        ui.set_task_done(t.status == TaskStatus::Done);
         let mut summary = format!(
             "Статус: {} • Собрано {} из {}",
             t.status.label(),
@@ -446,7 +746,6 @@ impl Controller {
         if let Some(f) = t.finished_at {
             summary.push_str(&format!(" • Завершено {}", fmt_time(f)));
         }
-        // Короткая сводка маршрута по несобранным.
         if let Some(r) = st.board.route_for_task(&t.id) {
             if !r.stops.is_empty() {
                 summary.push_str(&format!(
@@ -460,19 +759,27 @@ impl Controller {
             }
         }
         ui.set_task_summary(summary.into());
-        let rows: Vec<TextRow> = t
+        let rows: Vec<TaskRow> = t
             .items
             .iter()
-            .map(|it| {
-                let (label, place) = match st.board.roll(&it.roll_id) {
-                    Some(r) => (format!("{} {}", r.id, r.name), r.location.compact()),
-                    None => (it.roll_id.clone(), "нет в базе".to_string()),
-                };
-                TextRow {
+            .map(|it| match st.board.roll(&it.roll_id) {
+                Some(r) => TaskRow {
+                    id: r.id.clone().into(),
+                    title: format!("{} {}", r.id, r.name).into(),
+                    subtitle: format!(
+                        "{} • {}",
+                        r.location.compact(),
+                        if it.collected { "собран" } else { "не собран" }
+                    )
+                    .into(),
+                    taken: r.status == RollStatus::Issued,
+                },
+                None => TaskRow {
                     id: it.roll_id.clone().into(),
-                    title: format!("{} {} — {}", if it.collected { "✓ собран" } else { "☐ не собран" }, label, place).into(),
-                    subtitle: "".into(),
-                }
+                    title: it.roll_id.clone().into(),
+                    subtitle: "нет в базе".into(),
+                    taken: false,
+                },
             })
             .collect();
         ui.set_task_items(ModelRc::new(VecModel::from(rows)));
@@ -505,13 +812,7 @@ impl Controller {
                 let cells = s
                     .cells
                     .iter()
-                    .map(|c| {
-                        format!(
-                            "{}: {}",
-                            c.code,
-                            c.roll_ids.join(", ")
-                        )
-                    })
+                    .map(|c| format!("{}: {}", c.code, c.roll_ids.join(", ")))
                     .collect::<Vec<_>>()
                     .join("   |   ");
                 StopRow {
@@ -534,7 +835,7 @@ impl Controller {
             .collect();
         ui.set_unreachable(ModelRc::new(VecModel::from(unreachable)));
         let mut summary = format!(
-            "Всего: {} шт • путь {:.0} м (по территории {:.0} м, внутри контейнеров {:.0} м) • ~{:.0} мин\nЛестницы: подъёмов {}, спусков {} • Рулонов: {} • Точек: {}\nОптимизация: {}\nВозврат к складу: {:.0} м (лестниц: ↑{} ↓{})",
+            "Всего: {} шт • путь {:.0} м (по территории {:.0} м, внутри контейнеров {:.0} м) • ~{:.0} мин\nЛестницы: подъёмов {}, спусков {} • Точек: {}\nОптимизация: {}\nВозврат к складу: {:.0} м (лестниц: ↑{} ↓{})",
             r.total_rolls,
             r.total_m,
             r.outside_m,
@@ -542,7 +843,6 @@ impl Controller {
             r.minutes,
             r.climbs,
             r.descents,
-            r.total_rolls,
             r.stops.len(),
             r.order_optimized_by,
             r.return_m,
@@ -555,6 +855,133 @@ impl Controller {
         ui.set_route_summary(summary.into());
     }
 
+    fn apply_card_fields(&mut self) -> bool {
+        let id = self.state.detail_id.clone();
+        let name = self.ui.get_detail_name().to_string();
+        let color = self.ui.get_detail_color().to_string();
+        let batch = self.ui.get_detail_batch().to_string();
+        let length = parse_len(&self.ui.get_detail_length().to_string());
+        let notes = self.ui.get_detail_notes().to_string();
+        let now = neurocore::now_ts();
+        if let Some(r) = self.state.board.roll_mut(&id) {
+            r.name = if name.trim().is_empty() {
+                "Без названия".to_string()
+            } else {
+                name.trim().to_string()
+            };
+            r.color = color.trim().to_string();
+            r.batch = batch.trim().to_string();
+            r.length_m = length;
+            r.notes = notes.trim().to_string();
+            r.updated_at = now;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn open_picker(&mut self, mode: i32) {
+        let prev_screen = self.ui.get_screen();
+        self.state.picker_mode = mode;
+        self.state.picker_step = 0;
+        self.state.picker_group.clear();
+        self.state.picker_container_id.clear();
+        self.state.picker_section = 1;
+        self.state.picker_level = 1;
+        self.state.picker_note.clear();
+        self.state.picker_back_screen = prev_screen;
+        self.ui.set_picker_pile_note("".into());
+        if mode == 0 {
+            self.ui.set_picker_field_name("".into());
+            self.ui.set_picker_field_color("".into());
+            self.ui.set_picker_field_length("".into());
+        }
+        self.refresh_picker();
+        self.ui.set_screen(9);
+        self.toast(if mode == 0 {
+            "Новый рулон: выберите группу контейнеров"
+        } else {
+            "Выберите новое место: группа контейнеров"
+        });
+    }
+
+    fn picker_location(&self) -> Option<Location> {
+        let c = self
+            .state
+            .board
+            .territory
+            .container(&self.state.picker_container_id)?;
+        if c.kind.has_racks() {
+            Some(Location {
+                container: c.id.clone(),
+                storage: StorageKind::Rack,
+                section: self.state.picker_section.clamp(1, c.sections.max(1)),
+                level: self.state.picker_level.clamp(1, 3),
+                note: String::new(),
+            })
+        } else {
+            Some(Location {
+                container: c.id.clone(),
+                storage: StorageKind::Pile,
+                section: 0,
+                level: 0,
+                note: self.state.picker_note.trim().to_string(),
+            })
+        }
+    }
+
+    /// После изменения данных: сохранить, обновить все экраны и открытые схемы.
+    fn after_change(&mut self) {
+        self.state.persist();
+        self.refresh_all();
+        let screen = self.ui.get_screen();
+        if screen == 9 {
+            self.refresh_picker();
+        }
+        if screen == 10 {
+            self.refresh_container_view();
+        }
+    }
+
+    /// Один тап «Забрал» / отмена «Забрал».
+    fn take_toggle(&mut self, roll_id: &str) {
+        let now = neurocore::now_ts();
+        let status = match self.state.board.roll(roll_id) {
+            Some(r) => r.status,
+            None => {
+                self.toast("Рулон не найден");
+                return;
+            }
+        };
+        if self.ui.get_screen() == 2 && self.state.detail_id == roll_id {
+            // Сохранить введённые, но ещё не сохранённые поля карточки.
+            self.apply_card_fields();
+        }
+        if status == RollStatus::Issued {
+            let undo = self.state.undos.get(roll_id).cloned().unwrap_or(TakeUndo {
+                roll_id: roll_id.to_string(),
+                prev_status: RollStatus::AtPlace,
+                task_ids: Vec::new(),
+            });
+            if self.state.board.undo_take_roll(&undo, now) {
+                self.state.undos.remove(roll_id);
+                self.after_change();
+                self.toast(&format!("Отметка «Забрал» отменена: {}", roll_id));
+            } else {
+                self.toast("Не удалось отменить отметку");
+            }
+        } else if let Some(u) = self.state.board.take_roll(roll_id, now) {
+            self.state.undos.insert(roll_id.to_string(), u);
+            self.after_change();
+            self.toast(&format!(
+                "Забрал {} — выдан, история и задание обновлены (↩ — отменить)",
+                roll_id
+            ));
+        } else {
+            self.toast("Рулон не найден");
+        }
+    }
+
     fn wire(c: &Rc<RefCell<Controller>>) {
         let ui = Controller::ui_of(c);
 
@@ -562,18 +989,36 @@ impl Controller {
         {
             let cc = c.clone();
             ui.on_nav(move |screen| {
-                let mut s = cc.borrow_mut();
+                let s = cc.borrow();
+                if screen == 2 && s.state.detail_id.is_empty() {
+                    return;
+                }
+                if screen == 4 && s.state.task_id.is_empty() {
+                    s.ui.set_screen(3);
+                    return;
+                }
                 s.ui.set_screen(screen);
-                if screen != 1 {
-                    // ничего
-                }
-                if screen == 5 && s.state.route.is_none() {
-                    // Маршрут откроется после построения.
-                }
                 if screen == 6 {
-                    s.state.map_back_screen = 6;
                     s.refresh_map();
                 }
+                if screen == 1 {
+                    s.refresh_all();
+                }
+            });
+        }
+
+        // Режим Рабочий / Эксперт.
+        {
+            let cc = c.clone();
+            ui.on_set_mode(move |expert| {
+                let mut s = cc.borrow_mut();
+                s.state.expert = expert;
+                s.refresh_all();
+                s.toast(if expert {
+                    "Режим эксперта включён: настройки и редактор расстояний в «Ещё»"
+                } else {
+                    "Рабочий режим"
+                });
             });
         }
 
@@ -594,13 +1039,21 @@ impl Controller {
                 let mut s = cc.borrow_mut();
                 s.state.detail_id = id.to_string();
                 s.state.task_id.clear();
-                s.sync_draft_from_roll();
                 s.refresh_detail();
                 s.ui.set_screen(2);
             });
         }
 
-        // Выбор рулона.
+        // «Забрал» / отмена.
+        {
+            let cc = c.clone();
+            ui.on_roll_take_toggle(move |id| {
+                let mut s = cc.borrow_mut();
+                s.take_toggle(&id);
+            });
+        }
+
+        // Выбор рулона для задания/маршрута.
         {
             let cc = c.clone();
             ui.on_roll_toggle_select(move |id| {
@@ -624,39 +1077,256 @@ impl Controller {
             });
         }
 
-        // Новый рулон.
+        // Новый рулон (мастер).
         {
             let cc = c.clone();
-            ui.on_roll_new(move || {
+            ui.on_picker_new(move || {
                 let mut s = cc.borrow_mut();
-                let now = neurocore::now_ts();
-                let first = s.state.board.territory.containers.first().map(|c| c.id.clone()).unwrap_or_default();
-                let roll = Roll {
-                    id: String::new(),
-                    name: "Новый рулон".to_string(),
-                    color: String::new(),
-                    batch: String::new(),
-                    length_m: 0.0,
-                    location: Location { container: first, storage: StorageKind::Rack, section: 1, level: 1, note: String::new() },
-                    notes: String::new(),
-                    status: RollStatus::AtPlace,
-                    created_at: 0,
-                    updated_at: 0,
-                };
-                let id = s.state.board.add_roll(roll, now);
-                s.state.persist();
-                s.state.detail_id = id;
-                s.state.task_id.clear();
-                s.state.search.clear();
-                s.ui.set_search_text("".into());
-                s.sync_draft_from_roll();
-                s.refresh_all();
-                s.ui.set_screen(2);
-                s.toast("Создан новый рулон — заполните поля и сохраните");
+                s.open_picker(0);
             });
         }
 
-        // Удалить рулон.
+        // Изменить место рулона (мастер).
+        {
+            let cc = c.clone();
+            ui.on_roll_move_open(move || {
+                let mut s = cc.borrow_mut();
+                if s.state.detail_id.is_empty() {
+                    return;
+                }
+                // Сохраним текущие поля карточки, чтобы не потерять введённое.
+                if s.apply_card_fields() {
+                    s.state.persist();
+                    s.refresh_detail();
+                }
+                s.open_picker(1);
+            });
+        }
+
+        // Мастер: выбор группы.
+        {
+            let cc = c.clone();
+            ui.on_picker_group(move |gid| {
+                let mut s = cc.borrow_mut();
+                s.state.picker_group = gid.to_string();
+                s.state.picker_step = 1;
+                s.refresh_picker();
+            });
+        }
+
+        // Мастер: выбор контейнера.
+        {
+            let cc = c.clone();
+            ui.on_picker_container(move |cid| {
+                let mut s = cc.borrow_mut();
+                let cid = cid.to_string();
+                let kind = s.state.board.territory.container(&cid).map(|c| c.kind);
+                s.state.picker_container_id = cid;
+                match kind {
+                    Some(k) if k.has_racks() => {
+                        s.state.picker_section = 1;
+                        s.state.picker_level = 1;
+                    }
+                    Some(_) => {
+                        s.state.picker_section = 0;
+                        s.state.picker_level = 0;
+                        s.state.picker_note.clear();
+                        s.ui.set_picker_pile_note("".into());
+                    }
+                    None => {
+                        s.toast("Контейнер не найден");
+                        return;
+                    }
+                }
+                s.state.picker_step = 2;
+                s.refresh_picker();
+            });
+        }
+
+        // Мастер: выбор ячейки стеллажа.
+        {
+            let cc = c.clone();
+            ui.on_picker_cell(move |sec, lvl| {
+                let mut s = cc.borrow_mut();
+                let cid = s.state.picker_container_id.clone();
+                let maxs = match s.state.board.territory.container(&cid) {
+                    Some(c) => c.sections.max(1),
+                    None => return,
+                };
+                s.state.picker_section = (sec as u32).clamp(1, maxs);
+                s.state.picker_level = (lvl as u8).clamp(1, 3);
+                s.refresh_picker();
+            });
+        }
+
+        // Мастер: назад на шаг / отмена.
+        {
+            let cc = c.clone();
+            ui.on_picker_back(move || {
+                let mut s = cc.borrow_mut();
+                if s.state.picker_step > 0 {
+                    s.state.picker_step -= 1;
+                    s.refresh_picker();
+                } else {
+                    s.ui.set_screen(s.state.picker_back_screen);
+                    s.toast("");
+                }
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_picker_cancel(move || {
+                let s = cc.borrow();
+                s.ui.set_screen(s.state.picker_back_screen);
+                s.toast("");
+            });
+        }
+
+        // Мастер: сохранить рулон / переместить.
+        {
+            let cc = c.clone();
+            ui.on_picker_save(move || {
+                let mut s = cc.borrow_mut();
+                if s.state.picker_container_id.is_empty() {
+                    s.toast("Сначала выберите место на схеме");
+                    return;
+                }
+                s.state.picker_note = s.ui.get_picker_pile_note().to_string();
+                let loc = match s.picker_location() {
+                    Some(l) => l,
+                    None => {
+                        s.toast("Контейнер не найден");
+                        return;
+                    }
+                };
+                let terr = s.state.board.territory.clone();
+                if let Err(e) = validate_location(&terr, &loc) {
+                    s.toast(&format!("Ошибка места: {}", e));
+                    return;
+                }
+                let now = neurocore::now_ts();
+                if s.state.picker_mode == 0 {
+                    let name = s.ui.get_picker_field_name().to_string();
+                    if name.trim().is_empty() {
+                        s.toast("Укажите название ткани");
+                        return;
+                    }
+                    let color = s.ui.get_picker_field_color().to_string();
+                    let length = parse_len(&s.ui.get_picker_field_length().to_string());
+                    let roll = Roll {
+                        id: String::new(),
+                        name: name.trim().to_string(),
+                        color: color.trim().to_string(),
+                        batch: String::new(),
+                        length_m: length,
+                        location: loc,
+                        notes: String::new(),
+                        status: RollStatus::AtPlace,
+                        created_at: 0,
+                        updated_at: 0,
+                    };
+                    let id = s.state.board.add_roll(roll, now);
+                    s.state.detail_id = id.clone();
+                    s.state.task_id.clear();
+                    s.state.persist();
+                    s.refresh_all();
+                    s.refresh_detail();
+                    s.ui.set_screen(2);
+                    s.toast(&format!("Рулон {} добавлен — можно уточнить данные", id));
+                } else {
+                    let id = s.state.detail_id.clone();
+                    match s.state.board.move_roll(&id, loc, "через схему склада", now) {
+                        Ok(()) => {
+                            s.state.persist();
+                            s.refresh_all();
+                            s.refresh_detail();
+                            s.ui.set_screen(2);
+                            s.toast("Рулон перемещён в новое место");
+                        }
+                        Err(e) => s.toast(&format!("Ошибка: {}", e)),
+                    }
+                }
+            });
+        }
+
+        // Карта: нажатие на контейнер.
+        {
+            let cc = c.clone();
+            ui.on_map_box_click(move |bid| {
+                let mut s = cc.borrow_mut();
+                let bid = bid.to_string();
+                if bid == "W" || s.state.board.territory.container(&bid).is_none() {
+                    s.toast("Это здание склада — выберите контейнер на схеме");
+                    return;
+                }
+                s.state.browse_container_id = bid.clone();
+                if let Some(c) = s.state.board.territory.container(&bid) {
+                    if c.kind.has_racks() {
+                        s.state.browse_section = 1;
+                        s.state.browse_level = 1;
+                    } else {
+                        s.state.browse_section = 0;
+                        s.state.browse_level = 0;
+                    }
+                }
+                s.refresh_container_view();
+                s.ui.set_screen(10);
+            });
+        }
+
+        // Схема контейнера: выбор ячейки.
+        {
+            let cc = c.clone();
+            ui.on_cell_click(move |sec, lvl| {
+                let mut s = cc.borrow_mut();
+                let cid = s.state.browse_container_id.clone();
+                let maxs = match s.state.board.territory.container(&cid) {
+                    Some(c) => c.sections.max(1),
+                    None => return,
+                };
+                s.state.browse_section = (sec as u32).clamp(1, maxs);
+                s.state.browse_level = (lvl as u8).clamp(1, 3);
+                s.refresh_container_view();
+            });
+        }
+
+        // Карточка: сохранить поля.
+        {
+            let cc = c.clone();
+            ui.on_roll_save(move || {
+                let mut s = cc.borrow_mut();
+                if s.apply_card_fields() {
+                    s.state.persist();
+                    s.refresh_all();
+                    s.refresh_detail();
+                    s.toast("Изменения сохранены");
+                }
+            });
+        }
+
+        // Карточка: статус (эксперт).
+        {
+            let cc = c.clone();
+            ui.on_roll_set_status(move |idx| {
+                let mut s = cc.borrow_mut();
+                let id = s.state.detail_id.clone();
+                let status = RollStatus::from_index(idx as i64);
+                s.apply_card_fields();
+                if s.state.board.change_status(&id, status, "из карточки рулона", neurocore::now_ts()) {
+                    s.state.persist();
+                    s.refresh_all();
+                    s.refresh_detail();
+                    s.toast(&format!("Статус: {}", status.label()));
+                } else {
+                    s.state.persist();
+                    s.refresh_all();
+                    s.refresh_detail();
+                    s.toast("Статус уже установлен");
+                }
+            });
+        }
+
+        // Карточка: удалить рулон (эксперт).
         {
             let cc = c.clone();
             ui.on_roll_delete(move || {
@@ -668,179 +1338,17 @@ impl Controller {
                 let before = s.state.board.rolls.len();
                 s.state.board.rolls.retain(|r| r.id != id);
                 if s.state.board.rolls.len() < before {
-                    // Убираем из заданий.
                     for t in s.state.board.tasks.iter_mut() {
                         t.items.retain(|i| i.roll_id != id);
                     }
                     s.state.selected.remove(&id);
+                    s.state.undos.remove(&id);
                     s.state.detail_id.clear();
                     s.state.persist();
                     s.refresh_all();
                     s.ui.set_screen(1);
                     s.toast(&format!("Рулон {} удалён", id));
                 }
-            });
-        }
-
-        // Сохранить изменения карточки.
-        {
-            let cc = c.clone();
-            ui.on_roll_save(move || {
-                let mut s = cc.borrow_mut();
-                if s.apply_card_fields() {
-                    s.sync_draft_from_roll();
-                    s.state.persist();
-                    s.refresh_all();
-                    s.refresh_detail();
-                    s.toast("Изменения сохранены");
-                }
-            });
-        }
-
-        // Перемещение рулона в черновик места.
-        {
-            let cc = c.clone();
-            ui.on_roll_move(move || {
-                let mut s = cc.borrow_mut();
-                let id = s.state.detail_id.clone();
-                s.apply_card_fields();
-                s.state.draft_note = s.ui.get_detail_note().to_string();
-                let loc = s.draft_location();
-                match s.state.board.move_roll(&id, loc, "из карточки рулона", neurocore::now_ts()) {
-                    Ok(()) => {
-                        s.sync_draft_from_roll();
-                        s.state.persist();
-                        s.refresh_all();
-                        s.refresh_detail();
-                        s.toast("Рулон перемещён");
-                    }
-                    Err(e) => s.toast(&format!("Ошибка: {}", e)),
-                }
-            });
-        }
-
-        // Переключение статуса.
-        {
-            let cc = c.clone();
-            ui.on_roll_set_status(move |idx| {
-                let mut s = cc.borrow_mut();
-                let id = s.state.detail_id.clone();
-                let status = RollStatus::from_index(idx as i64);
-                let fields_ok = s.apply_card_fields();
-                if s.state.board.change_status(&id, status, "из карточки рулона", neurocore::now_ts()) {
-                    s.state.persist();
-                    s.refresh_all();
-                    s.refresh_detail();
-                    s.toast(&format!("Статус: {}", status.label()));
-                } else if fields_ok {
-                    s.state.persist();
-                    s.refresh_all();
-                    s.refresh_detail();
-                    s.toast("Статус уже установлен");
-                } else {
-                    s.toast("Статус не изменён");
-                }
-            });
-        }
-
-        // Кнопки черновика места: контейнер.
-        {
-            let cc = c.clone();
-            ui.on_detail_cont_step(move |dir| {
-                let mut s = cc.borrow_mut();
-                let n = s.state.board.territory.containers.len();
-                if n == 0 {
-                    return;
-                }
-                s.state.draft_note = s.ui.get_detail_note().to_string();
-                // Берём контейнер из черновика (по индексу).
-                let cur = s.state.draft_container_idx.min(n - 1);
-                let next = if dir >= 0 { (cur + 1) % n } else { (cur + n - 1) % n };
-                let c = s.state.board.territory.containers[next].clone();
-                s.state.draft_container_idx = next;
-                s.state.draft_storage = if c.kind == ContainerKind::Small { StorageKind::Pile } else { StorageKind::Rack };
-                s.state.draft_section = if c.kind.has_racks() { s.state.draft_section.clamp(1, c.sections.max(1)) } else { 0 };
-                s.state.draft_level = if c.kind.has_racks() { s.state.draft_level.clamp(1, 3) } else { 0 };
-                s.show_draft();
-            });
-        }
-
-        // Кнопка: секция.
-        {
-            let cc = c.clone();
-            ui.on_detail_section_step(move |dir| {
-                let mut s = cc.borrow_mut();
-                let n = s.state.board.territory.containers.len();
-                if n == 0 {
-                    return;
-                }
-                s.state.draft_note = s.ui.get_detail_note().to_string();
-                let c = s.state.board.territory.containers[s.state.draft_container_idx.min(n - 1)].clone();
-                if !c.kind.has_racks() {
-                    s.toast("В маленьком контейнере секций нет — общая куча");
-                    return;
-                }
-                let maxs = c.sections.max(1);
-                let cur = s.state.draft_section.max(1).min(maxs) as i32;
-                let mut next = cur + if dir >= 0 { 1 } else { -1 };
-                if next < 1 {
-                    next = maxs as i32;
-                }
-                if next as u32 > maxs {
-                    next = 1;
-                }
-                s.state.draft_section = next as u32;
-                s.show_draft();
-            });
-        }
-
-        // Кнопка: уровень.
-        {
-            let cc = c.clone();
-            ui.on_detail_level_step(move |dir| {
-                let mut s = cc.borrow_mut();
-                let n = s.state.board.territory.containers.len();
-                if n == 0 {
-                    return;
-                }
-                s.state.draft_note = s.ui.get_detail_note().to_string();
-                let c = s.state.board.territory.containers[s.state.draft_container_idx.min(n - 1)].clone();
-                if !c.kind.has_racks() {
-                    s.toast("В маленьком контейнере уровней нет — общая куча");
-                    return;
-                }
-                let cur = s.state.draft_level.clamp(1, 3) as i32;
-                let mut next = cur + if dir >= 0 { 1 } else { -1 };
-                if next < 1 {
-                    next = 3;
-                }
-                if next > 3 {
-                    next = 1;
-                }
-                s.state.draft_level = next as u8;
-                s.show_draft();
-            });
-        }
-
-        // Кнопка: тип хранения.
-        {
-            let cc = c.clone();
-            ui.on_detail_storage_toggle(move || {
-                let mut s = cc.borrow_mut();
-                let n = s.state.board.territory.containers.len();
-                if n == 0 {
-                    return;
-                }
-                s.state.draft_note = s.ui.get_detail_note().to_string();
-                let c = s.state.board.territory.containers[s.state.draft_container_idx.min(n - 1)].clone();
-                if !c.kind.has_racks() {
-                    s.state.draft_storage = StorageKind::Pile;
-                    s.toast("Маленький контейнер: только общая куча");
-                } else {
-                    s.state.draft_storage = StorageKind::Rack;
-                    s.toast("Обычный/отдельный контейнер: только стеллаж");
-                }
-                s.show_draft();
             });
         }
 
@@ -854,9 +1362,14 @@ impl Controller {
                 let now = neurocore::now_ts();
                 let id = s.state.board.create_task(&title, &ids, now);
                 if let Some(t) = s.state.board.task_mut(&id) {
-                    t.title = if title.trim().is_empty() { format!("Задание {}", id) } else { title.trim().to_string() };
+                    t.title = if title.trim().is_empty() {
+                        format!("Задание {}", id)
+                    } else {
+                        title.trim().to_string()
+                    };
                 }
                 s.state.task_id = id.clone();
+                s.state.detail_id.clear();
                 s.state.selected.clear();
                 s.ui.set_new_task_title("".into());
                 s.state.persist();
@@ -883,7 +1396,7 @@ impl Controller {
                 }
                 let ids: Vec<String> = s.state.selected.iter().cloned().collect();
                 if ids.is_empty() {
-                    s.toast("Сначала отметьте рулоны на экране «Рулоны»");
+                    s.toast("Сначала отметьте рулоны на экране «Рулоны» кнопкой «＋»");
                     return;
                 }
                 let added = s.state.board.add_items_to_task(&tid, &ids);
@@ -943,7 +1456,7 @@ impl Controller {
             });
         }
 
-        // Задание: убрать рулон из задания.
+        // Задание: убрать рулон.
         {
             let cc = c.clone();
             ui.on_task_item_remove(move |roll_id| {
@@ -959,31 +1472,6 @@ impl Controller {
                     s.refresh_all();
                     s.refresh_task();
                     s.toast(&format!("Рулон {} убран из задания", rid));
-                }
-            });
-        }
-
-        // Задание: переключить «собран».
-        {
-            let cc = c.clone();
-            ui.on_task_item_toggle(move |roll_id| {
-                let mut s = cc.borrow_mut();
-                let tid = s.state.task_id.clone();
-                let rid = roll_id.to_string();
-                if s.state.board.task(&tid).map(|t| t.status == TaskStatus::Done).unwrap_or(false) {
-                    s.toast("Задание завершено — сначала откройте его снова");
-                    return;
-                }
-                let cur = s
-                    .state
-                    .board
-                    .task(&tid)
-                    .and_then(|t| t.items.iter().find(|i| i.roll_id == rid).map(|i| i.collected))
-                    .unwrap_or(false);
-                if s.state.board.mark_collected(&tid, &rid, !cur, neurocore::now_ts()) {
-                    s.state.persist();
-                    s.refresh_all();
-                    s.refresh_task();
                 }
             });
         }
@@ -1069,13 +1557,19 @@ impl Controller {
             });
         }
 
-        // Настройки: сохранить.
+        // Настройки: сохранить (эксперт).
         {
             let cc = c.clone();
             ui.on_settings_save(move || {
                 let mut s = cc.borrow_mut();
                 let parse = |t: String, def: f64, lo: f64, hi: f64| -> f64 {
-                    t.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(lo, hi)).unwrap_or(def)
+                    t.trim()
+                        .replace(',', ".")
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite())
+                        .map(|v| v.clamp(lo, hi))
+                        .unwrap_or(def)
                 };
                 let def = Settings::default();
                 let speed = parse(s.ui.get_settings_speed().to_string(), def.walk_speed_m_per_min, 5.0, 300.0);
@@ -1095,19 +1589,18 @@ impl Controller {
             });
         }
 
-        // Экспорт JSON.
+        // Экспорт JSON (эксперт).
         {
             let cc = c.clone();
             ui.on_export_json(move || {
                 let s = cc.borrow_mut();
                 let json = s.state.board.export_json();
                 s.ui.set_export_text(json.into());
-                s.ui.set_export_visible(true);
                 s.toast("JSON выгружен в поле ниже — можно скопировать");
             });
         }
 
-        // Импорт JSON.
+        // Импорт JSON (эксперт).
         {
             let cc = c.clone();
             ui.on_import_json(move || {
@@ -1120,6 +1613,7 @@ impl Controller {
                         s.state.detail_id.clear();
                         s.state.task_id.clear();
                         s.state.route = None;
+                        s.state.undos.clear();
                         s.state.persist();
                         s.refresh_all();
                         s.toast("Данные импортированы");
@@ -1129,7 +1623,7 @@ impl Controller {
             });
         }
 
-        // Сброс демо.
+        // Сброс демо (эксперт).
         {
             let cc = c.clone();
             ui.on_reset_demo(move || {
@@ -1152,6 +1646,7 @@ impl Controller {
                 s.state.task_id.clear();
                 s.state.route = None;
                 s.state.search.clear();
+                s.state.undos.clear();
                 s.ui.set_search_text("".into());
                 s.state.persist();
                 s.refresh_all();
@@ -1162,105 +1657,6 @@ impl Controller {
 
     fn ui_of(c: &Rc<RefCell<Controller>>) -> Rc<MainWindow> {
         c.borrow().ui.clone()
-    }
-
-    fn draft_location(&self) -> Location {
-        let st = &self.state;
-        let n = st.board.territory.containers.len();
-        let c = if n == 0 { None } else { Some(&st.board.territory.containers[st.draft_container_idx.min(n - 1)]) };
-        match c {
-            Some(c) => {
-                if c.kind == ContainerKind::Small {
-                    Location {
-                        container: c.id.clone(),
-                        storage: StorageKind::Pile,
-                        section: 0,
-                        level: 0,
-                        note: self.state.draft_note.trim().to_string(),
-                    }
-                } else {
-                    Location {
-                        container: c.id.clone(),
-                        storage: StorageKind::Rack,
-                        section: self.state.draft_section.max(1),
-                        level: self.state.draft_level.clamp(1, 3),
-                        note: String::new(),
-                    }
-                }
-            }
-            None => Location::default(),
-        }
-    }
-
-    /// Синхронизирует черновик места с открытым рулоном.
-    fn sync_draft_from_roll(&mut self) {
-        let id = self.state.detail_id.clone();
-        let roll = match self.state.board.roll(&id) {
-            Some(r) => r.clone(),
-            None => return,
-        };
-        let t = &self.state.board.territory;
-        match t.containers.iter().position(|c| c.id == roll.location.container) {
-            Some(cidx) => {
-                let c = &t.containers[cidx];
-                self.state.draft_container_idx = cidx;
-                self.state.draft_storage = if c.kind == ContainerKind::Small { StorageKind::Pile } else { StorageKind::Rack };
-                self.state.draft_section = if c.kind.has_racks() { roll.location.section.max(1) } else { 0 };
-                self.state.draft_level = if c.kind.has_racks() { roll.location.level.clamp(1, 3) } else { 0 };
-                self.state.draft_note = roll.location.note.clone();
-            }
-            None => {
-                self.state.draft_container_idx = 0;
-                self.state.draft_storage = roll.location.storage;
-                self.state.draft_section = roll.location.section.max(1);
-                self.state.draft_level = roll.location.level.clamp(1, 3);
-                self.state.draft_note = roll.location.note.clone();
-            }
-        }
-    }
-
-    /// Переносит введённые в карточке поля в модель рулона (без записи в БД).
-    fn apply_card_fields(&mut self) -> bool {
-        let id = self.state.detail_id.clone();
-        let name = self.ui.get_detail_name().to_string();
-        let color = self.ui.get_detail_color().to_string();
-        let batch = self.ui.get_detail_batch().to_string();
-        let length: f64 = self.ui.get_detail_length().to_string().trim().replace(',', ".").parse().unwrap_or(0.0);
-        let notes = self.ui.get_detail_notes().to_string();
-        let now = neurocore::now_ts();
-        if let Some(r) = self.state.board.roll_mut(&id) {
-            r.name = if name.trim().is_empty() { "Без названия".to_string() } else { name.trim().to_string() };
-            r.color = color.trim().to_string();
-            r.batch = batch.trim().to_string();
-            r.length_m = if length.is_finite() && length > 0.0 { length } else { 0.0 };
-            r.notes = notes.trim().to_string();
-            r.updated_at = now;
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Отображает черновик места в UI карточки.
-    fn show_draft(&self) {
-        let ui = &self.ui;
-        let st = &self.state;
-        let n = st.board.territory.containers.len();
-        if n == 0 {
-            return;
-        }
-        let c = &st.board.territory.containers[st.draft_container_idx.min(n - 1)];
-        ui.set_detail_place(format!("{} ({})", c.name, c.kind.label()).into());
-        if c.kind == ContainerKind::Small {
-            ui.set_detail_storage(StorageKind::Pile.label().into());
-            ui.set_detail_section("—".into());
-            ui.set_detail_level("—".into());
-        } else {
-            ui.set_detail_storage(StorageKind::Rack.label().into());
-            ui.set_detail_section(format!("{} из {}", st.draft_section.max(1), c.sections.max(1)).into());
-            ui.set_detail_level(format!("{} из 3", st.draft_level.clamp(1, 3)).into());
-        }
-        ui.set_detail_note(st.draft_note.clone().into());
     }
 }
 

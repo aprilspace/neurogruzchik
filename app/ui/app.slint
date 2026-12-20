@@ -1,32 +1,144 @@
-import { Button, LineEdit, ScrollView } from "std-widgets.slint";
+import { LineEdit, ScrollView } from "std-widgets.slint";
 
-export struct RollRow { id: string, title: string, selected: bool, }
+export struct RollRow { id: string, title: string, subtitle: string, selected: bool, taken: bool, }
+export struct TaskRow { id: string, title: string, subtitle: string, taken: bool, }
 export struct TextRow { id: string, title: string, subtitle: string, }
+export struct GroupTile { id: string, title: string, subtitle: string, }
+export struct ContainerTile { id: string, title: string, subtitle: string, }
+export struct RackCell { section: int, level: int, label: string, sub: string, count: int, selected: bool, empty: bool, }
 export struct StopRow { order: string, title: string, subtitle: string, cells: string, }
 export struct EdgeRow { id: string, title: string, distance: string, closed: bool, }
 export struct HistRow { title: string, subtitle: string, }
 export struct MapLine { cmds: string, kind: int, }
-export struct MapBox { mx: float, my: float, mw: float, mh: float, label: string, kind: int, hi: bool, }
+export struct MapBox { id: string, mx: float, my: float, mw: float, mh: float, label: string, kind: int, hi: bool, }
 export struct MapDot { mx: float, my: float, label: string, }
 
-component NavBtn inherits Rectangle {
+component BigBtn inherits Rectangle {
+    in property <string> label;
+    in property <string> sub: "";
+    in property <int> kind: 0;
+    in property <length> bh: 60px;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: root.bh;
+    border-radius: 14px;
+    background: !root.enabled ? #263D52 : root.kind == 0 ? #F2C14E : root.kind == 2 ? #2E7D32 : root.kind == 3 ? #B23A3A : root.kind == 4 ? #16344F : #1F4A6E;
+    border-width: root.kind == 0 ? 0px : 1px;
+    border-color: root.kind == 2 ? #4CAF50 : root.kind == 3 ? #E57373 : #2E5A80;
+    VerticalLayout {
+        alignment: center;
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 1px;
+        Text {
+            text: root.label;
+            color: root.kind == 0 ? #0F2235 : (root.enabled ? #FFFFFF : #8FA6BC);
+            font-size: 17px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.sub != "" : Text {
+            text: root.sub;
+            color: root.kind == 0 ? #2B4A63 : #A9C0D8;
+            font-size: 12px;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+component MiniBtn inherits Rectangle {
+    in property <string> label;
+    in property <int> kind: 1;
+    in property <length> bw: 64px;
+    in property <length> bh: 56px;
+    in property <length> fs: 15px;
+    callback clicked();
+    width: root.bw;
+    height: root.bh;
+    border-radius: 12px;
+    background: root.kind == 0 ? #F2C14E : root.kind == 2 ? #2E7D32 : root.kind == 3 ? #B23A3A : root.kind == 4 ? #16344F : #1F4A6E;
+    border-width: 1px;
+    border-color: root.kind == 3 ? #E57373 : root.kind == 2 ? #4CAF50 : #2E5A80;
+    Text {
+        text: root.label;
+        color: root.kind == 0 ? #0F2235 : #FFFFFF;
+        font-size: root.fs;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component NavTab inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
     callback clicked();
-    height: 44px;
-    background: active ? #F2C14E : #16344F;
-    border-radius: 8px;
+    height: 56px;
+    border-radius: 12px;
+    background: root.active ? #F2C14E : transparent;
     Text {
         text: root.label;
-        color: active ? #0F2A43 : #DCE7F3;
-        font-size: 13px;
-        font-weight: active ? 700 : 400;
+        color: root.active ? #0F2235 : #A9C0D8;
+        font-size: 15px;
+        font-weight: root.active ? 700 : 400;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
     TouchArea {
-        x: 0; y: 0; width: parent.width; height: parent.height;
         clicked => { root.clicked(); }
+    }
+}
+
+component RackGrid inherits Rectangle {
+    in property <int> cols: 1;
+    in property <[RackCell]> cells;
+    callback cell_clicked(int, int);
+    background: transparent;
+    property <length> cw: (root.width - 5px * (root.cols - 1) - 1px) / root.cols;
+    FlexboxLayout {
+        spacing: 5px;
+        for c in root.cells : Rectangle {
+            width: root.cw;
+            height: 62px;
+            background: c.selected ? #F2C14E : (c.empty ? #10263C : #1B3F5E);
+            border-radius: 9px;
+            border-width: 1px;
+            border-color: c.selected ? #F2C14E : #2E5A80;
+            VerticalLayout {
+                alignment: center;
+                padding: 2px;
+                spacing: 0px;
+                Text {
+                    text: c.label;
+                    color: c.selected ? #0F2235 : #FFFFFF;
+                    font-size: 12px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    text: c.sub;
+                    color: c.selected ? #27435C : #A9C0D8;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+            }
+            TouchArea {
+                clicked => { root.cell_clicked(c.section, c.level); }
+            }
+        }
     }
 }
 
@@ -35,15 +147,27 @@ export component MainWindow inherits Window {
     background: #0F2A43;
 
     in-out property <int> screen: 0;
-    // 0 Главная, 1 Рулоны, 2 Карточка рулона, 3 Задания, 4 Задание, 5 Маршрут, 6 Карта, 7 Ещё, 8 Редактор расстояний
-
+    // 0 Главная, 1 Рулоны, 2 Карточка, 3 Задания, 4 Задание, 5 Маршрут,
+    // 6 Карта, 7 Ещё, 8 Редактор расстояний, 9 Мастер места, 10 Схема контейнера
+    in-out property <bool> expert: false;
     in-out property <string> status_line: "";
-    in-out property <string> home_summary: "";
+    in-out property <int> selected_count: 0;
+    in-out property <string> sel_task_label: "Создать задание из отмеченных";
+    in-out property <string> sel_route_label: "Маршрут по отмеченным";
 
+    // Главная
+    in-out property <string> home_summary: "";
+    in-out property <bool> home_has_task: false;
+    in-out property <string> home_task_id: "";
+    in-out property <string> home_task_title: "";
+    in-out property <string> home_task_meta: "";
+
+    // Рулоны
     in-out property <[RollRow]> rolls;
     in-out property <string> search_text: "";
     in-out property <string> rolls_info: "";
 
+    // Карточка рулона
     in-out property <string> detail_id: "";
     in-out property <string> detail_title: "";
     in-out property <string> detail_name: "";
@@ -52,55 +176,80 @@ export component MainWindow inherits Window {
     in-out property <string> detail_length: "";
     in-out property <string> detail_notes: "";
     in-out property <string> detail_place: "";
-    in-out property <string> detail_storage: "";
-    in-out property <string> detail_section: "";
-    in-out property <string> detail_level: "";
-    in-out property <string> detail_note: "";
     in-out property <string> detail_status: "";
+    in-out property <bool> detail_taken: false;
     in-out property <[HistRow]> detail_history;
 
+    // Задания
     in-out property <[TextRow]> tasks;
     in-out property <string> new_task_title: "";
     in-out property <string> tasks_info: "";
     in-out property <string> task_id: "";
     in-out property <string> task_title: "";
     in-out property <string> task_summary: "";
-    in-out property <[TextRow]> task_items;
+    in-out property <bool> task_done: false;
+    in-out property <[TaskRow]> task_items;
 
+    // Маршрут
     in-out property <string> route_summary: "";
     in-out property <[StopRow]> stops;
     in-out property <[TextRow]> unreachable;
     in-out property <string> route_title: "";
 
+    // Карта
     in-out property <[EdgeRow]> edges;
     in-out property <string> map_note: "";
     in-out property <[MapLine]> map_lines;
     in-out property <[MapBox]> map_boxes;
     in-out property <[MapDot]> map_dots;
 
+    // Мастер места / схема контейнера
+    in-out property <int> picker_mode: 0;
+    in-out property <int> picker_step: 0;
+    in-out property <string> picker_field_name: "";
+    in-out property <string> picker_field_color: "";
+    in-out property <string> picker_field_length: "";
+    in-out property <[GroupTile]> picker_groups;
+    in-out property <[ContainerTile]> picker_containers;
+    in-out property <string> picker_place_summary: "";
+    in-out property <string> picker_save_label: "Сохранить рулон";
+    in-out property <string> picker_pile_note: "";
+    in-out property <string> container_title: "";
+    in-out property <bool> rack_is_rack: true;
+    in-out property <int> rack_cols: 1;
+    in-out property <[RackCell]> rack_cells;
+    in-out property <string> cell_title: "";
+    in-out property <[RollRow]> cell_rolls;
+    in-out property <[RollRow]> pile_rolls;
+
+    // Эксперт: настройки и данные
     in-out property <string> settings_speed: "";
     in-out property <string> settings_climb_penalty: "";
     in-out property <string> settings_descent_penalty: "";
     in-out property <string> settings_climb_seconds: "";
     in-out property <string> settings_descent_seconds: "";
     in-out property <string> export_text: "";
-    in-out property <bool> export_visible: false;
 
     callback nav(int);
+    callback set_mode(bool);
+    callback search_changed(string);
     callback roll_open(string);
+    callback roll_take_toggle(string);
     callback roll_toggle_select(string);
     callback selection_clear();
-    callback roll_new();
-    callback roll_delete();
     callback roll_save();
-    callback roll_move();
+    callback roll_move_open();
+    callback roll_delete();
     callback roll_set_status(int);
-    callback detail_cont_step(int);
-    callback detail_section_step(int);
-    callback detail_level_step(int);
-    callback detail_storage_toggle();
-    callback search_changed(string);
-
+    callback picker_new();
+    callback picker_group(string);
+    callback picker_container(string);
+    callback picker_cell(int, int);
+    callback picker_back();
+    callback picker_cancel();
+    callback picker_save();
+    callback cell_click(int, int);
+    callback map_box_click(string);
     callback task_new();
     callback task_open(string);
     callback task_finish(string);
@@ -108,18 +257,16 @@ export component MainWindow inherits Window {
     callback task_add_selected();
     callback task_item_remove(string);
     callback task_route();
-    callback task_item_toggle(string);
-
     callback route_build_selected();
     callback route_back();
-
     callback edge_step(string, float);
     callback edge_toggle_closed(string);
-
     callback settings_save();
     callback export_json();
     callback import_json();
     callback reset_demo();
+
+    property <bool> show_nav: root.screen == 0 || root.screen == 1 || root.screen == 3 || root.screen == 7;
 
     vertical-layout-top := VerticalLayout {
         spacing: 0px;
@@ -130,7 +277,7 @@ export component MainWindow inherits Window {
 
         // ---- Верхняя строка ----
         Rectangle {
-            height: 46px;
+            height: 44px;
             background: #0A1F33;
             HorizontalLayout {
                 padding-left: 12px;
@@ -143,6 +290,20 @@ export component MainWindow inherits Window {
                     font-weight: 700;
                     vertical-alignment: center;
                 }
+                if root.expert : Rectangle {
+                    width: 66px;
+                    height: 22px;
+                    border-radius: 6px;
+                    background: #F2C14E;
+                    Text {
+                        text: "ЭКСПЕРТ";
+                        color: #0F2235;
+                        font-size: 11px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
                 Text {
                     text: root.status_line;
                     color: #A9C0D8;
@@ -150,6 +311,7 @@ export component MainWindow inherits Window {
                     horizontal-alignment: right;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
+                    overflow: elide;
                 }
             }
         }
@@ -162,406 +324,554 @@ export component MainWindow inherits Window {
 
                 VerticalLayout {
                     padding: 12px;
-                    spacing: 8px;
+                    spacing: 10px;
 
                     // ================= ГЛАВНАЯ =================
                     if (root.screen == 0) : VerticalLayout {
-                        spacing: 8px;
-                        Text {
-                            text: "Сборка рулонов на складе";
-                            color: #FFFFFF;
-                            font-size: 20px;
-                            font-weight: 700;
-                            horizontal-alignment: center;
+                        spacing: 10px;
+                        BigBtn {
+                            label: "＋ Добавить рулон";
+                            sub: "название, цвет, метраж и место на схеме";
+                            kind: 0;
+                            bh: 78px;
+                            clicked => { root.picker_new(); }
                         }
-                        Rectangle {
-                            height: 1px;
-                            background: #24486A;
+                        if (root.selected_count > 0) : VerticalLayout {
+                            spacing: 8px;
+                            BigBtn { label: root.sel_route_label; kind: 0; bh: 58px; clicked => { root.route_build_selected(); } }
+                            BigBtn { label: root.sel_task_label; kind: 1; bh: 58px; clicked => { root.task_new(); } }
                         }
-                        Text {
-                            text: root.home_summary;
-                            color: #DCE7F3;
-                            font-size: 15px;
-                            wrap: word-wrap;
+                        if (root.home_has_task) : VerticalLayout {
+                            spacing: 8px;
+                            Rectangle {
+                                background: #16344F;
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: #24486A;
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 6px;
+                                    Text { text: "Активное задание"; color: #A9C0D8; font-size: 12px; }
+                                    Text { text: root.home_task_title; color: #FFFFFF; font-size: 17px; font-weight: 700; overflow: elide; }
+                                    Text { text: root.home_task_meta; color: #F2C14E; font-size: 14px; wrap: word-wrap; }
+                                    BigBtn { label: "Открыть задание"; kind: 0; bh: 54px; clicked => { root.task_open(root.home_task_id); } }
+                                }
+                            }
                         }
-                        Button {
-                            text: "Новое задание из отмеченных рулонов";
-                            height: 46px;
-                            clicked => { root.task_new(); }
-                        }
-                        Button {
-                            text: "Маршрут по отмеченным рулонам";
-                            height: 46px;
-                            clicked => { root.route_build_selected(); }
-                        }
-                        Button {
-                            text: "Открыть список рулонов";
-                            height: 46px;
-                            clicked => { root.nav(1); }
-                        }
-                        Button {
-                            text: "Активные задания";
-                            height: 46px;
+                        if (!root.home_has_task) : BigBtn {
+                            label: "Задания";
+                            sub: "список заданий на сборку";
+                            kind: 1;
+                            bh: 62px;
                             clicked => { root.nav(3); }
                         }
-                        Button {
-                            text: "Карта территории";
-                            height: 46px;
+                        BigBtn {
+                            label: "Карта склада";
+                            sub: "выбрать контейнер и ячейку, забрать рулоны";
+                            kind: 1;
+                            bh: 62px;
                             clicked => { root.nav(6); }
                         }
-                        Text {
-                            text: "Порядок работы: отметьте рулоны в списке → создайте задание → стройте маршрут. Маршрут всегда начинается и заканчивается у здания склада.";
-                            color: #A9C0D8;
-                            font-size: 13px;
-                            wrap: word-wrap;
-                        }
+                        Text { text: root.home_summary; color: #A9C0D8; font-size: 13px; wrap: word-wrap; }
                     }
 
                     // ================= РУЛОНЫ =================
                     if (root.screen == 1) : VerticalLayout {
                         spacing: 8px;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            LineEdit {
-                                text <=> root.search_text;
-                                placeholder-text: "Поиск: номер, название, цвет, место";
-                                horizontal-stretch: 1;
-                                edited(t) => { root.search_changed(t); }
-                            }
-                            Button {
-                                text: "＋";
-                                width: 52px;
-                                height: 44px;
-                                clicked => { root.roll_new(); }
-                            }
-                        }
-                        Text {
-                            text: root.rolls_info;
-                            color: #A9C0D8;
-                            font-size: 13px;
-                            wrap: word-wrap;
-                        }
-                        Button { text: "Снять все отметки"; height: 40px; clicked => { root.selection_clear(); } }
-                        for r in root.rolls : HorizontalLayout {
-                            spacing: 6px;
+                        LineEdit {
+                            text <=> root.search_text;
+                            placeholder-text: "Поиск: название, цвет, партия, место";
                             height: 52px;
-                            Button {
-                                text: r.title;
-                                horizontal-stretch: 1;
-                                height: 48px;
-                                clicked => { root.roll_open(r.id); }
+                            font-size: 16px;
+                            edited(t) => { root.search_changed(t); }
+                        }
+                        BigBtn { label: "＋ Добавить рулон"; kind: 0; bh: 58px; clicked => { root.picker_new(); } }
+                        Text { text: root.rolls_info; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                        if (root.selected_count > 0) : VerticalLayout {
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                BigBtn { label: root.sel_task_label; kind: 0; bh: 54px; horizontal-stretch: 1; clicked => { root.task_new(); } }
+                                BigBtn { label: root.sel_route_label; kind: 0; bh: 54px; horizontal-stretch: 1; clicked => { root.route_build_selected(); } }
                             }
-                            Button {
-                                text: r.selected ? "✓" : "＋";
-                                width: 52px;
-                                height: 48px;
-                                clicked => { root.roll_toggle_select(r.id); }
+                            BigBtn { label: "Снять все отметки"; kind: 4; bh: 48px; clicked => { root.selection_clear(); } }
+                        }
+                        for r in root.rolls : Rectangle {
+                            height: 72px;
+                            background: r.selected ? #1F4A6E : #16344F;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: r.selected ? #F2C14E : #24486A;
+                            HorizontalLayout {
+                                padding: 6px;
+                                spacing: 6px;
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    background: transparent;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: r.title; color: r.taken ? #9BE29F : #FFFFFF; font-size: 15px; font-weight: 700; overflow: elide; }
+                                        Text { text: r.subtitle; color: #A9C0D8; font-size: 12px; overflow: elide; }
+                                    }
+                                    TouchArea { clicked => { root.roll_open(r.id); } }
+                                }
+                                MiniBtn { label: r.taken ? "↩" : "Забрал"; kind: r.taken ? 4 : 2; bw: 84px; bh: 58px; fs: 15px; clicked => { root.roll_take_toggle(r.id); } }
+                                MiniBtn { label: r.selected ? "✓" : "＋"; kind: r.selected ? 0 : 1; bw: 50px; bh: 58px; fs: 20px; clicked => { root.roll_toggle_select(r.id); } }
                             }
                         }
                     }
 
                     // ================= КАРТОЧКА РУЛОНА =================
                     if (root.screen == 2) : VerticalLayout {
-                        spacing: 8px;
-                        Text {
-                            text: root.detail_title;
-                            color: #F2C14E;
-                            font-size: 18px;
-                            font-weight: 700;
-                            wrap: word-wrap;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            MiniBtn { label: "←"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.nav(1); } }
+                            Text { text: root.detail_title; color: #F2C14E; font-size: 18px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
                         }
-                        Text {
-                            text: root.detail_status;
-                            color: #DCE7F3;
-                            font-size: 14px;
+                        BigBtn {
+                            label: root.detail_taken ? "↩ Отменить «Забрал»" : "Забрал";
+                            sub: root.detail_taken ? "рулон отмечен как выданный" : "один тап: выдан, история, прогресс задания";
+                            kind: root.detail_taken ? 1 : 2;
+                            bh: 68px;
+                            clicked => { root.roll_take_toggle(root.detail_id); }
                         }
-                        LineEdit { text <=> root.detail_name; placeholder-text: "Название ткани"; }
-                        LineEdit { text <=> root.detail_color; placeholder-text: "Цвет"; }
-                        LineEdit { text <=> root.detail_batch; placeholder-text: "Партия"; }
-                        LineEdit { text <=> root.detail_length; placeholder-text: "Длина, м (например 50)"; }
-                        LineEdit { text <=> root.detail_notes; placeholder-text: "Заметка к рулону"; }
-
-                        Text {
-                            text: "Место хранения: " + root.detail_place;
-                            color: #FFFFFF;
-                            font-size: 15px;
-                            font-weight: 700;
-                            wrap: word-wrap;
+                        Text { text: root.detail_status; color: #DCE7F3; font-size: 14px; }
+                        LineEdit { text <=> root.detail_name; placeholder-text: "Название ткани"; height: 54px; font-size: 16px; }
+                        LineEdit { text <=> root.detail_color; placeholder-text: "Цвет"; height: 54px; font-size: 16px; }
+                        LineEdit { text <=> root.detail_length; placeholder-text: "Метраж, м (например 50)"; height: 54px; font-size: 16px; }
+                        if (root.expert) : VerticalLayout {
+                            spacing: 8px;
+                            LineEdit { text <=> root.detail_batch; placeholder-text: "Партия (необязательно)"; height: 48px; font-size: 15px; }
+                            LineEdit { text <=> root.detail_notes; placeholder-text: "Заметка к рулону"; height: 48px; font-size: 15px; }
+                        }
+                        Rectangle {
+                            background: #16344F;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: #24486A;
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 4px;
+                                Text { text: "Место хранения"; color: #A9C0D8; font-size: 12px; }
+                                Text { text: root.detail_place; color: #FFFFFF; font-size: 16px; font-weight: 700; wrap: word-wrap; }
+                            }
                         }
                         HorizontalLayout {
-                            spacing: 6px;
-                            Button { text: "◀ Контейнер"; horizontal-stretch: 1; height: 44px; clicked => { root.detail_cont_step(-1); } }
-                            Button { text: "Контейнер ▶"; horizontal-stretch: 1; height: 44px; clicked => { root.detail_cont_step(1); } }
+                            spacing: 8px;
+                            BigBtn { label: "Сохранить"; kind: 0; bh: 56px; horizontal-stretch: 1; clicked => { root.roll_save(); } }
+                            BigBtn { label: "Изменить место"; kind: 1; bh: 56px; horizontal-stretch: 1; clicked => { root.roll_move_open(); } }
                         }
-                        Button {
-                            text: "Тип хранения: " + root.detail_storage + " (переключить)";
-                            height: 42px;
-                            clicked => { root.detail_storage_toggle(); }
+                        if (root.expert) : VerticalLayout {
+                            spacing: 8px;
+                            Text { text: "Статус (режим эксперта)"; color: #A9C0D8; font-size: 12px; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                MiniBtn { label: "На месте"; kind: 1; bw: 80px; bh: 46px; fs: 12px; clicked => { root.roll_set_status(0); } }
+                                MiniBtn { label: "Резерв"; kind: 1; bw: 70px; bh: 46px; fs: 12px; clicked => { root.roll_set_status(1); } }
+                                MiniBtn { label: "Собир."; kind: 1; bw: 70px; bh: 46px; fs: 12px; clicked => { root.roll_set_status(2); } }
+                                MiniBtn { label: "Выдан"; kind: 1; bw: 70px; bh: 46px; fs: 12px; clicked => { root.roll_set_status(3); } }
+                            }
+                            BigBtn { label: "Удалить рулон"; kind: 3; bh: 48px; clicked => { root.roll_delete(); } }
                         }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            Button { text: "◀ Секция"; horizontal-stretch: 1; height: 42px; clicked => { root.detail_section_step(-1); } }
-                            Text { text: "С " + root.detail_section; color: #FFFFFF; font-size: 15px; vertical-alignment: center; }
-                            Button { text: "Секция ▶"; horizontal-stretch: 1; height: 42px; clicked => { root.detail_section_step(1); } }
-                        }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            Button { text: "◀ Уровень"; horizontal-stretch: 1; height: 42px; clicked => { root.detail_level_step(-1); } }
-                            Text { text: "У " + root.detail_level; color: #FFFFFF; font-size: 15px; vertical-alignment: center; }
-                            Button { text: "Уровень ▶"; horizontal-stretch: 1; height: 42px; clicked => { root.detail_level_step(1); } }
-                        }
-                        LineEdit { text <=> root.detail_note; placeholder-text: "Уточнение места (для общей кучи)"; }
-
-                        Button { text: "Сохранить изменения"; height: 46px; clicked => { root.roll_save(); } }
-                        Button { text: "Переместить рулон в выбранное место"; height: 46px; clicked => { root.roll_move(); } }
-
-                        Text { text: "Статус:"; color: #FFFFFF; font-size: 15px; font-weight: 700; }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            Button { text: "На месте"; horizontal-stretch: 1; height: 42px; clicked => { root.roll_set_status(0); } }
-                            Button { text: "Резерв"; horizontal-stretch: 1; height: 42px; clicked => { root.roll_set_status(1); } }
-                        }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            Button { text: "Собирается"; horizontal-stretch: 1; height: 42px; clicked => { root.roll_set_status(2); } }
-                            Button { text: "Выдан"; horizontal-stretch: 1; height: 42px; clicked => { root.roll_set_status(3); } }
-                        }
-
-                        Button { text: "Удалить рулон"; height: 44px; clicked => { root.roll_delete(); } }
-
-                        Text { text: "История рулона:"; color: #FFFFFF; font-size: 15px; font-weight: 700; }
+                        if (root.detail_history.length > 0) : Text { text: "История"; color: #A9C0D8; font-size: 13px; font-weight: 700; }
                         for h in root.detail_history : VerticalLayout {
                             spacing: 0px;
-                            Text { text: h.title; color: #DCE7F3; font-size: 13px; wrap: word-wrap; }
-                            Text { text: h.subtitle; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                            Text { text: h.title; color: #DCE7F3; font-size: 12px; wrap: word-wrap; }
+                            if h.subtitle != "" : Text { text: h.subtitle; color: #8FA6BC; font-size: 11px; wrap: word-wrap; }
                         }
                     }
 
                     // ================= ЗАДАНИЯ =================
                     if (root.screen == 3) : VerticalLayout {
-                        spacing: 8px;
-                        Text {
-                            text: "Задания";
-                            color: #F2C14E;
-                            font-size: 18px;
-                            font-weight: 700;
-                        }
-                        LineEdit {
-                            text <=> root.new_task_title;
-                            placeholder-text: "Название нового задания";
-                        }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            Button { text: "Создать из отмеченных"; horizontal-stretch: 1; height: 44px; clicked => { root.task_new(); } }
-                            Button { text: "Добавить отмеченные"; horizontal-stretch: 1; height: 44px; clicked => { root.task_add_selected(); } }
-                        }
-                        Text {
-                            text: root.tasks_info;
-                            color: #A9C0D8;
-                            font-size: 13px;
-                            wrap: word-wrap;
-                        }
-                        for t in root.tasks : VerticalLayout {
-                            spacing: 4px;
-                            Text { text: t.title; color: #FFFFFF; font-size: 15px; font-weight: 700; wrap: word-wrap; }
-                            Text { text: t.subtitle; color: #A9C0D8; font-size: 13px; wrap: word-wrap; }
-                            HorizontalLayout {
+                        spacing: 10px;
+                        Text { text: "Задания"; color: #F2C14E; font-size: 20px; font-weight: 700; }
+                        BigBtn { label: root.sel_task_label; kind: 0; bh: 58px; clicked => { root.task_new(); } }
+                        LineEdit { text <=> root.new_task_title; placeholder-text: "Название задания (необязательно)"; height: 50px; font-size: 16px; }
+                        Text { text: root.tasks_info; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                        for t in root.tasks : Rectangle {
+                            background: #16344F;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: #24486A;
+                            VerticalLayout {
+                                padding: 12px;
                                 spacing: 6px;
-                                Button { text: "Открыть"; horizontal-stretch: 1; height: 42px; clicked => { root.task_open(t.id); } }
+                                Text { text: t.title; color: #FFFFFF; font-size: 16px; font-weight: 700; wrap: word-wrap; }
+                                Text { text: t.subtitle; color: #A9C0D8; font-size: 13px; wrap: word-wrap; }
+                                BigBtn { label: "Открыть"; kind: 0; bh: 50px; clicked => { root.task_open(t.id); } }
                             }
                         }
                     }
 
                     // ================= ЗАДАНИЕ (ДЕТАЛЬНО) =================
                     if (root.screen == 4) : VerticalLayout {
-                        spacing: 8px;
-                        Text {
-                            text: root.task_title;
-                            color: #F2C14E;
-                            font-size: 18px;
-                            font-weight: 700;
-                            wrap: word-wrap;
-                        }
-                        Text {
-                            text: root.task_summary;
-                            color: #DCE7F3;
-                            font-size: 14px;
-                            wrap: word-wrap;
-                        }
-                        Button { text: "Построить маршрут по заданию"; height: 46px; clicked => { root.task_route(); } }
+                        spacing: 10px;
                         HorizontalLayout {
-                            spacing: 6px;
-                            Button { text: "Завершить задание"; horizontal-stretch: 1; height: 44px; clicked => { root.task_finish(root.task_id); } }
-                            Button { text: "Открыть снова"; horizontal-stretch: 1; height: 44px; clicked => { root.task_reopen(root.task_id); } }
+                            spacing: 8px;
+                            MiniBtn { label: "←"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.nav(3); } }
+                            Text { text: root.task_title; color: #F2C14E; font-size: 17px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; }
                         }
-                        Button { text: "Добавить отмеченные рулоны в это задание"; height: 44px; clicked => { root.task_add_selected(); } }
-                        Button { text: "К списку заданий"; height: 40px; clicked => { root.nav(3); } }
-                        Text { text: "Рулоны задания (нажмите, чтобы отметить собран):"; color: #FFFFFF; font-size: 14px; font-weight: 700; wrap: word-wrap; }
-                        for it in root.task_items : HorizontalLayout {
-                            spacing: 6px;
-                            height: 48px;
-                            Button {
-                                text: it.title;
-                                horizontal-stretch: 1;
-                                height: 48px;
-                                clicked => { root.task_item_toggle(it.id); }
-                            }
-                            Button {
-                                text: "✕";
-                                width: 48px;
-                                height: 48px;
-                                clicked => { root.task_item_remove(it.id); }
+                        Text { text: root.task_summary; color: #DCE7F3; font-size: 14px; wrap: word-wrap; }
+                        BigBtn { label: "Построить маршрут"; kind: 0; bh: 58px; clicked => { root.task_route(); } }
+                        Rectangle {
+                            background: #16344F;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: #24486A;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 8px;
+                                Text { text: "Рулоны задания"; color: #A9C0D8; font-size: 12px; font-weight: 700; }
+                                if (root.task_items.length == 0) : Text { text: "В задании пока нет рулонов."; color: #8FA6BC; font-size: 13px; }
+                                for it in root.task_items : HorizontalLayout {
+                                    spacing: 6px;
+                                    height: 62px;
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        background: #1B3F5E;
+                                        border-radius: 10px;
+                                        VerticalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 10px;
+                                            alignment: center;
+                                            spacing: 2px;
+                                            Text { text: it.title; color: it.taken ? #9BE29F : #FFFFFF; font-size: 15px; font-weight: 700; overflow: elide; }
+                                            Text { text: it.subtitle; color: #A9C0D8; font-size: 12px; overflow: elide; }
+                                        }
+                                        TouchArea { clicked => { root.roll_open(it.id); } }
+                                    }
+                                    MiniBtn { label: it.taken ? "↩" : "Забрал"; kind: it.taken ? 4 : 2; bw: 84px; bh: 56px; fs: 15px; clicked => { root.roll_take_toggle(it.id); } }
+                                    if (!root.task_done) : MiniBtn { label: "✕"; kind: 3; bw: 48px; bh: 56px; fs: 18px; clicked => { root.task_item_remove(it.id); } }
+                                }
                             }
                         }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            if (root.task_done) : BigBtn { label: "Открыть снова"; kind: 1; bh: 56px; horizontal-stretch: 1; clicked => { root.task_reopen(root.task_id); } }
+                            if (!root.task_done) : BigBtn { label: "Завершить задание"; kind: 2; bh: 56px; horizontal-stretch: 1; clicked => { root.task_finish(root.task_id); } }
+                        }
+                        if (root.selected_count > 0) : BigBtn { label: root.sel_task_label; kind: 1; bh: 52px; clicked => { root.task_add_selected(); } }
                     }
 
                     // ================= МАРШРУТ =================
                     if (root.screen == 5) : VerticalLayout {
-                        spacing: 8px;
-                        Text {
-                            text: root.route_title;
-                            color: #F2C14E;
-                            font-size: 18px;
-                            font-weight: 700;
-                            wrap: word-wrap;
-                        }
-                        Text {
-                            text: root.route_summary;
-                            color: #DCE7F3;
-                            font-size: 14px;
-                            wrap: word-wrap;
-                        }
-                        for s in root.stops : VerticalLayout {
-                            spacing: 2px;
-                            Rectangle {
-                                background: #16344F;
-                                border-radius: 10px;
-                                VerticalLayout {
-                                    padding: 10px;
-                                    spacing: 4px;
-                                    Text { text: s.order + ". " + s.title; color: #FFFFFF; font-size: 15px; font-weight: 700; wrap: word-wrap; }
-                                    Text { text: s.subtitle; color: #A9C0D8; font-size: 13px; wrap: word-wrap; }
-                                    Text { text: s.cells; color: #F2C14E; font-size: 13px; wrap: word-wrap; }
-                                }
+                        spacing: 10px;
+                        Text { text: root.route_title; color: #F2C14E; font-size: 18px; font-weight: 700; wrap: word-wrap; }
+                        Text { text: root.route_summary; color: #DCE7F3; font-size: 14px; wrap: word-wrap; }
+                        for s in root.stops : Rectangle {
+                            background: #16344F;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: #24486A;
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 4px;
+                                Text { text: s.order + ". " + s.title; color: #FFFFFF; font-size: 16px; font-weight: 700; wrap: word-wrap; }
+                                Text { text: s.subtitle; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                                Text { text: s.cells; color: #F2C14E; font-size: 13px; wrap: word-wrap; }
                             }
                         }
-                        for u in root.unreachable : Text {
-                            text: "Недостижимо: " + u.title;
-                            color: #FF8A80;
-                            font-size: 13px;
-                            wrap: word-wrap;
-                        }
-                        Button { text: "Назад"; height: 44px; clicked => { root.route_back(); } }
+                        for u in root.unreachable : Text { text: "Недостижимо: " + u.title; color: #FF8A80; font-size: 13px; wrap: word-wrap; }
+                        BigBtn { label: "Назад"; kind: 1; bh: 54px; clicked => { root.route_back(); } }
                     }
 
                     // ================= КАРТА =================
                     if (root.screen == 6) : VerticalLayout {
-                        spacing: 8px;
-                        Text { text: "Карта территории (схема)"; color: #F2C14E; font-size: 18px; font-weight: 700; }
-                        Text { text: root.map_note; color: #A9C0D8; font-size: 13px; wrap: word-wrap; }
-
-                        Rectangle {
-                            height: 380px;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            MiniBtn { label: "←"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.nav(0); } }
+                            Text { text: "Карта склада"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                        }
+                        Text { text: "Нажмите на контейнер, чтобы открыть его схему, увидеть рулоны в ячейке и отметить «Забрал»."; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                        map_area := Rectangle {
+                            width: 100%;
+                            height: map_area.width * 380 / 360;
                             background: #0A1F33;
-                            border-radius: 10px;
+                            border-radius: 14px;
                             clip: true;
-
                             for l in root.map_lines : Path {
-                                x: 0; y: 0;
-                                width: 100%; height: 100%;
-                                viewbox-width: 360; viewbox-height: 380;
+                                x: 0;
+                                y: 0;
+                                width: 100%;
+                                height: 100%;
+                                viewbox-width: 360;
+                                viewbox-height: 380;
                                 commands: l.cmds;
                                 stroke: l.kind == 0 ? #7FB3D5 : (l.kind == 1 ? #F2C14E : #E57373);
                                 stroke-width: l.kind == 1 ? 4px : 2px;
                             }
                             for b in root.map_boxes : Rectangle {
-                                x: b.mx * 1px; y: b.my * 1px; width: b.mw * 1px; height: b.mh * 1px;
+                                x: map_area.width * b.mx;
+                                y: map_area.height * b.my;
+                                width: map_area.width * b.mw;
+                                height: map_area.height * b.mh;
                                 background: b.kind == 4 ? #5C6BC0 : (b.kind == 2 ? #66BB6A : (b.kind == 3 ? #FFA726 : (b.kind == 1 ? #26A69A : #42A5F5)));
-                                border-radius: 4px;
-                                border-width: b.hi ? 3px : 0px;
-                                border-color: #FFFFFF;
+                                border-radius: 6px;
+                                border-width: b.hi ? 3px : 1px;
+                                border-color: b.hi ? #FFFFFF : #0A1F33;
                                 Text {
                                     text: b.label;
                                     color: #FFFFFF;
-                                    font-size: 9px;
+                                    font-size: 11px;
+                                    font-weight: 700;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
-                                    wrap: word-wrap;
+                                    overflow: elide;
                                 }
+                                TouchArea { clicked => { root.map_box_click(b.id); } }
                             }
                             for d in root.map_dots : Rectangle {
-                                x: d.mx * 1px - 2px; y: d.my * 1px - 2px;
-                                width: 4px; height: 4px;
+                                x: map_area.width * d.mx - 2px;
+                                y: map_area.height * d.my - 2px;
+                                width: 4px;
+                                height: 4px;
                                 background: #FFFFFF;
                                 border-radius: 2px;
                             }
                         }
+                        Text { text: root.map_note; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                        Text { text: "Цвета: синий — нижние, бирюзовый — верхние (по лестнице), зелёный — маленький (куча), оранжевый — отдельный, фиолетовый — склад."; color: #8FA6BC; font-size: 11px; wrap: word-wrap; }
+                        if (root.expert) : BigBtn { label: "Редактор расстояний"; kind: 1; bh: 52px; clicked => { root.nav(8); } }
+                    }
 
-                        Text { text: "Обозначения: синий — нижние контейнеры, бирюзовый — верхние (2-й уровень), зелёный — маленький контейнер (куча), оранжевый — отдельный контейнер, фиолетовый — здание склада, жёлтая линия — лестница, белая рамка — контейнеры текущего маршрута."; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
-
-                        Button { text: "Редактор расстояний"; height: 44px; clicked => { root.nav(8); } }
+                    // ================= ЕЩЁ / НАСТРОЙКИ =================
+                    if (root.screen == 7) : VerticalLayout {
+                        spacing: 10px;
+                        Text { text: "Ещё"; color: #F2C14E; font-size: 20px; font-weight: 700; }
+                        BigBtn {
+                            label: root.expert ? "Режим: Эксперт" : "Режим: Рабочий";
+                            sub: root.expert ? "Нажмите, чтобы вернуться в простой рабочий режим" : "Нажмите, чтобы включить настройку склада и параметров";
+                            kind: root.expert ? 1 : 0;
+                            bh: 70px;
+                            clicked => { root.set_mode(!root.expert); }
+                        }
+                        if (!root.expert) : Text {
+                            text: "Рабочий режим: добавление рулона, список рулонов, задания, маршрут и схема склада. Настройки склада скрыты — они в режиме эксперта.";
+                            color: #A9C0D8;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                        if (root.expert) : VerticalLayout {
+                            spacing: 8px;
+                            Text { text: "Параметры маршрута"; color: #A9C0D8; font-size: 13px; font-weight: 700; }
+                            LineEdit { text <=> root.settings_speed; placeholder-text: "Скорость шага, м/мин (обычно 60)"; height: 48px; font-size: 15px; }
+                            LineEdit { text <=> root.settings_climb_penalty; placeholder-text: "Штраф за подъём, усл. м (обычно 12)"; height: 48px; font-size: 15px; }
+                            LineEdit { text <=> root.settings_descent_penalty; placeholder-text: "Штраф за спуск, усл. м (обычно 3)"; height: 48px; font-size: 15px; }
+                            LineEdit { text <=> root.settings_climb_seconds; placeholder-text: "Время подъёма, сек (обычно 30)"; height: 48px; font-size: 15px; }
+                            LineEdit { text <=> root.settings_descent_seconds; placeholder-text: "Время спуска, сек (обычно 12)"; height: 48px; font-size: 15px; }
+                            BigBtn { label: "Сохранить настройки"; kind: 0; bh: 52px; clicked => { root.settings_save(); } }
+                            BigBtn { label: "Редактор расстояний и проходов"; kind: 1; bh: 52px; clicked => { root.nav(8); } }
+                            Text { text: "Резервное копирование"; color: #A9C0D8; font-size: 13px; font-weight: 700; }
+                            BigBtn { label: "Экспорт данных (JSON)"; kind: 1; bh: 52px; clicked => { root.export_json(); } }
+                            BigBtn { label: "Импорт из поля ниже"; kind: 1; bh: 52px; clicked => { root.import_json(); } }
+                            LineEdit { text <=> root.export_text; placeholder-text: "JSON для импорта (или экспорт покажет данные здесь)"; height: 48px; font-size: 13px; }
+                            BigBtn { label: "Сбросить схему и демо-данные"; kind: 3; bh: 50px; clicked => { root.reset_demo(); } }
+                        }
+                        Text {
+                            text: "Маршрут строится от здания склада и обратно. Внутри контейнера секции посещаются по возрастанию от входа вглубь; рулоны одной ячейки — одна остановка. Верхние контейнеры доступны только по лестнице, в маленьком контейнере рулоны лежат общей кучей.";
+                            color: #8FA6BC;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
                     }
 
                     // ================= РЕДАКТОР РАССТОЯНИЙ =================
                     if (root.screen == 8) : VerticalLayout {
                         spacing: 8px;
-                        Text { text: "Редактор расстояний (условные метры)"; color: #F2C14E; font-size: 18px; font-weight: 700; }
-                        Text { text: "Примерная схема: все расстояния условные. Настройте их под реальную площадку. Закрытый проход исключается из маршрута."; color: #A9C0D8; font-size: 13px; wrap: word-wrap; }
-                        Button { text: "Назад к карте"; height: 42px; clicked => { root.nav(6); } }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            MiniBtn { label: "←"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.nav(6); } }
+                            Text { text: "Редактор расстояний"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                        }
+                        Text { text: "Условные метры. Настройте под реальную площадку. Закрытый проход исключается из маршрута."; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
                         for e in root.edges : VerticalLayout {
-                            spacing: 2px;
-                            Text { text: e.title; color: #FFFFFF; font-size: 14px; wrap: word-wrap; }
+                            spacing: 3px;
+                            Text { text: e.title; color: e.closed ? #FF8A80 : #FFFFFF; font-size: 14px; wrap: word-wrap; }
                             HorizontalLayout {
                                 spacing: 4px;
-                                Button { text: "−10"; width: 54px; height: 40px; clicked => { root.edge_step(e.id, -10); } }
-                                Button { text: "−1"; width: 46px; height: 40px; clicked => { root.edge_step(e.id, -1); } }
+                                MiniBtn { label: "−10"; kind: 1; bw: 52px; bh: 46px; fs: 14px; clicked => { root.edge_step(e.id, -10); } }
+                                MiniBtn { label: "−1"; kind: 1; bw: 44px; bh: 46px; fs: 14px; clicked => { root.edge_step(e.id, -1); } }
                                 Text { text: e.distance + " м"; color: #F2C14E; font-size: 15px; vertical-alignment: center; horizontal-alignment: center; horizontal-stretch: 1; }
-                                Button { text: "+1"; width: 46px; height: 40px; clicked => { root.edge_step(e.id, 1); } }
-                                Button { text: "+10"; width: 54px; height: 40px; clicked => { root.edge_step(e.id, 10); } }
-                                Button { text: e.closed ? "Открыть" : "Закрыть"; width: 84px; height: 40px; clicked => { root.edge_toggle_closed(e.id); } }
+                                MiniBtn { label: "+1"; kind: 1; bw: 44px; bh: 46px; fs: 14px; clicked => { root.edge_step(e.id, 1); } }
+                                MiniBtn { label: "+10"; kind: 1; bw: 52px; bh: 46px; fs: 14px; clicked => { root.edge_step(e.id, 10); } }
+                                MiniBtn { label: e.closed ? "Открыть" : "Закрыть"; kind: e.closed ? 2 : 3; bw: 78px; bh: 46px; fs: 13px; clicked => { root.edge_toggle_closed(e.id); } }
                             }
                         }
+                        BigBtn { label: "Назад"; kind: 1; bh: 50px; clicked => { root.nav(7); } }
                     }
 
-                    // ================= ЕЩЁ / НАСТРОЙКИ =================
-                    if (root.screen == 7) : VerticalLayout {
-                        spacing: 8px;
-                        Text { text: "Настройки и данные"; color: #F2C14E; font-size: 18px; font-weight: 700; }
-                        LineEdit { text <=> root.settings_speed; placeholder-text: "Скорость шага, м/мин (обычно 60)"; }
-                        LineEdit { text <=> root.settings_climb_penalty; placeholder-text: "Штраф за подъём по лестнице, усл. м (обычно 12)"; }
-                        LineEdit { text <=> root.settings_descent_penalty; placeholder-text: "Штраф за спуск, усл. м (обычно 3)"; }
-                        LineEdit { text <=> root.settings_climb_seconds; placeholder-text: "Время подъёма, секунд (обычно 30)"; }
-                        LineEdit { text <=> root.settings_descent_seconds; placeholder-text: "Время спуска, секунд (обычно 12)"; }
-                        Button { text: "Сохранить настройки"; height: 44px; clicked => { root.settings_save(); } }
-                        Button { text: "Экспорт данных (JSON)"; height: 44px; clicked => { root.export_json(); } }
-                        Button { text: "Импорт данных из поля ниже"; height: 44px; clicked => { root.import_json(); } }
-                        LineEdit { text <=> root.export_text; placeholder-text: "Вставьте JSON для импорта (или экспорт покажет данные здесь)"; }
-                        Button { text: "Сбросить примерную схему и демо-данные"; height: 44px; clicked => { root.reset_demo(); } }
-                        Text { text: "Справка: маршрут строится от здания склада и обратно. Внутри контейнера секции посещаются по возрастанию от входа вглубь; рулоны одной ячейки — одна остановка. Рулоны в маленьком контейнере лежат общей кучей. Верхние контейнеры доступны только по лестнице."; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                    // ================= МАСТЕР: НОВЫЙ РУЛОН / НОВОЕ МЕСТО =================
+                    if (root.screen == 9) : VerticalLayout {
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            MiniBtn { label: "←"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.picker_back(); } }
+                            Text { text: root.picker_mode == 0 ? "Новый рулон" : "Новое место рулона"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                        }
+                        if (root.picker_mode == 0) : VerticalLayout {
+                            spacing: 8px;
+                            LineEdit { text <=> root.picker_field_name; placeholder-text: "Название ткани (обязательно)"; height: 54px; font-size: 17px; }
+                            LineEdit { text <=> root.picker_field_color; placeholder-text: "Цвет"; height: 54px; font-size: 17px; }
+                            LineEdit { text <=> root.picker_field_length; placeholder-text: "Метраж, м (например 50)"; height: 54px; font-size: 17px; }
+                        }
+                        Text {
+                            text: root.picker_step == 0 ? "Шаг 1 из 3 — выберите группу контейнеров на схеме" : (root.picker_step == 1 ? "Шаг 2 из 3 — выберите контейнер" : "Шаг 3 из 3 — выберите место");
+                            color: #FFFFFF;
+                            font-size: 15px;
+                            font-weight: 700;
+                            wrap: word-wrap;
+                        }
+                        if (root.picker_step == 0) : VerticalLayout {
+                            spacing: 8px;
+                            for g in root.picker_groups : BigBtn {
+                                label: g.title;
+                                sub: g.subtitle;
+                                kind: 1;
+                                bh: 66px;
+                                clicked => { root.picker_group(g.id); }
+                            }
+                        }
+                        if (root.picker_step == 1) : VerticalLayout {
+                            spacing: 8px;
+                            for c in root.picker_containers : BigBtn {
+                                label: c.title;
+                                sub: c.subtitle;
+                                kind: 1;
+                                bh: 62px;
+                                clicked => { root.picker_container(c.id); }
+                            }
+                        }
+                        if (root.picker_step == 2) : VerticalLayout {
+                            spacing: 8px;
+                            Text { text: root.container_title; color: #FFFFFF; font-size: 16px; font-weight: 700; wrap: word-wrap; }
+                            if (root.rack_is_rack) : VerticalLayout {
+                                spacing: 8px;
+                                RackGrid { cols: root.rack_cols; cells: root.rack_cells; cell_clicked(s, l) => { root.picker_cell(s, l); } }
+                                Text { text: root.picker_place_summary; color: #F2C14E; font-size: 14px; font-weight: 700; wrap: word-wrap; }
+                                for r in root.cell_rolls : HorizontalLayout {
+                                    spacing: 6px;
+                                    height: 56px;
+                                    Text { text: r.title; color: r.taken ? #9BE29F : #FFFFFF; font-size: 14px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                    MiniBtn { label: r.taken ? "↩" : "Забрал"; kind: r.taken ? 4 : 2; bw: 84px; bh: 50px; fs: 14px; clicked => { root.roll_take_toggle(r.id); } }
+                                }
+                            }
+                            if (!root.rack_is_rack) : VerticalLayout {
+                                spacing: 8px;
+                                Rectangle {
+                                    height: 110px;
+                                    background: #1B3F5E;
+                                    border-radius: 16px;
+                                    border-width: 1px;
+                                    border-color: #2E5A80;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: "Общая куча рулонов"; color: #FFFFFF; font-size: 16px; font-weight: 700; horizontal-alignment: center; }
+                                        Text { text: "Стеллажей нет — рулоны лежат кучей"; color: #A9C0D8; font-size: 12px; horizontal-alignment: center; }
+                                    }
+                                }
+                                LineEdit { text <=> root.picker_pile_note; placeholder-text: "Где лежит (необязательно): у окна, проход…"; height: 52px; font-size: 16px; }
+                                Text { text: root.picker_place_summary; color: #F2C14E; font-size: 14px; font-weight: 700; }
+                                for r in root.pile_rolls : HorizontalLayout {
+                                    spacing: 6px;
+                                    height: 56px;
+                                    Text { text: r.title; color: r.taken ? #9BE29F : #FFFFFF; font-size: 14px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                    MiniBtn { label: r.taken ? "↩" : "Забрал"; kind: r.taken ? 4 : 2; bw: 84px; bh: 50px; fs: 14px; clicked => { root.roll_take_toggle(r.id); } }
+                                }
+                            }
+                            BigBtn { label: root.picker_save_label; kind: 0; bh: 64px; clicked => { root.picker_save(); } }
+                            BigBtn { label: "Назад к выбору"; kind: 4; bh: 48px; clicked => { root.picker_back(); } }
+                        }
+                        BigBtn { label: "Отмена"; kind: 4; bh: 48px; clicked => { root.picker_cancel(); } }
+                    }
+
+                    // ================= СХЕМА КОНТЕЙНЕРА (ПРОСМОТР С КАРТЫ) =================
+                    if (root.screen == 10) : VerticalLayout {
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            MiniBtn { label: "←"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.nav(6); } }
+                            Text { text: root.container_title; color: #F2C14E; font-size: 17px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                        }
+                        if (root.rack_is_rack) : VerticalLayout {
+                            spacing: 8px;
+                            RackGrid { cols: root.rack_cols; cells: root.rack_cells; cell_clicked(s, l) => { root.cell_click(s, l); } }
+                            Text { text: root.cell_title; color: #FFFFFF; font-size: 15px; font-weight: 700; wrap: word-wrap; }
+                            if (root.cell_rolls.length == 0) : Text { text: "В этой ячейке рулонов нет."; color: #8FA6BC; font-size: 13px; }
+                            for r in root.cell_rolls : HorizontalLayout {
+                                spacing: 6px;
+                                height: 62px;
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    background: #16344F;
+                                    border-radius: 10px;
+                                    VerticalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: r.title; color: r.taken ? #9BE29F : #FFFFFF; font-size: 15px; font-weight: 700; overflow: elide; }
+                                        Text { text: r.subtitle; color: #A9C0D8; font-size: 12px; overflow: elide; }
+                                    }
+                                    TouchArea { clicked => { root.roll_open(r.id); } }
+                                }
+                                MiniBtn { label: r.taken ? "↩" : "Забрал"; kind: r.taken ? 4 : 2; bw: 84px; bh: 56px; fs: 15px; clicked => { root.roll_take_toggle(r.id); } }
+                            }
+                        }
+                        if (!root.rack_is_rack) : VerticalLayout {
+                            spacing: 8px;
+                            Rectangle {
+                                height: 110px;
+                                background: #1B3F5E;
+                                border-radius: 16px;
+                                border-width: 1px;
+                                border-color: #2E5A80;
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: "Общая куча рулонов"; color: #FFFFFF; font-size: 16px; font-weight: 700; horizontal-alignment: center; }
+                                    Text { text: "Рулоны в маленьком контейнере"; color: #A9C0D8; font-size: 12px; horizontal-alignment: center; }
+                                }
+                            }
+                            for r in root.pile_rolls : HorizontalLayout {
+                                spacing: 6px;
+                                height: 62px;
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    background: #16344F;
+                                    border-radius: 10px;
+                                    VerticalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: r.title; color: r.taken ? #9BE29F : #FFFFFF; font-size: 15px; font-weight: 700; overflow: elide; }
+                                        Text { text: r.subtitle; color: #A9C0D8; font-size: 12px; overflow: elide; }
+                                    }
+                                    TouchArea { clicked => { root.roll_open(r.id); } }
+                                }
+                                MiniBtn { label: r.taken ? "↩" : "Забрал"; kind: r.taken ? 4 : 2; bw: 84px; bh: 56px; fs: 15px; clicked => { root.roll_take_toggle(r.id); } }
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // ---- Нижняя навигация ----
-        Rectangle {
-            height: 100px;
+        // ---- Нижняя навигация (только на корневых экранах) ----
+        if (root.show_nav) : Rectangle {
+            height: 68px;
             background: #0A1F33;
-            VerticalLayout {
+            HorizontalLayout {
                 padding: 6px;
-                spacing: 4px;
-                HorizontalLayout {
-                    spacing: 4px;
-                    NavBtn { label: "Главная"; horizontal-stretch: 1; active: root.screen == 0 || root.screen == 2; clicked => { root.nav(0); } }
-                    NavBtn { label: "Рулоны"; horizontal-stretch: 1; active: root.screen == 1; clicked => { root.nav(1); } }
-                    NavBtn { label: "Задания"; horizontal-stretch: 1; active: root.screen == 3 || root.screen == 4; clicked => { root.nav(3); } }
-                }
-                HorizontalLayout {
-                    spacing: 4px;
-                    NavBtn { label: "Маршрут"; horizontal-stretch: 1; active: root.screen == 5; clicked => { root.route_build_selected(); } }
-                    NavBtn { label: "Карта"; horizontal-stretch: 1; active: root.screen == 6 || root.screen == 8; clicked => { root.nav(6); } }
-                    NavBtn { label: "Ещё"; horizontal-stretch: 1; active: root.screen == 7; clicked => { root.nav(7); } }
-                }
+                spacing: 6px;
+                NavTab { label: "Главная"; active: root.screen == 0; clicked => { root.nav(0); } }
+                NavTab { label: "Рулоны"; active: root.screen == 1; clicked => { root.nav(1); } }
+                NavTab { label: "Задания"; active: root.screen == 3 || root.screen == 4; clicked => { root.nav(3); } }
+                NavTab { label: "Ещё"; active: root.screen == 7; clicked => { root.nav(7); } }
             }
         }
     }

@@ -10,10 +10,15 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: "Publish GitHub Release v0.1.0 with the built APK"
+        description: "Publish GitHub Release with the built APK"
         required: false
         default: false
         type: boolean
+      release_tag:
+        description: "Release tag (used only when publish_release=true)"
+        required: false
+        default: "v0.2.0"
+        type: string
 
 permissions:
   contents: write
@@ -29,6 +34,7 @@ jobs:
     timeout-minutes: 90
     env:
       ANDROID_NDK_VERSION: "30.0.16248370"
+      RELEASE_TAG: ${{ github.event.inputs.release_tag || 'v0.2.0' }}
 
     steps:
       - name: Checkout
@@ -133,7 +139,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          APK=$(find app/target -name '*.apk' | head -n 1)
+          # Never pick the intermediate *-unaligned.apk: only the signed APK is valid.
+          APK="app/target/release/apk/neurogruzchik.apk"
+          if [ ! -f "$APK" ]; then
+            APK=$(find app/target -name '*.apk' ! -name '*unaligned*' | head -n 1)
+          fi
+          if [ -z "$APK" ] || [ ! -f "$APK" ]; then
+            echo "::error::Signed APK not found (only unaligned or nothing)"
+            find app/target -name '*.apk' -print || true
+            exit 1
+          fi
           echo "found: $APK"
           cp "$APK" dist/neurogruzchik-arm64-v8a.apk
           AAPT=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
@@ -173,22 +188,22 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
         run: |
           set -euo pipefail
-          git tag -f v0.1.0 "$GITHUB_SHA"
-          git push --force origin refs/tags/v0.1.0
+          git tag -f "$RELEASE_TAG" "$GITHUB_SHA"
+          git push --force origin "refs/tags/$RELEASE_TAG"
 
       - name: Publish GitHub Release
         if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.0
-          name: "Нейрогрузчик v0.1.0 — ARM64 APK"
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: "Нейрогрузчик ${{ env.RELEASE_TAG }} — ARM64 APK"
           overwrite_files: true
           fail_on_unmatched_files: true
           files: |
             dist/neurogruzchik-arm64-v8a.apk
             dist/SHA256SUMS.txt
           body: |
-            ## Нейрогрузчик v0.1.0
+            ## Нейрогрузчик ${{ env.RELEASE_TAG }}
 
             Пеший сборщик рулонов ткани для Android (arm64-v8a, Android 8.0+).
             Написано на Rust + Slint, без Kotlin/Java/JNI.
@@ -198,19 +213,33 @@ jobs:
             2. Разрешите установку из неизвестных источников и установите APK.
             3. Проверьте контрольную сумму по `SHA256SUMS.txt`.
 
+            ### Новое в v0.2: переработанный интерфейс
+            - Два режима: **Рабочий** (по умолчанию, крупные кнопки и минимум настроек)
+              и **Эксперт** (параметры маршрута, редактор расстояний, резервные копии).
+            - Кнопка «Добавить рулон» с графическим выбором места по шагам:
+              группа контейнеров → контейнер → схема стеллажа (секция × уровень)
+              или общая куча для маленького контейнера. Без ручного ввода кодов.
+            - Кнопка «Забрал» с отменой: карточка рулона, список рулонов, задание и
+              просмотр ячейки на схеме стеллажа/кучи.
+            - Интерактивная карта склада: нажатие на контейнер открывает его схему
+              с количеством рулонов в каждой ячейке и списком рулонов ячейки.
+            - Исправлены системные отступы Android (safe-area-insets: статус-бар,
+              вырез камеры, нижняя навигация/жесты); клавиатура не перекрывает формы.
+            - Перенос рулона в новое место через тот же графический мастер.
+
             ### Возможности
             - Учёт рулонов: номер, ткань, цвет, партия, длина, место хранения.
             - Схема территории: 10 контейнеров (4 нижних, 4 верхних, маленький, отдельный).
-            - Задания на сборку: отметка собранных рулонов, завершение/повтор.
+            - Задания на сборку: прогресс, завершение/повтор, маршрут по заданию.
             - Маршрут пешком: от здания склада и обратно, обход контейнеров,
               секции по возрастанию, лестницы на верхние контейнеры.
-            - Карта территории (схема) и редактор расстояний между узлами.
             - История перемещений, статусы, поиск, экспорт/импорт JSON.
             - Локальное хранение в SQLite на устройстве.
 
             ### Важно
             Территория и расстояния в схеме **примерные** (условные метры).
-            Настройте расстояния в «Карта → Редактор расстояний» под свою площадку.
+            Настройте расстояния в «Ещё → Режим: Эксперт → Редактор расстояний»
+            (или «Карта склада → Редактор расстояний» в режиме эксперта) под свою площадку.
 
             Package ID: `com.aprilspace.neurogruzchik`. Подпись — постоянным ключом
             NeuroGruzchik Release (ключ хранится в секретах Actions, не публикуется).

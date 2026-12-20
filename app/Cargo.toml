@@ -1,6 +1,6 @@
 [package]
 name = "neurogruzchik"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 publish = false
 description = "Нейрогрузчик — пеший сборщик рулонов ткани (Rust + Slint, без Kotlin/Java/JNI)"
@@ -34,10 +34,13 @@ required = false
 [package.metadata.android.application]
 label = "Нейрогрузчик"
 icon = "@mipmap/ic_launcher"
+theme = "@android:style/Theme.DeviceDefault.NoActionBar"
 
 [[package.metadata.android.application.activity]]
 name = "android.app.NativeActivity"
 exported = true
+window_soft_input_mode = "adjustResize"
+config_changes = "orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density|uiMode"
 
 [[package.metadata.android.application.activity.meta_data]]
 name = "android.app.lib_name"

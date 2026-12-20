@@ -268,6 +268,90 @@ impl Board {
         changed
     }
 
+    /// Отметка «Забрал»: статус «выдан», запись в историю, отметка «собран»
+    /// в активных заданиях. Возвращает данные для отмены, либо None если рулон
+    /// не найден или уже выдан.
+    pub fn take_roll(&mut self, roll_id: &str, now: i64) -> Option<TakeUndo> {
+        let (label, prev) = match self.roll(roll_id) {
+            Some(r) => (format!("{} {}", r.id, r.name), r.status),
+            None => return None,
+        };
+        if prev == RollStatus::Issued {
+            return None;
+        }
+        let mut task_ids = Vec::new();
+        for t in self.tasks.iter_mut() {
+            if t.status == TaskStatus::Active {
+                for item in t.items.iter_mut() {
+                    if item.roll_id == roll_id && !item.collected {
+                        item.collected = true;
+                        item.collected_at = Some(now);
+                        task_ids.push(t.id.clone());
+                    }
+                }
+            }
+        }
+        if let Some(r) = self.roll_mut(roll_id) {
+            r.status = RollStatus::Issued;
+            r.updated_at = now;
+        }
+        let comment = if task_ids.is_empty() {
+            String::new()
+        } else {
+            format!("задание {}", task_ids.join(", "))
+        };
+        self.hist(
+            roll_id,
+            &label,
+            now,
+            None,
+            None,
+            &format!("забрал: {} → {}", prev.label(), RollStatus::Issued.label()),
+            &comment,
+        );
+        Some(TakeUndo {
+            roll_id: roll_id.to_string(),
+            prev_status: prev,
+            task_ids,
+        })
+    }
+
+    /// Отмена ошибочной отметки «Забрал»: возвращает прежний статус и снимает
+    /// отметку «собран» в затронутых активных заданиях.
+    pub fn undo_take_roll(&mut self, undo: &TakeUndo, now: i64) -> bool {
+        let (label, status) = match self.roll(&undo.roll_id) {
+            Some(r) => (format!("{} {}", r.id, r.name), r.status),
+            None => return false,
+        };
+        if status != RollStatus::Issued {
+            return false;
+        }
+        for tid in &undo.task_ids {
+            if let Some(t) = self.task_mut(tid) {
+                if t.status == TaskStatus::Active {
+                    if let Some(item) = t.items.iter_mut().find(|i| i.roll_id == undo.roll_id) {
+                        item.collected = false;
+                        item.collected_at = None;
+                    }
+                }
+            }
+        }
+        if let Some(r) = self.roll_mut(&undo.roll_id) {
+            r.status = undo.prev_status;
+            r.updated_at = now;
+        }
+        self.hist(
+            &undo.roll_id,
+            &label,
+            now,
+            None,
+            None,
+            &format!("отмена «забрал»: {} → {}", RollStatus::Issued.label(), undo.prev_status.label()),
+            "ошибочная отметка",
+        );
+        true
+    }
+
     /// Завершение задания: собранные рулоны помечаются «выдан».
     /// Повторное завершение уже закрытого задания — без эффекта.
     pub fn finish_task(&mut self, task_id: &str, now: i64) -> bool {
@@ -448,6 +532,15 @@ impl Board {
         }
         m
     }
+}
+
+/// Данные для отмены отметки «Забрал».
+#[derive(Clone, Debug, PartialEq)]
+pub struct TakeUndo {
+    pub roll_id: String,
+    pub prev_status: RollStatus,
+    /// Активные задания, в которых рулон был отмечен «собран».
+    pub task_ids: Vec<String>,
 }
 
 /// Проверка корректности места хранения для текущей схемы территории.
@@ -668,6 +761,42 @@ mod tests {
         let r = imported.route_for_rolls(&["Р-003".into()]);
         assert_eq!(r.stops.len(), 1);
         assert_eq!(r.unreachable.len(), 0);
+    }
+
+    #[test]
+    fn take_roll_marks_issued_history_and_task_progress() {
+        let mut b = fresh_board();
+        let tid = b.create_task("Сборка", &["Р-001".into(), "Р-002".into()], 10);
+        let hist_before = b.history.len();
+        let undo = b.take_roll("Р-001", 20).expect("take_roll");
+        assert_eq!(undo.prev_status, RollStatus::AtPlace);
+        assert_eq!(undo.task_ids, vec![tid.clone()]);
+        assert_eq!(b.roll("Р-001").unwrap().status, RollStatus::Issued);
+        assert_eq!(b.task(&tid).unwrap().collected_count(), 1);
+        assert_eq!(b.history.len(), hist_before + 1);
+        assert!(b.history.last().unwrap().action.contains("забрал"));
+        // Повторный «забрал» уже выданного рулона — без эффекта.
+        assert!(b.take_roll("Р-001", 21).is_none());
+        assert_eq!(b.history.len(), hist_before + 1);
+        // Отмена.
+        assert!(b.undo_take_roll(&undo, 30));
+        assert_eq!(b.roll("Р-001").unwrap().status, RollStatus::AtPlace);
+        assert_eq!(b.task(&tid).unwrap().collected_count(), 0);
+        assert_eq!(b.history.len(), hist_before + 2);
+        assert!(b.history.last().unwrap().action.contains("отмена"));
+        assert!(!b.undo_take_roll(&undo, 31));
+        assert!(b.take_roll("нет-такого", 40).is_none());
+    }
+
+    #[test]
+    fn undo_take_restores_previous_status() {
+        let mut b = fresh_board();
+        assert!(b.change_status("Р-003", RollStatus::Reserved, "резерв", 5));
+        let undo = b.take_roll("Р-003", 6).expect("take_roll");
+        assert_eq!(undo.prev_status, RollStatus::Reserved);
+        assert_eq!(b.roll("Р-003").unwrap().status, RollStatus::Issued);
+        assert!(b.undo_take_roll(&undo, 7));
+        assert_eq!(b.roll("Р-003").unwrap().status, RollStatus::Reserved);
     }
 
     #[test]
