@@ -1,0 +1,157 @@
+name: NeuroGruzchik Android App
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "app/**"
+      - "core/**"
+      - ".github/workflows/android-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: neurogruzchik-app-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ARM64 APK + Release (Rust + Slint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ANDROID_NDK_VERSION: "30.0.16248370"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (for apksigner)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK (platform, build-tools, NDK r30)
+        uses: android-actions/setup-android@v3
+        with:
+          packages: >-
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
+            ndk;30.0.16248370
+
+      - name: Set NDK environment
+        run: |
+          set -euo pipefail
+          NDK_DIR="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
+          ls -la "$NDK_DIR" | head -n 10
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Set up Rust toolchain (stable + aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin
+          key: cargo-app-${{ runner.os }}-${{ hashFiles('app/Cargo.lock', 'core/Cargo.lock') }}
+
+      - name: Install cargo-apk2
+        run: |
+          set -euo pipefail
+          if ! command -v cargo-apk2 >/dev/null 2>&1; then
+            cargo install cargo-apk2 --locked
+          fi
+          cargo apk2 --version
+
+      - name: Generate CI signing keystore
+        run: |
+          set -euo pipefail
+          keytool -genkeypair -v -keystore "$RUNNER_TEMP/release.keystore" \
+            -alias neurogruzchik -keyalg RSA -keysize 2048 -validity 3650 \
+            -storepass neuropass -keypass neuropass \
+            -dname "CN=NeuroGruzchik CI, OU=Dev, O=NeuroGruzchik, L=Moscow, C=RU"
+          echo "CARGO_APK_RELEASE_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=neuropass" >> "$GITHUB_ENV"
+
+      - name: Run core unit tests
+        working-directory: core
+        run: cargo test --release
+
+      - name: Build app APK (arm64-v8a)
+        working-directory: app
+        run: |
+          set -euo pipefail
+          cargo apk2 build --target aarch64-linux-android --lib --release
+          find target -maxdepth 4 -name '*.apk' -print
+
+      - name: Collect and verify APK
+        id: collect
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          APK=$(find app/target -name '*.apk' | head -n 1)
+          echo "found: $APK"
+          cp "$APK" dist/neurogruzchik-arm64-v8a.apk
+          AAPT=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$AAPT" dump badging dist/neurogruzchik-arm64-v8a.apk | head -n 30
+          "$APKSIGNER" verify --verbose --print-certs dist/neurogruzchik-arm64-v8a.apk | head -n 15
+          unzip -l dist/neurogruzchik-arm64-v8a.apk | grep -E 'lib/|res/mipmap' | head -n 20 || true
+          (cd dist && sha256sum neurogruzchik-arm64-v8a.apk | tee SHA256SUMS.txt)
+          echo "size=$(stat -c %s dist/neurogruzchik-arm64-v8a.apk)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: neurogruzchik-arm64-apk
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: "Нейрогрузчик v1.0.0 — ARM64 APK"
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/neurogruzchik-arm64-v8a.apk
+            dist/SHA256SUMS.txt
+          body: |
+            ## Нейрогрузчик v1.0.0
+
+            Пеший сборщик рулонов ткани для Android (arm64-v8a, Android 8.0+).
+            Написано на Rust + Slint, без Kotlin/Java/JNI.
+
+            ### Установка
+            1. Скачайте `neurogruzchik-arm64-v8a.apk` из раздела Assets.
+            2. Разрешите установку из неизвестных источников и установите APK.
+            3. Проверьте контрольную сумму по `SHA256SUMS.txt`.
+
+            ### Возможности
+            - Учёт рулонов: номер, ткань, цвет, партия, длина, место хранения.
+            - Схема территории: 10 контейнеров (4 нижних, 4 верхних, маленький, отдельный).
+            - Задания на сборку: отметка собранных рулонов, завершение/повтор.
+            - Маршрут пешком: от здания склада и обратно, обход контейнеров,
+              секции по возрастанию, лестницы на верхние контейнеры.
+            - Карта территории (схема) и редактор расстояний между узлами.
+            - История перемещений, статусы, поиск, экспорт/импорт JSON.
+            - Локальное хранение в SQLite на устройстве.
+
+            ### Важно
+            Территория и расстояния в схеме **примерные** (условные метры).
+            Настройте расстояния в «Карта → Редактор расстояний» под свою площадку.
+
+            APK подписан тестовым CI-ключом.
