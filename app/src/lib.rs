@@ -1,4 +1,4 @@
-//! «Нейрогрузчик» — Android-приложение на Rust + Slint (без Kotlin/Java/JNI).
+//! «Нейрогрузчик» - Android-приложение на Rust + Slint (без Kotlin/Java/JNI).
 //! Контроллер: связывает UI (ui/app.slint) с ядром neurocore (SQLite, маршруты, задания).
 
 slint::include_modules!();
@@ -88,7 +88,7 @@ fn round1(v: f64) -> f64 {
 
 fn fmt_time(ts: i64) -> String {
     if ts <= 0 {
-        return "—".to_string();
+        return "-".to_string();
     }
     let secs = ts;
     let days = secs / 86400;
@@ -145,8 +145,8 @@ impl Controller {
     fn roll_row(&self, r: &Roll, selected: bool) -> RollRow {
         RollRow {
             id: r.id.clone().into(),
-            title: format!("{} — {}", r.id, r.name).into(),
-            subtitle: format!("{} • {}", r.location.compact(), r.status.label()).into(),
+            title: format!("{} - {}", r.id, r.name).into(),
+            subtitle: format!("{} | {}", r.location.compact(), r.status.label()).into(),
             selected,
             taken: r.status == RollStatus::Issued,
         }
@@ -156,12 +156,12 @@ impl Controller {
         let len = if r.length_m > 0.0 {
             format!("{} м", round1(r.length_m))
         } else {
-            "— м".to_string()
+            "- м".to_string()
         };
         RollRow {
             id: r.id.clone().into(),
-            title: format!("{} — {}", r.id, r.name).into(),
-            subtitle: format!("{} • {}", len, r.status.label()).into(),
+            title: format!("{} - {}", r.id, r.name).into(),
+            subtitle: format!("{} | {}", len, r.status.label()).into(),
             selected: false,
             taken: r.status == RollStatus::Issued,
         }
@@ -176,8 +176,8 @@ impl Controller {
         };
         RollRow {
             id: r.id.clone().into(),
-            title: format!("{} — {}", r.id, r.name).into(),
-            subtitle: format!("{} • {}", place, r.status.label()).into(),
+            title: format!("{} - {}", r.id, r.name).into(),
+            subtitle: format!("{} | {}", place, r.status.label()).into(),
             selected: false,
             taken: r.status == RollStatus::Issued,
         }
@@ -224,7 +224,7 @@ impl Controller {
                         section: sec as i32,
                         level: lv as i32,
                         label: format!("С{}", sec).into(),
-                        sub: format!("У{}·{}", lv, count).into(),
+                        sub: format!("У{}|{}", lv, count).into(),
                         count: count as i32,
                         selected: sec == sel_sec && lv == sel_lvl,
                         empty: count == 0,
@@ -232,7 +232,7 @@ impl Controller {
                 }
             }
             ui.set_rack_cells(ModelRc::new(VecModel::from(cells)));
-            ui.set_cell_title(format!("{} — секция {}, уровень {}", c.name, sel_sec, sel_lvl).into());
+            ui.set_cell_title(format!("{} - секция {}, уровень {}", c.name, sel_sec, sel_lvl).into());
             let rows: Vec<RollRow> = board
                 .rolls
                 .iter()
@@ -249,7 +249,7 @@ impl Controller {
         } else {
             ui.set_rack_cols(1);
             ui.set_rack_cells(ModelRc::new(VecModel::from(Vec::<RackCell>::new())));
-            ui.set_cell_title(format!("{} — общая куча", c.name).into());
+            ui.set_cell_title(format!("{} - общая куча", c.name).into());
             ui.set_cell_rolls(ModelRc::new(VecModel::from(Vec::<RollRow>::new())));
             let rows: Vec<RollRow> = board
                 .rolls
@@ -297,7 +297,7 @@ impl Controller {
             groups.push(GroupTile {
                 id: gid.into(),
                 title: title.into(),
-                subtitle: format!("{} • {}", ids.join(", "), hint).into(),
+                subtitle: format!("{} | {}", ids.join(", "), hint).into(),
             });
         }
         ui.set_picker_groups(ModelRc::new(VecModel::from(groups)));
@@ -311,9 +311,9 @@ impl Controller {
             .map(|c| {
                 let cnt = st.board.rolls.iter().filter(|r| r.location.container == c.id).count();
                 let info = if c.kind.has_racks() {
-                    format!("рулонов: {} • секций: {}", cnt, c.sections.max(1))
+                    format!("рулонов: {} | секций: {}", cnt, c.sections.max(1))
                 } else {
-                    format!("рулонов: {} • общая куча", cnt)
+                    format!("рулонов: {} | общая куча", cnt)
                 };
                 ContainerTile {
                     id: c.id.clone().into(),
@@ -331,7 +331,7 @@ impl Controller {
                     let secs = c.sections.max(1);
                     ui.set_picker_place_summary(
                         format!(
-                            "Куда: {} • секция {} • уровень {}",
+                            "Куда: {} | секция {} | уровень {}",
                             c.name,
                             st.picker_section.clamp(1, secs),
                             st.picker_level.clamp(1, 3)
@@ -343,9 +343,9 @@ impl Controller {
                     let note = note.trim();
                     ui.set_picker_place_summary(
                         if note.is_empty() {
-                            format!("Куда: {} • общая куча", c.name)
+                            format!("Куда: {} | общая куча", c.name)
                         } else {
-                            format!("Куда: {} • общая куча ({})", c.name, note)
+                            format!("Куда: {} | общая куча ({})", c.name, note)
                         }
                         .into(),
                     );
@@ -393,7 +393,7 @@ impl Controller {
         let active = b.active_tasks();
         ui.set_home_summary(
             format!(
-                "Рулонов: {} • Контейнеров: {} • Активных заданий: {}",
+                "Рулонов: {} | Контейнеров: {} | Активных заданий: {}",
                 b.rolls.len(),
                 b.territory.containers.len(),
                 active.len()
@@ -403,10 +403,10 @@ impl Controller {
         if let Some(t) = active.first() {
             ui.set_home_has_task(true);
             ui.set_home_task_id(t.id.clone().into());
-            ui.set_home_task_title(format!("{} — {}", t.id, t.title).into());
+            ui.set_home_task_title(format!("{} - {}", t.id, t.title).into());
             ui.set_home_task_meta(
                 format!(
-                    "Собрано {} из {} • осталось {}",
+                    "Собрано {} из {} | осталось {}",
                     t.collected_count(),
                     t.items.len(),
                     t.items.len().saturating_sub(t.collected_count())
@@ -442,7 +442,7 @@ impl Controller {
         ui.set_rolls(ModelRc::new(VecModel::from(rows)));
         ui.set_rolls_info(
             format!(
-                "Показано {} из {}. «Забрал» — отметить рулон выданным (↩ — отменить), «＋» — отметить для задания.",
+                "Показано {} из {}. «Забрал» - отметить рулон выданным (кнопка «Отмена» - отменить), «+» - отметить для задания.",
                 shown,
                 b.rolls.len()
             )
@@ -454,9 +454,9 @@ impl Controller {
         for t in &b.tasks {
             trows.push(TextRow {
                 id: t.id.clone().into(),
-                title: format!("{} — {}", t.id, t.title).into(),
+                title: format!("{} - {}", t.id, t.title).into(),
                 subtitle: format!(
-                    "{} • собрано {} из {} • создано {}",
+                    "{} | собрано {} из {} | создано {}",
                     t.status.label(),
                     t.collected_count(),
                     t.items.len(),
@@ -467,7 +467,7 @@ impl Controller {
         }
         ui.set_tasks(ModelRc::new(VecModel::from(trows)));
         ui.set_tasks_info(
-            "Отметьте рулоны в списке «Рулоны» кнопкой «＋», затем создайте задание. Кнопка «Забрал» в задании отмечает рулон выданным и обновляет прогресс."
+            "Отметьте рулоны в списке «Рулоны» кнопкой «+», затем создайте задание. Кнопка «Забрал» в задании отмечает рулон выданным и обновляет прогресс."
                 .into(),
         );
 
@@ -482,7 +482,7 @@ impl Controller {
         ui.set_settings_climb_seconds(format!("{}", round1(s.climb_seconds)).into());
         ui.set_settings_descent_seconds(format!("{}", round1(s.descent_seconds)).into());
 
-        // Открытые детали — если есть.
+        // Открытые детали - если есть.
         if !st.detail_id.is_empty() && st.task_id.is_empty() {
             self.refresh_detail();
         }
@@ -638,7 +638,7 @@ impl Controller {
                 EdgeRow {
                     id: e.id.clone().into(),
                     title: format!(
-                        "{} — {} ({})",
+                        "{} - {} ({})",
                         la,
                         lb,
                         if e.label.is_empty() { e.id.as_str() } else { e.label.as_str() }
@@ -660,7 +660,7 @@ impl Controller {
             None => return,
         };
         ui.set_detail_id(r.id.clone().into());
-        ui.set_detail_title(format!("{} — {}", r.id, r.name).into());
+        ui.set_detail_title(format!("{} - {}", r.id, r.name).into());
         ui.set_detail_name(r.name.clone().into());
         ui.set_detail_color(r.color.clone().into());
         ui.set_detail_batch(r.batch.clone().into());
@@ -684,7 +684,7 @@ impl Controller {
             Some(c) => {
                 if c.kind.has_racks() {
                     format!(
-                        "{} • секция {} • уровень {}",
+                        "{} | секция {} | уровень {}",
                         c.name,
                         r.location.section.max(1),
                         r.location.level.clamp(1, 3)
@@ -692,9 +692,9 @@ impl Controller {
                 } else {
                     let note = r.location.note.trim();
                     if note.is_empty() {
-                        format!("{} • общая куча", c.name)
+                        format!("{} | общая куча", c.name)
                     } else {
-                        format!("{} • общая куча ({})", c.name, note)
+                        format!("{} | общая куча ({})", c.name, note)
                     }
                 }
             }
@@ -705,11 +705,11 @@ impl Controller {
         let mut hrows: Vec<HistRow> = Vec::new();
         for h in st.board.history.iter().rev().filter(|h| h.roll_id == r.id).take(15) {
             let extra = match (&h.from, &h.to) {
-                (Some(from), Some(to)) => format!(" : {} → {}", from.compact(), to.compact()),
+                (Some(from), Some(to)) => format!(" : {} -> {}", from.compact(), to.compact()),
                 _ => String::new(),
             };
             hrows.push(HistRow {
-                title: format!("{} — {}{}", fmt_time(h.at), h.action, extra).into(),
+                title: format!("{} - {}{}", fmt_time(h.at), h.action, extra).into(),
                 subtitle: if h.comment.is_empty() {
                     h.roll_label.clone()
                 } else {
@@ -735,16 +735,16 @@ impl Controller {
             }
         };
         ui.set_task_id(t.id.clone().into());
-        ui.set_task_title(format!("{} — {}", t.id, t.title).into());
+        ui.set_task_title(format!("{} - {}", t.id, t.title).into());
         ui.set_task_done(t.status == TaskStatus::Done);
         let mut summary = format!(
-            "Статус: {} • Собрано {} из {}",
+            "Статус: {} | Собрано {} из {}",
             t.status.label(),
             t.collected_count(),
             t.items.len()
         );
         if let Some(f) = t.finished_at {
-            summary.push_str(&format!(" • Завершено {}", fmt_time(f)));
+            summary.push_str(&format!(" | Завершено {}", fmt_time(f)));
         }
         if let Some(r) = st.board.route_for_task(&t.id) {
             if !r.stops.is_empty() {
@@ -767,7 +767,7 @@ impl Controller {
                     id: r.id.clone().into(),
                     title: format!("{} {}", r.id, r.name).into(),
                     subtitle: format!(
-                        "{} • {}",
+                        "{} | {}",
                         r.location.compact(),
                         if it.collected { "собран" } else { "не собран" }
                     )
@@ -797,17 +797,17 @@ impl Controller {
             .iter()
             .map(|s| {
                 let mut sub = format!(
-                    "{} • вход {} • к {} м, внутри {} м",
+                    "{} | вход {} | к {} м, внутри {} м",
                     s.container_name, s.entrance_node, s.travel_m, s.inside_m
                 );
                 if s.inside_climbs > 0 {
-                    sub.push_str(" • верхний уровень стеллажа");
+                    sub.push_str(" | верхний уровень стеллажа");
                 }
                 if s.climbs > 0 || s.descents > 0 {
-                    sub.push_str(&format!(" • лестница: ↑{} ↓{}", s.climbs, s.descents));
+                    sub.push_str(&format!(" | лестница: вверх {}, вниз {}", s.climbs, s.descents));
                 }
                 if !s.path_nodes.is_empty() {
-                    sub.push_str(&format!(" • путь: {}", s.path_nodes.join(" → ")));
+                    sub.push_str(&format!(" | путь: {}", s.path_nodes.join(" -> ")));
                 }
                 let cells = s
                     .cells
@@ -835,7 +835,7 @@ impl Controller {
             .collect();
         ui.set_unreachable(ModelRc::new(VecModel::from(unreachable)));
         let mut summary = format!(
-            "Всего: {} шт • путь {:.0} м (по территории {:.0} м, внутри контейнеров {:.0} м) • ~{:.0} мин\nЛестницы: подъёмов {}, спусков {} • Точек: {}\nОптимизация: {}\nВозврат к складу: {:.0} м (лестниц: ↑{} ↓{})",
+            "Всего: {} шт | путь {:.0} м (по территории {:.0} м, внутри контейнеров {:.0} м) | ~{:.0} мин\nЛестницы: подъёмов {}, спусков {} | Точек: {}\nОптимизация: {}\nВозврат к складу: {:.0} м (лестниц: вверх {}, вниз {})",
             r.total_rolls,
             r.total_m,
             r.outside_m,
@@ -850,7 +850,7 @@ impl Controller {
             r.return_descents
         );
         if !r.containers.is_empty() {
-            summary.push_str(&format!("\nПорядок контейнеров: {}", r.containers.join(" → ")));
+            summary.push_str(&format!("\nПорядок контейнеров: {}", r.containers.join(" -> ")));
         }
         ui.set_route_summary(summary.into());
     }
@@ -974,7 +974,7 @@ impl Controller {
             self.state.undos.insert(roll_id.to_string(), u);
             self.after_change();
             self.toast(&format!(
-                "Забрал {} — выдан, история и задание обновлены (↩ — отменить)",
+                "Забрал {} - выдан, история и задание обновлены (кнопка «Отмена» - отменить)",
                 roll_id
             ));
         } else {
@@ -1232,7 +1232,7 @@ impl Controller {
                     s.refresh_all();
                     s.refresh_detail();
                     s.ui.set_screen(2);
-                    s.toast(&format!("Рулон {} добавлен — можно уточнить данные", id));
+                    s.toast(&format!("Рулон {} добавлен - можно уточнить данные", id));
                 } else {
                     let id = s.state.detail_id.clone();
                     match s.state.board.move_roll(&id, loc, "через схему склада", now) {
@@ -1256,7 +1256,7 @@ impl Controller {
                 let mut s = cc.borrow_mut();
                 let bid = bid.to_string();
                 if bid == "W" || s.state.board.territory.container(&bid).is_none() {
-                    s.toast("Это здание склада — выберите контейнер на схеме");
+                    s.toast("Это здание склада - выберите контейнер на схеме");
                     return;
                 }
                 s.state.browse_container_id = bid.clone();
@@ -1391,12 +1391,12 @@ impl Controller {
                     return;
                 }
                 if s.state.board.task(&tid).map(|t| t.status == TaskStatus::Done).unwrap_or(false) {
-                    s.toast("Задание завершено — сначала откройте его снова");
+                    s.toast("Задание завершено - сначала откройте его снова");
                     return;
                 }
                 let ids: Vec<String> = s.state.selected.iter().cloned().collect();
                 if ids.is_empty() {
-                    s.toast("Сначала отметьте рулоны на экране «Рулоны» кнопкой «＋»");
+                    s.toast("Сначала отметьте рулоны на экране «Рулоны» кнопкой «+»");
                     return;
                 }
                 let added = s.state.board.add_items_to_task(&tid, &ids);
@@ -1464,7 +1464,7 @@ impl Controller {
                 let tid = s.state.task_id.clone();
                 let rid = roll_id.to_string();
                 if s.state.board.task(&tid).map(|t| t.status == TaskStatus::Done).unwrap_or(false) {
-                    s.toast("Задание завершено — сначала откройте его снова");
+                    s.toast("Задание завершено - сначала откройте его снова");
                     return;
                 }
                 if s.state.board.remove_item_from_task(&tid, &rid) {
@@ -1596,7 +1596,7 @@ impl Controller {
                 let s = cc.borrow_mut();
                 let json = s.state.board.export_json();
                 s.ui.set_export_text(json.into());
-                s.toast("JSON выгружен в поле ниже — можно скопировать");
+                s.toast("JSON выгружен в поле ниже - можно скопировать");
             });
         }
 

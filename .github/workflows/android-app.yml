@@ -17,7 +17,7 @@ on:
       release_tag:
         description: "Release tag (used only when publish_release=true)"
         required: false
-        default: "v0.2.0"
+        default: "v0.2.1"
         type: string
 
 permissions:
@@ -34,7 +34,7 @@ jobs:
     timeout-minutes: 90
     env:
       ANDROID_NDK_VERSION: "30.0.16248370"
-      RELEASE_TAG: ${{ github.event.inputs.release_tag || 'v0.2.0' }}
+      RELEASE_TAG: ${{ github.event.inputs.release_tag || 'v0.2.1' }}
 
     steps:
       - name: Checkout
@@ -213,7 +213,7 @@ jobs:
             2. Разрешите установку из неизвестных источников и установите APK.
             3. Проверьте контрольную сумму по `SHA256SUMS.txt`.
 
-            ### Новое в v0.2: переработанный интерфейс
+            ### Новое в v0.2.1: исправлены символы на кнопках (шрифт Android), интерфейс v0.2
             - Два режима: **Рабочий** (по умолчанию, крупные кнопки и минимум настроек)
               и **Эксперт** (параметры маршрута, редактор расстояний, резервные копии).
             - Кнопка «Добавить рулон» с графическим выбором места по шагам:

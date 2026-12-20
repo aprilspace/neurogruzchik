@@ -131,7 +131,7 @@ impl Board {
             let old = r.status;
             r.status = status;
             r.updated_at = now;
-            self.hist(roll_id, &label, now, None, None, &format!("статус: {} → {}", old.label(), status.label()), comment);
+            self.hist(roll_id, &label, now, None, None, &format!("статус: {} -> {}", old.label(), status.label()), comment);
             true
         } else {
             false
@@ -306,7 +306,7 @@ impl Board {
             now,
             None,
             None,
-            &format!("забрал: {} → {}", prev.label(), RollStatus::Issued.label()),
+            &format!("забрал: {} -> {}", prev.label(), RollStatus::Issued.label()),
             &comment,
         );
         Some(TakeUndo {
@@ -346,7 +346,7 @@ impl Board {
             now,
             None,
             None,
-            &format!("отмена «забрал»: {} → {}", RollStatus::Issued.label(), undo.prev_status.label()),
+            &format!("отмена «забрал»: {} -> {}", RollStatus::Issued.label(), undo.prev_status.label()),
             "ошибочная отметка",
         );
         true
