@@ -79,9 +79,13 @@ impl Board {
     }
 
     pub fn new_roll_id(&mut self) -> String {
-        let id = format!("Р-{:03}", self.next_roll.max(1));
-        self.next_roll += 1;
-        id
+        loop {
+            let id = format!("Р-{:03}", self.next_roll.max(1));
+            self.next_roll += 1;
+            if self.roll(&id).is_none() {
+                return id;
+            }
+        }
     }
 
     pub fn add_roll(&mut self, mut roll: Roll, now: i64) -> String {
@@ -121,7 +125,7 @@ impl Board {
             None => return false,
         };
         if let Some(r) = self.roll_mut(roll_id) {
-            if r.status == status && comment.is_empty() {
+            if r.status == status {
                 return false;
             }
             let old = r.status;
@@ -196,6 +200,9 @@ impl Board {
         let mut added = 0;
         let valid: Vec<String> = roll_ids.iter().filter(|r| self.roll(r).is_some()).cloned().collect();
         if let Some(t) = self.task_mut(task_id) {
+            if t.status == TaskStatus::Done {
+                return 0;
+            }
             for r in valid {
                 if !t.items.iter().any(|i| i.roll_id == r) {
                     t.items.push(TaskItem { roll_id: r, collected: false, collected_at: None });
@@ -207,10 +214,11 @@ impl Board {
     }
 
     /// Удаляет рулон из задания. Возвращает true, если элемент был найден.
+    /// Завершённое задание не изменяется — его нужно сначала открыть снова.
     pub fn remove_item_from_task(&mut self, task_id: &str, roll_id: &str) -> bool {
         let before = match self.task(task_id) {
-            Some(t) => t.items.len(),
-            None => return false,
+            Some(t) if t.status != TaskStatus::Done => t.items.len(),
+            _ => return false,
         };
         if let Some(t) = self.task_mut(task_id) {
             t.items.retain(|i| i.roll_id != roll_id);
@@ -225,6 +233,9 @@ impl Board {
         };
         let mut changed = false;
         if let Some(t) = self.task_mut(task_id) {
+            if t.status == TaskStatus::Done {
+                return false;
+            }
             if let Some(item) = t.items.iter_mut().find(|i| i.roll_id == roll_id) {
                 if item.collected != collected {
                     item.collected = collected;
@@ -235,7 +246,13 @@ impl Board {
         }
         if changed {
             if let Some(r) = self.roll_mut(roll_id) {
-                r.status = if collected { RollStatus::Picking } else { RollStatus::AtPlace };
+                if collected {
+                    if r.status != RollStatus::Issued {
+                        r.status = RollStatus::Picking;
+                    }
+                } else if r.status == RollStatus::Picking {
+                    r.status = RollStatus::AtPlace;
+                }
                 r.updated_at = now;
             }
             self.hist(
@@ -252,13 +269,14 @@ impl Board {
     }
 
     /// Завершение задания: собранные рулоны помечаются «выдан».
+    /// Повторное завершение уже закрытого задания — без эффекта.
     pub fn finish_task(&mut self, task_id: &str, now: i64) -> bool {
         let (collected_ids, all_ids) = match self.task(task_id) {
-            Some(t) => (
+            Some(t) if t.status != TaskStatus::Done => (
                 t.items.iter().filter(|i| i.collected).map(|i| i.roll_id.clone()).collect::<Vec<_>>(),
                 t.items.iter().map(|i| i.roll_id.clone()).collect::<Vec<_>>(),
             ),
-            None => return false,
+            _ => return false,
         };
         if let Some(t) = self.task_mut(task_id) {
             t.status = TaskStatus::Done;
@@ -287,27 +305,38 @@ impl Board {
     }
 
     pub fn reopen_task(&mut self, task_id: &str, now: i64) -> bool {
-        if let Some(t) = self.task_mut(task_id) {
-            if t.status == TaskStatus::Done {
-                t.status = TaskStatus::Active;
-                t.finished_at = None;
-                for item in t.items.iter_mut() {
-                    item.collected = false;
-                    item.collected_at = None;
+        if self.task(task_id).map(|t| t.status == TaskStatus::Done).unwrap_or(false) {
+            // Рулоны, выданные другими завершёнными заданиями, не трогаем.
+            let issued_elsewhere: std::collections::HashSet<String> = self
+                .tasks
+                .iter()
+                .filter(|o| o.id != task_id && o.status == TaskStatus::Done)
+                .flat_map(|o| o.items.iter().filter(|i| i.collected).map(|i| i.roll_id.clone()))
+                .collect();
+            let ids: Vec<String> = match self.task_mut(task_id) {
+                Some(t) => {
+                    t.status = TaskStatus::Active;
+                    t.finished_at = None;
+                    for item in t.items.iter_mut() {
+                        item.collected = false;
+                        item.collected_at = None;
+                    }
+                    t.items.iter().map(|i| i.roll_id.clone()).collect()
                 }
-                // Рулоны, выданные этим заданием, возвращаем в «на месте» только если
-                // их статус всё ещё «выдан».
-                let ids: Vec<String> = t.items.iter().map(|i| i.roll_id.clone()).collect();
-                for id in ids {
-                    if let Some(r) = self.roll_mut(&id) {
-                        if r.status == RollStatus::Issued {
-                            r.status = RollStatus::AtPlace;
-                            r.updated_at = now;
-                        }
+                None => return false,
+            };
+            for id in ids {
+                if issued_elsewhere.contains(&id) {
+                    continue;
+                }
+                if let Some(r) = self.roll_mut(&id) {
+                    if r.status == RollStatus::Issued {
+                        r.status = RollStatus::AtPlace;
+                        r.updated_at = now;
                     }
                 }
-                return true;
             }
+            return true;
         }
         false
     }
@@ -343,14 +372,72 @@ impl Board {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
 
-    /// Импорт резервной копии: мягкая проверка структуры.
+    /// Импорт резервной копии с проверкой и нормализацией данных.
     pub fn import_json(data: &str) -> Result<Board, String> {
         let v: Value = serde_json::from_str(data).map_err(|e| format!("Некорректный JSON: {}", e))?;
         if !v.get("rolls").map(|r| r.is_array()).unwrap_or(false) || v.get("territory").is_none() {
             return Err("В файле нет данных Нейрогрузчика (rolls/territory)".to_string());
         }
-        let b: Board = serde_json::from_value(v).map_err(|e| format!("Ошибка чтения данных: {}", e))?;
+        let mut b: Board = serde_json::from_value(v).map_err(|e| format!("Ошибка чтения данных: {}", e))?;
+        b.normalize()?;
         Ok(b)
+    }
+
+    /// Проверяет и приводит импортированные данные к безопасному виду:
+    /// убирает дубли и недопустимые значения, чтобы маршрут и UI не ломались на битом JSON.
+    fn normalize(&mut self) -> Result<(), String> {
+        if self.territory.containers.is_empty() {
+            return Err("В схеме территории нет ни одного контейнера".to_string());
+        }
+        if self.territory.warehouse_node().is_none() {
+            return Err("В схеме территории нет здания склада".to_string());
+        }
+        let node_ids: std::collections::HashSet<String> = self.territory.nodes.iter().map(|n| n.id.clone()).collect();
+        if node_ids.len() != self.territory.nodes.len() {
+            return Err("В схеме территории повторяются узлы".to_string());
+        }
+        let cont_ids: std::collections::HashSet<String> = self.territory.containers.iter().map(|c| c.id.clone()).collect();
+        if cont_ids.len() != self.territory.containers.len() {
+            return Err("В схеме территории повторяются контейнеры".to_string());
+        }
+        self.territory.edges.retain(|e| node_ids.contains(&e.a) && node_ids.contains(&e.b) && e.a != e.b);
+        for e in self.territory.edges.iter_mut() {
+            e.distance_m = if e.distance_m.is_finite() { e.distance_m.clamp(1.0, 2000.0) } else { 1.0 };
+        }
+        let mut seen_edges = std::collections::HashSet::new();
+        self.territory.edges.retain(|e| {
+            let key = if e.a <= e.b { (e.a.clone(), e.b.clone()) } else { (e.b.clone(), e.a.clone()) };
+            seen_edges.insert(key)
+        });
+        let defaults = Settings::default();
+        let clamp = |v: f64, def: f64, lo: f64, hi: f64| if v.is_finite() { v.clamp(lo, hi) } else { def };
+        let s = &mut self.territory.settings;
+        s.walk_speed_m_per_min = clamp(s.walk_speed_m_per_min, defaults.walk_speed_m_per_min, 5.0, 300.0);
+        s.climb_penalty_m = clamp(s.climb_penalty_m, defaults.climb_penalty_m, 0.0, 1000.0);
+        s.descent_penalty_m = clamp(s.descent_penalty_m, defaults.descent_penalty_m, 0.0, 1000.0);
+        s.climb_seconds = clamp(s.climb_seconds, defaults.climb_seconds, 0.0, 3600.0);
+        s.descent_seconds = clamp(s.descent_seconds, defaults.descent_seconds, 0.0, 3600.0);
+
+        let mut roll_ids = std::collections::HashSet::new();
+        for r in self.rolls.iter_mut() {
+            if r.id.trim().is_empty() || !roll_ids.insert(r.id.clone()) {
+                return Err(format!("Повторяющийся или пустой номер рулона: «{}»", r.id));
+            }
+            if !r.length_m.is_finite() || r.length_m < 0.0 {
+                r.length_m = 0.0;
+            }
+            validate_location(&self.territory, &r.location).map_err(|e| format!("Рулон {}: {}", r.id, e))?;
+        }
+        for t in self.tasks.iter_mut() {
+            let mut seen_items = std::collections::HashSet::new();
+            t.items.retain(|i| roll_ids.contains(&i.roll_id) && seen_items.insert(i.roll_id.clone()));
+        }
+        let max_roll = self.rolls.iter().filter_map(|r| r.id.rsplit('-').next().and_then(|n| n.parse::<u32>().ok())).max().unwrap_or(0);
+        self.next_roll = self.next_roll.max(max_roll.saturating_add(1)).max(1);
+        let max_task = self.tasks.iter().filter_map(|t| t.id.rsplit('-').next().and_then(|n| n.parse::<u32>().ok())).max().unwrap_or(0);
+        self.next_task = self.next_task.max(max_task.saturating_add(1)).max(1);
+        self.next_history = self.next_history.max(1);
+        Ok(())
     }
 
     /// Сводка по контейнерам: сколько рулонов в каждом.
@@ -493,6 +580,94 @@ mod tests {
         assert_eq!(b.task(&tid).unwrap().items.len(), 1);
         assert_eq!(b.task(&tid).unwrap().items[0].roll_id, "Р-005");
         assert!(!b.remove_item_from_task("нет-задания", "Р-005"));
+    }
+
+    #[test]
+    fn done_task_is_immutable() {
+        let mut b = fresh_board();
+        let tid = b.create_task("Закрыть", &["Р-001".into(), "Р-002".into()], 10);
+        assert!(b.mark_collected(&tid, "Р-001", true, 20));
+        let hist_before = b.history.len();
+        assert!(b.finish_task(&tid, 30));
+        assert!(!b.finish_task(&tid, 31));
+        assert_eq!(b.history.len(), hist_before + 1);
+        assert!(!b.mark_collected(&tid, "Р-001", false, 40));
+        assert!(!b.mark_collected(&tid, "Р-002", true, 41));
+        assert_eq!(b.roll("Р-001").unwrap().status, RollStatus::Issued);
+        assert_eq!(b.roll("Р-002").unwrap().status, RollStatus::AtPlace);
+        assert_eq!(b.add_items_to_task(&tid, &["Р-003".into()]), 0);
+        assert!(!b.remove_item_from_task(&tid, "Р-002"));
+        assert_eq!(b.task(&tid).unwrap().items.len(), 2);
+    }
+
+    #[test]
+    fn reopen_does_not_touch_rolls_issued_by_other_task() {
+        let mut b = fresh_board();
+        let ta = b.create_task("A", &["Р-001".into(), "Р-002".into()], 10);
+        let tb = b.create_task("B", &["Р-001".into()], 11);
+        assert!(b.mark_collected(&ta, "Р-001", true, 20));
+        assert!(b.finish_task(&ta, 30));
+        assert!(b.reopen_task(&ta, 40));
+        assert_eq!(b.roll("Р-001").unwrap().status, RollStatus::AtPlace);
+        assert_eq!(b.roll("Р-002").unwrap().status, RollStatus::AtPlace);
+        assert!(b.mark_collected(&tb, "Р-001", true, 50));
+        assert!(b.finish_task(&tb, 60));
+        assert_eq!(b.roll("Р-001").unwrap().status, RollStatus::Issued);
+        assert!(b.mark_collected(&ta, "Р-001", true, 61));
+        assert!(b.finish_task(&ta, 62));
+        assert!(b.reopen_task(&ta, 63));
+        assert_eq!(b.roll("Р-001").unwrap().status, RollStatus::Issued);
+    }
+
+    #[test]
+    fn new_roll_id_skips_existing() {
+        let mut b = fresh_board();
+        b.next_roll = 5;
+        let id = b.add_roll(
+            Roll {
+                id: String::new(),
+                name: "Новый".into(),
+                color: "белый".into(),
+                batch: "П-1".into(),
+                length_m: 10.0,
+                location: Location { container: "К01".into(), storage: StorageKind::Rack, section: 1, level: 1, note: String::new() },
+                notes: String::new(),
+                status: RollStatus::AtPlace,
+                created_at: 0,
+                updated_at: 0,
+            },
+            1,
+        );
+        assert_ne!(id, "Р-005");
+        assert_eq!(b.rolls.iter().filter(|r| r.id == id).count(), 1);
+    }
+
+    #[test]
+    fn import_rejects_broken_data_and_sanitizes_bad_territory() {
+        let bad = serde_json::json!({
+            "rolls": [], "tasks": [], "history": [],
+            "territory": {"nodes": [], "edges": [], "containers": [], "settings": {}},
+            "next_roll": 1, "next_task": 1, "next_history": 1
+        });
+        assert!(Board::import_json(&bad.to_string()).is_err());
+
+        let mut b = fresh_board();
+        b.rolls[0].location.container = "нет-такого".into();
+        assert!(Board::import_json(&b.export_json()).is_err());
+
+        let mut b = fresh_board();
+        b.rolls[1].id = b.rolls[0].id.clone();
+        assert!(Board::import_json(&b.export_json()).is_err());
+
+        let mut b = fresh_board();
+        b.territory.edges[0].distance_m = -1000.0;
+        b.territory.settings.climb_penalty_m = -5.0;
+        let imported = Board::import_json(&b.export_json()).unwrap();
+        assert!(imported.territory.edges.iter().all(|e| e.distance_m >= 1.0));
+        assert!(imported.territory.settings.climb_penalty_m >= 0.0);
+        let r = imported.route_for_rolls(&["Р-003".into()]);
+        assert_eq!(r.stops.len(), 1);
+        assert_eq!(r.unreachable.len(), 0);
     }
 
     #[test]
