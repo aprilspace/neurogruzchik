@@ -286,8 +286,16 @@ impl Controller {
                 mh: 24.0,
                 label: "Склад".into(),
                 kind: 4,
+                hi: false,
             });
         }
+        // Контейнеры текущего маршрута подсвечиваются на схеме.
+        let route_containers: std::collections::HashSet<String> = self
+            .state
+            .route
+            .as_ref()
+            .map(|r| r.stops.iter().map(|s| s.container_id.clone()).collect())
+            .unwrap_or_default();
         // Узлы-развилки.
         let mut dots: Vec<MapDot> = Vec::new();
         for n in &t.nodes {
@@ -321,6 +329,7 @@ impl Controller {
                 mh: (c.h * k) as f32,
                 label: c.id.clone().into(),
                 kind,
+                hi: route_containers.contains(&c.id),
             });
         }
         ui.set_map_boxes(ModelRc::new(VecModel::from(boxes)));
@@ -593,6 +602,17 @@ impl Controller {
                     s.state.selected.insert(id);
                 }
                 s.refresh_all();
+            });
+        }
+
+        // Снять все отметки.
+        {
+            let cc = c.clone();
+            ui.on_selection_clear(move || {
+                let mut s = cc.borrow_mut();
+                s.state.selected.clear();
+                s.refresh_all();
+                s.toast("Отметки рулонов сняты");
             });
         }
 
@@ -917,6 +937,22 @@ impl Controller {
             });
         }
 
+        // Задание: убрать рулон из задания.
+        {
+            let cc = c.clone();
+            ui.on_task_item_remove(move |roll_id| {
+                let mut s = cc.borrow_mut();
+                let tid = s.state.task_id.clone();
+                let rid = roll_id.to_string();
+                if s.state.board.remove_item_from_task(&tid, &rid) {
+                    s.state.persist();
+                    s.refresh_all();
+                    s.refresh_task();
+                    s.toast(&format!("Рулон {} убран из задания", rid));
+                }
+            });
+        }
+
         // Задание: переключить «собран».
         {
             let cc = c.clone();
@@ -950,6 +986,7 @@ impl Controller {
                         s.state.route_back_screen = 4;
                         s.ui.set_route_title(format!("Маршрут по заданию {}", tid).into());
                         s.refresh_route();
+                        s.refresh_map();
                         s.ui.set_screen(5);
                     }
                     None => s.toast("Задание не найдено"),
@@ -975,6 +1012,7 @@ impl Controller {
                 s.state.route = Some(r);
                 s.state.route_back_screen = 0;
                 s.refresh_route();
+                s.refresh_map();
                 s.ui.set_screen(5);
             });
         }
