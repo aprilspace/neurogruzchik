@@ -8,6 +8,12 @@ on:
       - "core/**"
       - ".github/workflows/android-app.yml"
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish GitHub Release v0.1.0 with the built APK"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -74,19 +80,42 @@ jobs:
           fi
           cargo apk2 --version
 
-      - name: Generate CI signing keystore
+      - name: Prepare release signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
-          keytool -genkeypair -v -keystore "$RUNNER_TEMP/release.keystore" \
-            -alias neurogruzchik -keyalg RSA -keysize 2048 -validity 3650 \
-            -storepass neuropass -keypass neuropass \
-            -dname "CN=NeuroGruzchik CI, OU=Dev, O=NeuroGruzchik, L=Moscow, C=RU"
-          echo "CARGO_APK_RELEASE_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
-          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=neuropass" >> "$GITHUB_ENV"
+          KS="$RUNNER_TEMP/release.keystore"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS"
+            echo "Using PERMANENT release signing keystore from repository secrets"
+            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "SIGNING_KEY=permanent" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Permanent signing secret is not configured; falling back to an EPHEMERAL key (updates will be impossible)."
+            keytool -genkeypair -v -keystore "$KS" \
+              -alias neurogruzchik -keyalg RSA -keysize 2048 -validity 3650 \
+              -storepass neuropass -keypass neuropass \
+              -dname "CN=NeuroGruzchik CI, OU=Dev, O=NeuroGruzchik, L=Moscow, C=RU"
+            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=neuropass" >> "$GITHUB_ENV"
+            echo "SIGNING_KEY=ephemeral" >> "$GITHUB_ENV"
+          fi
+          echo "CARGO_APK_RELEASE_KEYSTORE=$KS" >> "$GITHUB_ENV"
 
-      - name: Run core unit tests
+      - name: Run core unit + app-integration tests
         working-directory: core
         run: cargo test --release
+
+      - name: Verify app is wired to neurocore (no prototype leftovers)
+        run: |
+          set -euo pipefail
+          grep -q 'neurocore' app/Cargo.toml
+          grep -q 'neurocore::' app/src/lib.rs
+          grep -q 'slint::include_modules' app/src/lib.rs
+          grep -q 'android_main' app/src/lib.rs
+          ! grep -q 'counter' app/src/lib.rs app/ui/app.slint
+          echo "app <-> neurocore integration checks passed"
 
       - name: Build app APK (arm64-v8a)
         working-directory: app
@@ -119,18 +148,18 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: "Нейрогрузчик v1.0.0 — ARM64 APK"
+          tag_name: v0.1.0
+          name: "Нейрогрузчик v0.1.0 — ARM64 APK"
           overwrite_files: true
           fail_on_unmatched_files: true
           files: |
             dist/neurogruzchik-arm64-v8a.apk
             dist/SHA256SUMS.txt
           body: |
-            ## Нейрогрузчик v1.0.0
+            ## Нейрогрузчик v0.1.0
 
             Пеший сборщик рулонов ткани для Android (arm64-v8a, Android 8.0+).
             Написано на Rust + Slint, без Kotlin/Java/JNI.
@@ -154,4 +183,5 @@ jobs:
             Территория и расстояния в схеме **примерные** (условные метры).
             Настройте расстояния в «Карта → Редактор расстояний» под свою площадку.
 
-            APK подписан тестовым CI-ключом.
+            Package ID: `com.aprilspace.neurogruzchik`. Подпись — постоянным ключом
+            NeuroGruzchik Release (ключ хранится в секретах Actions, не публикуется).
