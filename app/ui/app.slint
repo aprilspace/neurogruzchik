@@ -388,6 +388,8 @@ export component MainWindow inherits Window {
                             Button { text: "Завершить задание"; horizontal-stretch: 1; height: 44px; clicked => { root.task_finish(root.task_id); } }
                             Button { text: "Открыть снова"; horizontal-stretch: 1; height: 44px; clicked => { root.task_reopen(root.task_id); } }
                         }
+                        Button { text: "Добавить отмеченные рулоны в это задание"; height: 44px; clicked => { root.task_add_selected(); } }
+                        Button { text: "К списку заданий"; height: 40px; clicked => { root.nav(3); } }
                         Text { text: "Рулоны задания (нажмите, чтобы отметить собран):"; color: #FFFFFF; font-size: 14px; font-weight: 700; wrap: word-wrap; }
                         for it in root.task_items : Button {
                             text: it.title;
@@ -486,6 +488,7 @@ export component MainWindow inherits Window {
                         spacing: 8px;
                         Text { text: "Редактор расстояний (условные метры)"; color: #F2C14E; font-size: 18px; font-weight: 700; }
                         Text { text: "Примерная схема: все расстояния условные. Настройте их под реальную площадку. Закрытый проход исключается из маршрута."; color: #A9C0D8; font-size: 13px; wrap: word-wrap; }
+                        Button { text: "Назад к карте"; height: 42px; clicked => { root.nav(6); } }
                         for e in root.edges : VerticalLayout {
                             spacing: 2px;
                             Text { text: e.title; color: #FFFFFF; font-size: 14px; wrap: word-wrap; }
