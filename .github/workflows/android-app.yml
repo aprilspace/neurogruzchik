@@ -169,6 +169,13 @@ jobs:
           fi
           echo "Release signing key: permanent"
 
+      - name: Point release tag to built commit
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+        run: |
+          set -euo pipefail
+          git tag -f v0.1.0 "$GITHUB_SHA"
+          git push --force origin refs/tags/v0.1.0
+
       - name: Publish GitHub Release
         if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
         uses: softprops/action-gh-release@v2
