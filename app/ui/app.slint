@@ -6,7 +6,7 @@ export struct StopRow { order: string, title: string, subtitle: string, cells: s
 export struct EdgeRow { id: string, title: string, distance: string, closed: bool, }
 export struct HistRow { title: string, subtitle: string, }
 export struct MapLine { cmds: string, kind: int, }
-export struct MapBox { mx: float, my: float, mw: float, mh: float, label: string, kind: int, }
+export struct MapBox { mx: float, my: float, mw: float, mh: float, label: string, kind: int, hi: bool, }
 export struct MapDot { mx: float, my: float, label: string, }
 
 component NavBtn inherits Rectangle {
@@ -89,6 +89,7 @@ export component MainWindow inherits Window {
     callback nav(int);
     callback roll_open(string);
     callback roll_toggle_select(string);
+    callback selection_clear();
     callback roll_new();
     callback roll_delete();
     callback roll_save();
@@ -105,6 +106,7 @@ export component MainWindow inherits Window {
     callback task_finish(string);
     callback task_reopen(string);
     callback task_add_selected();
+    callback task_item_remove(string);
     callback task_route();
     callback task_item_toggle(string);
 
@@ -236,6 +238,7 @@ export component MainWindow inherits Window {
                             font-size: 13px;
                             wrap: word-wrap;
                         }
+                        Button { text: "Снять все отметки"; height: 40px; clicked => { root.selection_clear(); } }
                         for r in root.rolls : HorizontalLayout {
                             spacing: 6px;
                             height: 52px;
@@ -391,10 +394,21 @@ export component MainWindow inherits Window {
                         Button { text: "Добавить отмеченные рулоны в это задание"; height: 44px; clicked => { root.task_add_selected(); } }
                         Button { text: "К списку заданий"; height: 40px; clicked => { root.nav(3); } }
                         Text { text: "Рулоны задания (нажмите, чтобы отметить собран):"; color: #FFFFFF; font-size: 14px; font-weight: 700; wrap: word-wrap; }
-                        for it in root.task_items : Button {
-                            text: it.title;
+                        for it in root.task_items : HorizontalLayout {
+                            spacing: 6px;
                             height: 48px;
-                            clicked => { root.task_item_toggle(it.id); }
+                            Button {
+                                text: it.title;
+                                horizontal-stretch: 1;
+                                height: 48px;
+                                clicked => { root.task_item_toggle(it.id); }
+                            }
+                            Button {
+                                text: "✕";
+                                width: 48px;
+                                height: 48px;
+                                clicked => { root.task_item_remove(it.id); }
+                            }
                         }
                     }
 
@@ -461,6 +475,8 @@ export component MainWindow inherits Window {
                                 x: b.mx * 1px; y: b.my * 1px; width: b.mw * 1px; height: b.mh * 1px;
                                 background: b.kind == 4 ? #5C6BC0 : (b.kind == 2 ? #66BB6A : (b.kind == 3 ? #FFA726 : (b.kind == 1 ? #26A69A : #42A5F5)));
                                 border-radius: 4px;
+                                border-width: b.hi ? 3px : 0px;
+                                border-color: #FFFFFF;
                                 Text {
                                     text: b.label;
                                     color: #FFFFFF;
@@ -478,7 +494,7 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        Text { text: "Обозначения: синий — нижние контейнеры, бирюзовый — верхние (2-й уровень), зелёный — маленький контейнер (куча), оранжевый — отдельный контейнер, фиолетовый — здание склада, жёлтая линия — лестница."; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                        Text { text: "Обозначения: синий — нижние контейнеры, бирюзовый — верхние (2-й уровень), зелёный — маленький контейнер (куча), оранжевый — отдельный контейнер, фиолетовый — здание склада, жёлтая линия — лестница, белая рамка — контейнеры текущего маршрута."; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
 
                         Button { text: "Редактор расстояний"; height: 44px; clicked => { root.nav(8); } }
                     }
