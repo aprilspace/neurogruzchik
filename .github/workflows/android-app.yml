@@ -70,7 +70,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             ~/.cargo/bin
-          key: cargo-app-${{ runner.os }}-${{ hashFiles('app/Cargo.lock', 'core/Cargo.lock') }}
+          key: cargo-app-${{ runner.os }}-${{ hashFiles('app/Cargo.lock') }}
 
       - name: Install cargo-apk2
         run: |
@@ -93,6 +93,10 @@ jobs:
             echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
             echo "SIGNING_KEY=permanent" >> "$GITHUB_ENV"
           else
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.publish_release }}" = "true" ]; then
+              echo "::error::Publishing a release requires permanent signing secrets (ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD)."
+              exit 1
+            fi
             echo "::warning::Permanent signing secret is not configured; falling back to an EPHEMERAL key (updates will be impossible)."
             keytool -genkeypair -v -keystore "$KS" \
               -alias neurogruzchik -keyalg RSA -keysize 2048 -validity 3650 \
@@ -134,8 +138,16 @@ jobs:
           cp "$APK" dist/neurogruzchik-arm64-v8a.apk
           AAPT=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
           APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
-          "$AAPT" dump badging dist/neurogruzchik-arm64-v8a.apk | head -n 30
-          "$APKSIGNER" verify --verbose --print-certs dist/neurogruzchik-arm64-v8a.apk | head -n 15
+          BADGING=$("$AAPT" dump badging dist/neurogruzchik-arm64-v8a.apk)
+          echo "$BADGING" | head -n 30
+          echo "$BADGING" | grep -q "package: name='com.aprilspace.neurogruzchik'"
+          echo "$BADGING" | grep -q "native-code: 'arm64-v8a'"
+          CERTS=$("$APKSIGNER" verify --verbose --print-certs dist/neurogruzchik-arm64-v8a.apk)
+          echo "$CERTS" | head -n 15
+          echo "$CERTS" | grep -q "Verifies"
+          if [ "${SIGNING_KEY:-ephemeral}" = "permanent" ]; then
+            echo "$CERTS" | grep -q "CN=NeuroGruzchik Release"
+          fi
           unzip -l dist/neurogruzchik-arm64-v8a.apk | grep -E 'lib/|res/mipmap' | head -n 20 || true
           (cd dist && sha256sum neurogruzchik-arm64-v8a.apk | tee SHA256SUMS.txt)
           echo "size=$(stat -c %s dist/neurogruzchik-arm64-v8a.apk)" >> "$GITHUB_OUTPUT"
@@ -146,6 +158,16 @@ jobs:
           name: neurogruzchik-arm64-apk
           path: dist/*
           if-no-files-found: error
+
+      - name: Require permanent signing key for release
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+        run: |
+          set -euo pipefail
+          if [ "${SIGNING_KEY:-}" != "permanent" ]; then
+            echo "::error::Refusing to publish a release signed with an ephemeral key."
+            exit 1
+          fi
+          echo "Release signing key: permanent"
 
       - name: Publish GitHub Release
         if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
