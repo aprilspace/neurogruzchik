@@ -206,6 +206,18 @@ impl Board {
         added
     }
 
+    /// Удаляет рулон из задания. Возвращает true, если элемент был найден.
+    pub fn remove_item_from_task(&mut self, task_id: &str, roll_id: &str) -> bool {
+        let before = match self.task(task_id) {
+            Some(t) => t.items.len(),
+            None => return false,
+        };
+        if let Some(t) = self.task_mut(task_id) {
+            t.items.retain(|i| i.roll_id != roll_id);
+        }
+        self.task(task_id).map(|t| t.items.len()).unwrap_or(before) < before
+    }
+
     pub fn mark_collected(&mut self, task_id: &str, roll_id: &str, collected: bool, now: i64) -> bool {
         let label = match self.roll(roll_id) {
             Some(r) => format!("{} {}", r.id, r.name),
@@ -469,6 +481,18 @@ mod tests {
         assert_eq!(b.task(&tid).unwrap().status, TaskStatus::Active);
         assert_eq!(b.roll("Р-001").unwrap().status, RollStatus::AtPlace);
         assert_eq!(b.task(&tid).unwrap().collected_count(), 0);
+    }
+
+    #[test]
+    fn remove_item_from_task_works() {
+        let mut b = fresh_board();
+        let tid = b.create_task("Удаление", &["Р-002".into(), "Р-005".into()], 1);
+        assert_eq!(b.task(&tid).unwrap().items.len(), 2);
+        assert!(b.remove_item_from_task(&tid, "Р-002"));
+        assert!(!b.remove_item_from_task(&tid, "Р-002"));
+        assert_eq!(b.task(&tid).unwrap().items.len(), 1);
+        assert_eq!(b.task(&tid).unwrap().items[0].roll_id, "Р-005");
+        assert!(!b.remove_item_from_task("нет-задания", "Р-005"));
     }
 
     #[test]
