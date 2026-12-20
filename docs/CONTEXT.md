@@ -61,7 +61,38 @@ minSdk 26 (Android 8.0), targetSdk 35, ABI `arm64-v8a`, метка «Нейро�
 
 | Версия | Коммит | APK | Статус |
 |---|---|---|---|
-| v0.1.0 | bf825f35 (первично 95aee6c) | 7 771 000 Б, sha256 `ccafaa4f…` | Опубликован, постоянная подпись; содержит исправления QA (C2, C4, C5, M1..M7) |
+| v0.1.0 | bf825f35 (первично 95aee6c) | 7 771 000 Б, sha256 `ccafaa4f8e9aae3088948c48d1cd52ba1d2d984e91d7475f5f85c9de9e480575` | Опубликован, постоянная подпись; содержит исправления QA (C2, C4, C5, M1..M7) |
+| v0.2.0 | 592f4af7 (push-CI `50588135630` success, release-CI `50588682155` success) | 7 967 608 Б, sha256 `fdeb1c84a7cfd12862fe6103313af89beda243b3c6e4db81faa2d290ab152bc3` | Опубликован (draft=false), тег `v0.2.0` → `592f4af7`; переработанный UI (режимы, графический мастер места, «Забрал»+отмена, интерактивная карта/стеллаж, safe areas Android); APK и SHA256SUMS совпадают |
+
+### v0.2.0 — что вошло и как проверено
+
+- Код: `app/ui/app.slint` (переписан), `app/src/lib.rs` (переписан), `app/Cargo.toml`
+  (версия 0.2.0; theme `Theme.DeviceDefault.NoActionBar`; `window_soft_input_mode="adjustResize"`;
+  `config_changes="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density|uiMode"`),
+  `core/Cargo.toml` (0.2.0), `core/src/board.rs` (`take_roll`, `undo_take_roll`, `TakeUndo`,
+  2 новых теста), `core/src/lib.rs` (реэкспорт `TakeUndo`), `app/Cargo.lock`.
+- Workflow `.github/workflows/android-app.yml`:
+  - выбор подписанного APK: `app/target/release/apk/neurogruzchik.apk`, fallback
+    `find app/target -name '*.apk' ! -name '*unaligned*'`, ошибка, если файла нет;
+  - `workflow_dispatch` получил вход `release_tag` (default `v0.2.0`), job env `RELEASE_TAG`;
+  - шаг тега использует `$RELEASE_TAG`; `action-gh-release` получает `tag_name`/`name`/body
+    с версией; описание релиза v0.2 обновлено.
+- Проверки релизного APK (из лога рана `50588682155` и локального разбора бинарного манифеста):
+  - `found: app/target/release/apk/neurogruzchik.apk`;
+  - `package: name='com.aprilspace.neurogruzchik' versionName='0.2.0' versionCode='16777728'`;
+  - `native-code: 'arm64-v8a'`, состав APK: `lib/arm64-v8a/libneurogruzchik.so`, 5 mipmap-иконок;
+  - `apksigner verify`: `Verifies`, `V3.0 Signer certificate DN: C=RU, L=Moscow, OU=Dev, O=NeuroGruzchik, CN=NeuroGruzchik Release` (SIGNING_KEY: permanent);
+  - AndroidManifest: `windowSoftInputMode=0x10` (adjustResize), `configChanges=0x1fa0`,
+    theme resource `0x01030129`, minSdk 26, targetSdk 35;
+  - в строковых литералах `.so` есть «Забрал», «Эксперт», «Добавить рулон», «Изменить место»,
+    «Новый рулон», «Новое место рулона», «Переместить сюда», «Создать задание из отмеченных» и др.
+- Ассеты Release `v0.2.0`: `neurogruzchik-arm64-v8a.apk` (7 967 608 Б, sha256
+  `fdeb1c84…152bc3`), `SHA256SUMS.txt` (94 Б, содержит тот же sha256). Скачанный из релиза APK
+  побайтово совпал с артефактом push-рана.
+- Заметка на будущее: `action-gh-release` при существующем теге может не двигать тег —
+  шаг `git tag -f` + `git push --force` это решает; тег `v0.2.0` создавался впервые.
+- Локальные бэкапы прежней версии UI (не в репозитории): `app/ui/app.slint.v1.bak`,
+  `app/src/lib.rs.v1.bak`.
 
 - Тег `v0.1.0` указывает на `bf825f3` (после перестановки вручную). Старый `v1.0.0` с
   временным ключом и его тег удалены.
