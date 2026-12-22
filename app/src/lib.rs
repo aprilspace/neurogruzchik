@@ -43,6 +43,12 @@ struct AppState {
     map_floor: i32,
     map_edit: bool,
     map_lock: Option<MapView>,
+    detail_back_screen: i32,
+    container_back_screen: i32,
+    edges_back_screen: i32,
+    confirm_delete_until: Option<i64>,
+    confirm_finish_until: Option<i64>,
+    confirm_reset_until: Option<i64>,
     task_pick_filter: String,
     undos: HashMap<String, TakeUndo>,
 }
@@ -78,6 +84,12 @@ impl AppState {
             map_floor: 1,
             map_edit: false,
             map_lock: None,
+            detail_back_screen: 1,
+            container_back_screen: 6,
+            edges_back_screen: 7,
+            confirm_delete_until: None,
+            confirm_finish_until: None,
+            confirm_reset_until: None,
             task_pick_filter: String::new(),
             undos: HashMap::new(),
         }
@@ -125,6 +137,10 @@ fn parse_len(s: &str) -> f64 {
 
 fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
+}
+
+fn confirm_armed(until: Option<i64>, now: i64) -> bool {
+    until.map(|t| now <= t).unwrap_or(false)
 }
 
 /// Преобразование логических координат схемы в доли карты и обратно.
@@ -532,6 +548,19 @@ impl Controller {
             ui.set_home_task_title("".into());
             ui.set_home_task_meta("".into());
         }
+        ui.set_home_has_route(st.route.is_some());
+        if let Some(r) = &st.route {
+            ui.set_home_route_label(
+                format!(
+                    "Продолжить маршрут: {} ост. | ~{:.0} мин",
+                    r.stops.len(),
+                    r.minutes
+                )
+                .into(),
+            );
+        } else {
+            ui.set_home_route_label("".into());
+        }
 
         // Список роликов (с поиском).
         let q = st.search.trim().to_lowercase();
@@ -597,7 +626,7 @@ impl Controller {
         ui.set_settings_descent_seconds(format!("{}", round1(s.descent_seconds)).into());
 
         // Открытые детали - если есть.
-        if !st.detail_id.is_empty() && st.task_id.is_empty() {
+        if !st.detail_id.is_empty() {
             self.refresh_detail();
         }
         if !st.task_id.is_empty() {
@@ -606,6 +635,7 @@ impl Controller {
         if st.route.is_some() {
             self.refresh_route();
         }
+        self.refresh_confirm_labels();
     }
 
     fn refresh_map(&self) {
@@ -780,6 +810,13 @@ impl Controller {
         ui.set_detail_notes(r.notes.clone().into());
         ui.set_detail_status(format!("Статус: {}", r.status.label()).into());
         ui.set_detail_taken(r.status == RollStatus::Issued);
+        ui.set_detail_delete_label(
+            if confirm_armed(st.confirm_delete_until, neurocore::now_ts()) {
+                "Нажмите ещё раз: удалить".into()
+            } else {
+                "Удалить ролик".into()
+            },
+        );
 
         let t = &st.board.territory;
         let place = match t.container(&r.location.container) {
@@ -889,6 +926,13 @@ impl Controller {
             })
             .collect();
         ui.set_task_items(ModelRc::new(VecModel::from(rows)));
+        ui.set_task_finish_label(
+            if confirm_armed(st.confirm_finish_until, neurocore::now_ts()) {
+                "Нажмите ещё раз: завершить".into()
+            } else {
+                "Завершить задание".into()
+            },
+        );
     }
 
     fn refresh_task_pick(&self) {
@@ -979,6 +1023,7 @@ impl Controller {
                     title: format!("{} (роликов: {})", s.container_name, s.roll_count).into(),
                     subtitle: sub.into(),
                     cells: cells.into(),
+                    cid: s.container_id.clone().into(),
                 }
             })
             .collect();
@@ -1110,6 +1155,60 @@ impl Controller {
         }
     }
 
+    fn refresh_confirm_labels(&self) {
+        let now = neurocore::now_ts();
+        let st = &self.state;
+        let ui = &self.ui;
+        ui.set_detail_delete_label(
+            if confirm_armed(st.confirm_delete_until, now) {
+                "Нажмите ещё раз: удалить".into()
+            } else {
+                "Удалить ролик".into()
+            },
+        );
+        ui.set_task_finish_label(
+            if confirm_armed(st.confirm_finish_until, now) {
+                "Нажмите ещё раз: завершить".into()
+            } else {
+                "Завершить задание".into()
+            },
+        );
+        ui.set_reset_demo_label(
+            if confirm_armed(st.confirm_reset_until, now) {
+                "Нажмите ещё раз: сбросить всё".into()
+            } else {
+                "Сбросить схему и демо-данные".into()
+            },
+        );
+    }
+
+    /// Открывает схему контейнера (экран 10), запоминая экран возврата.
+    fn open_container_view(&mut self, bid: &str, from_screen: i32) -> bool {
+        if bid == "W" {
+            self.toast("Это здание склада - выберите контейнер на схеме");
+            return false;
+        }
+        let kind = match self.state.board.territory.container(bid) {
+            Some(c) => c.kind,
+            None => {
+                self.toast("Контейнер не найден");
+                return false;
+            }
+        };
+        self.state.browse_container_id = bid.to_string();
+        if kind.has_racks() {
+            self.state.browse_section = 1;
+            self.state.browse_level = 1;
+        } else {
+            self.state.browse_section = 0;
+            self.state.browse_level = 0;
+        }
+        self.state.container_back_screen = from_screen;
+        self.refresh_container_view();
+        self.ui.set_screen(10);
+        true
+    }
+
     /// Один тап «Забрал» / отмена «Забрал».
     fn take_toggle(&mut self, roll_id: &str) {
         let now = neurocore::now_ts();
@@ -1157,7 +1256,8 @@ impl Controller {
             let cc = c.clone();
             ui.on_nav(move |screen| {
                 let mut s = cc.borrow_mut();
-                if s.ui.get_screen() == 12 && screen != 12 {
+                let prev = s.ui.get_screen();
+                if prev == 12 && screen != 12 {
                     s.scanner.leave();
                 }
                 if screen == 2 && s.state.detail_id.is_empty() {
@@ -1167,16 +1267,22 @@ impl Controller {
                     s.ui.set_screen(3);
                     return;
                 }
+                if screen == 8 && (prev == 6 || prev == 7) {
+                    s.state.edges_back_screen = prev;
+                }
                 if screen != 6 {
                     s.state.map_edit = false;
                     s.state.map_lock = None;
                     s.ui.set_map_edit(false);
                 }
+                s.state.confirm_delete_until = None;
+                s.state.confirm_finish_until = None;
+                s.state.confirm_reset_until = None;
                 s.ui.set_screen(screen);
                 if screen == 6 {
                     s.refresh_map();
                 }
-                if screen == 1 {
+                if screen == 1 || screen == 7 {
                     s.refresh_all();
                 }
             });
@@ -1210,16 +1316,50 @@ impl Controller {
                 s.refresh_all();
             });
         }
+        {
+            let cc = c.clone();
+            ui.on_search_clear(move || {
+                let mut s = cc.borrow_mut();
+                s.state.search.clear();
+                s.ui.set_search_text("".into());
+                s.refresh_all();
+                s.toast("Поиск сброшен");
+            });
+        }
 
         // Открыть ролик.
         {
             let cc = c.clone();
             ui.on_roll_open(move |id| {
                 let mut s = cc.borrow_mut();
+                let cur = s.ui.get_screen();
+                if cur == 1 || cur == 4 || cur == 10 {
+                    s.state.detail_back_screen = cur;
+                }
                 s.state.detail_id = id.to_string();
-                s.state.task_id.clear();
+                if cur == 1 {
+                    s.state.task_id.clear();
+                }
+                s.state.confirm_delete_until = None;
+                s.ui.set_detail_delete_label("Удалить ролик".into());
                 s.refresh_detail();
                 s.ui.set_screen(2);
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_detail_back(move || {
+                let mut s = cc.borrow_mut();
+                let back = s.state.detail_back_screen;
+                s.state.confirm_delete_until = None;
+                s.ui.set_detail_delete_label("Удалить ролик".into());
+                s.ui.set_screen(back);
+                match back {
+                    1 => s.refresh_all(),
+                    4 => s.refresh_task(),
+                    10 => s.refresh_container_view(),
+                    _ => {}
+                }
             });
         }
 
@@ -1548,22 +1688,28 @@ impl Controller {
             ui.on_map_box_click(move |bid| {
                 let mut s = cc.borrow_mut();
                 let bid = bid.to_string();
-                if bid == "W" || s.state.board.territory.container(&bid).is_none() {
-                    s.toast("Это здание склада - выберите контейнер на схеме");
-                    return;
+                s.open_container_view(&bid, 6);
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_route_stop_open(move |cid| {
+                let mut s = cc.borrow_mut();
+                let cid = cid.to_string();
+                s.open_container_view(&cid, 5);
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_container_back(move || {
+                let mut s = cc.borrow_mut();
+                let back = s.state.container_back_screen;
+                s.ui.set_screen(back);
+                if back == 5 {
+                    s.refresh_route();
+                } else if back == 6 {
+                    s.refresh_map();
                 }
-                s.state.browse_container_id = bid.clone();
-                if let Some(c) = s.state.board.territory.container(&bid) {
-                    if c.kind.has_racks() {
-                        s.state.browse_section = 1;
-                        s.state.browse_level = 1;
-                    } else {
-                        s.state.browse_section = 0;
-                        s.state.browse_level = 0;
-                    }
-                }
-                s.refresh_container_view();
-                s.ui.set_screen(10);
             });
         }
 
@@ -1690,6 +1836,14 @@ impl Controller {
                 if id.is_empty() {
                     return;
                 }
+                let now = neurocore::now_ts();
+                if !confirm_armed(s.state.confirm_delete_until, now) {
+                    s.state.confirm_delete_until = Some(now + 6);
+                    s.refresh_confirm_labels();
+                    s.toast("Нажмите «Удалить ролик» ещё раз в течение 6 секунд для подтверждения");
+                    return;
+                }
+                s.state.confirm_delete_until = None;
                 let before = s.state.board.rolls.len();
                 s.state.board.rolls.retain(|r| r.id != id);
                 if s.state.board.rolls.len() < before {
@@ -1780,6 +1934,15 @@ impl Controller {
                 s.refresh_task_pick();
             });
         }
+        {
+            let cc = c.clone();
+            ui.on_task_pick_search_clear(move || {
+                let mut s = cc.borrow_mut();
+                s.state.task_pick_filter.clear();
+                s.ui.set_task_pick_search("".into());
+                s.refresh_task_pick();
+            });
+        }
 
         // Задание: создать.
         {
@@ -1854,6 +2017,7 @@ impl Controller {
             let cc = c.clone();
             ui.on_task_open(move |id| {
                 let mut s = cc.borrow_mut();
+                s.state.confirm_finish_until = None;
                 s.state.task_id = id.to_string();
                 s.state.detail_id.clear();
                 s.refresh_task();
@@ -1867,11 +2031,21 @@ impl Controller {
             ui.on_task_finish(move |id| {
                 let mut s = cc.borrow_mut();
                 let id = if id.is_empty() { s.state.task_id.clone() } else { id.to_string() };
-                if s.state.board.finish_task(&id, neurocore::now_ts()) {
+                let now = neurocore::now_ts();
+                if !confirm_armed(s.state.confirm_finish_until, now) {
+                    s.state.confirm_finish_until = Some(now + 6);
+                    s.refresh_confirm_labels();
+                    s.toast("Нажмите «Завершить задание» ещё раз в течение 6 секунд для подтверждения");
+                    return;
+                }
+                s.state.confirm_finish_until = None;
+                if s.state.board.finish_task(&id, now) {
                     s.state.persist();
                     s.refresh_all();
                     s.refresh_task();
                     s.toast("Задание завершено: собранные ролики отмечены «выдан»");
+                } else {
+                    s.refresh_confirm_labels();
                 }
             });
         }
@@ -1956,6 +2130,21 @@ impl Controller {
             });
         }
 
+        // Маршрут: продолжить сохранённый маршрут с главной.
+        {
+            let cc = c.clone();
+            ui.on_route_open(move || {
+                let mut s = cc.borrow_mut();
+                if s.state.route.is_some() {
+                    s.state.route_back_screen = 0;
+                    s.refresh_route();
+                    s.ui.set_screen(5);
+                } else {
+                    s.toast("Маршрут ещё не построен: откройте задание или отметьте ролики");
+                }
+            });
+        }
+
         // Маршрут: назад.
         {
             let cc = c.clone();
@@ -1963,6 +2152,21 @@ impl Controller {
                 let s = cc.borrow();
                 let back = s.state.route_back_screen;
                 s.ui.set_screen(back);
+            });
+        }
+
+        // Редактор расстояний: назад к экрану, откуда открыт.
+        {
+            let cc = c.clone();
+            ui.on_edges_back(move || {
+                let mut s = cc.borrow_mut();
+                let back = s.state.edges_back_screen;
+                s.ui.set_screen(back);
+                if back == 6 {
+                    s.refresh_map();
+                } else {
+                    s.refresh_all();
+                }
             });
         }
 
@@ -2066,6 +2270,13 @@ impl Controller {
             ui.on_reset_demo(move || {
                 let mut s = cc.borrow_mut();
                 let now = neurocore::now_ts();
+                if !confirm_armed(s.state.confirm_reset_until, now) {
+                    s.state.confirm_reset_until = Some(now + 6);
+                    s.refresh_confirm_labels();
+                    s.toast("Нажмите «Сбросить схему и демо-данные» ещё раз в течение 6 секунд для подтверждения");
+                    return;
+                }
+                s.state.confirm_reset_until = None;
                 let t = neurocore::seed_territory();
                 let rolls = neurocore::demo_rolls(now);
                 s.state.board = Board {
@@ -2125,6 +2336,14 @@ pub fn run_app(db_path: PathBuf) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn confirm_armed_only_within_deadline() {
+        assert!(!confirm_armed(None, 100));
+        assert!(confirm_armed(Some(106), 100));
+        assert!(confirm_armed(Some(100), 100));
+        assert!(!confirm_armed(Some(99), 100));
+    }
 
     #[test]
     fn map_view_roundtrip_matches_container_position() {
