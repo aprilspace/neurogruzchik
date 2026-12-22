@@ -145,6 +145,132 @@ component RackGrid inherits Rectangle {
     }
 }
 
+component MapCanvas inherits Rectangle {
+    in property <[MapLine]> lines;
+    in property <[MapBox]> boxes;
+    in property <[MapDot]> dots;
+    in property <bool> edit_mode: false;
+    in property <int> floor: 1;
+    callback box_click(string);
+    callback drag_end(string, float, float);
+
+    property <string> drag_id: "";
+    property <string> drag_label: "";
+    property <float> drag_mx: 0.0;
+    property <float> drag_my: 0.0;
+    property <float> drag_mw: 0.0;
+    property <float> drag_mh: 0.0;
+    property <bool> drag_moved: false;
+
+    background: #0A1F33;
+    border-radius: 14px;
+    clip: true;
+
+    changed edit_mode => { root.drag_id = ""; root.drag_moved = false; }
+    changed floor => { root.drag_id = ""; root.drag_moved = false; }
+
+    for l in root.lines : Path {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        viewbox-width: 360;
+        viewbox-height: 380;
+        commands: l.cmds;
+        stroke: l.kind == 0 ? #7FB3D5 : (l.kind == 1 ? #F2C14E : #E57373);
+        stroke-width: l.kind == 1 ? 4px : 2px;
+    }
+    for b in root.boxes : Rectangle {
+        x: root.width * b.mx;
+        y: root.height * b.my;
+        width: root.width * b.mw;
+        height: root.height * b.mh;
+        background: b.kind == 4 ? #5C6BC0 : (b.kind == 2 ? #66BB6A : (b.kind == 3 ? #FFA726 : (b.kind == 1 ? #26A69A : #42A5F5)));
+        border-radius: 6px;
+        border-width: b.hi ? 3px : 1px;
+        border-color: b.hi ? #FFFFFF : #0A1F33;
+        Text {
+            text: b.label;
+            color: #FFFFFF;
+            font-size: 11px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        TouchArea {
+            clicked => {
+                if (!root.edit_mode) {
+                    root.box_click(b.id);
+                }
+            }
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left && root.edit_mode && b.id != "W") {
+                    root.drag_id = b.id;
+                    root.drag_label = b.label;
+                    root.drag_mw = b.mw;
+                    root.drag_mh = b.mh;
+                    root.drag_mx = b.mx;
+                    root.drag_my = b.my;
+                    root.drag_moved = false;
+                }
+                if (ev.kind == PointerEventKind.up && root.drag_id == b.id) {
+                    if (root.drag_moved) {
+                        root.drag_end(b.id, root.drag_mx, root.drag_my);
+                    }
+                    root.drag_id = "";
+                    root.drag_moved = false;
+                }
+                if (ev.kind == PointerEventKind.cancel && root.drag_id == b.id) {
+                    root.drag_id = "";
+                    root.drag_moved = false;
+                }
+            }
+            moved => {
+                if (root.drag_id == b.id) {
+                    if (root.drag_moved
+                        || self.mouse-x - self.pressed-x > 5px
+                        || self.pressed-x - self.mouse-x > 5px
+                        || self.mouse-y - self.pressed-y > 5px
+                        || self.pressed-y - self.mouse-y > 5px) {
+                        root.drag_mx = max(0.0, min(1.0 - b.mw, b.mx + (self.mouse-x - self.pressed-x) / root.width));
+                        root.drag_my = max(0.0, min(1.0 - b.mh, b.my + (self.mouse-y - self.pressed-y) / root.height));
+                        root.drag_moved = true;
+                    }
+                }
+            }
+        }
+    }
+    for d in root.dots : Rectangle {
+        x: root.width * d.mx - 2px;
+        y: root.height * d.my - 2px;
+        width: 4px;
+        height: 4px;
+        background: #FFFFFF;
+        border-radius: 2px;
+    }
+    if (root.edit_mode && root.drag_id != "" && root.drag_moved) : Rectangle {
+        x: root.width * root.drag_mx;
+        y: root.height * root.drag_my;
+        width: root.width * root.drag_mw;
+        height: root.height * root.drag_mh;
+        background: #F2C14E;
+        border-radius: 6px;
+        border-width: 3px;
+        border-color: #FFFFFF;
+        opacity: 0.9;
+        Text {
+            text: root.drag_label;
+            color: #0F2235;
+            font-size: 11px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
 export component MainWindow inherits Window {
     title: "Нейрогрузчик";
     background: #0F2A43;
@@ -152,7 +278,7 @@ export component MainWindow inherits Window {
     in-out property <int> screen: 0;
     // 0 Главная, 1 Ролики, 2 Карточка, 3 Задания, 4 Задание, 5 Маршрут,
     // 6 Карта, 7 Ещё, 8 Редактор расстояний, 9 Мастер места, 10 Схема контейнера,
-    // 11 Выбор роликов для задания, 12 Сканер этикетки, 13 Фото этикетки
+    // 11 Выбор роликов для задания, 12 Сканер этикетки, 13 Фото этикетки, 14 Редактор схемы
     in-out property <bool> expert: false;
     in-out property <string> status_line: "";
     in-out property <int> selected_count: 0;
@@ -212,13 +338,6 @@ export component MainWindow inherits Window {
     in-out property <[MapDot]> map_dots;
     in-out property <int> map_floor: 1;
     in-out property <bool> map_edit: false;
-    property <string> drag_id: "";
-    property <string> drag_label: "";
-    property <float> drag_mx: 0.0;
-    property <float> drag_my: 0.0;
-    property <float> drag_mw: 0.0;
-    property <float> drag_mh: 0.0;
-    property <bool> drag_moved: false;
 
     // Выбор роликов для задания
     in-out property <[TaskPickRow]> task_pick_rows;
@@ -389,7 +508,7 @@ export component MainWindow inherits Window {
         }
 
         // ---- Основная область ----
-        ScrollView {
+        if (root.screen != 14) : ScrollView {
             vertical-stretch: 1;
             // Прямой VerticalLayout внутри ScrollView: высота содержимого считается по layout,
             // поэтому прокрутка работает на всех экранах (список роликов, задания и т.д.).
@@ -718,119 +837,23 @@ export component MainWindow inherits Window {
                         if (root.expert) : VerticalLayout {
                             spacing: 6px;
                             BigBtn {
-                                label: root.map_edit ? "Редактор схемы: ВКЛ" : "Редактор схемы: ВЫКЛ";
-                                sub: root.map_edit ? "Перетаскивайте контейнеры пальцем; нажмите, чтобы выключить" : "Режим эксперта: включить перетаскивание контейнеров";
-                                kind: root.map_edit ? 0 : 1;
+                                label: "Редактор схемы: открыть";
+                                sub: "режим эксперта: перетаскивание контейнеров на отдельном экране";
+                                kind: 1;
                                 bh: 56px;
                                 clicked => { root.map_edit_toggle(); }
                             }
-                            if (root.map_edit) : Text {
-                                text: "Режим правки схемы: перетащите контейнер на нужное место - позиция сохранится. Нажатие на контейнер в этом режиме не открывает его.";
-                                color: #F2C14E;
-                                font-size: 12px;
-                                wrap: word-wrap;
-                            }
                         }
-                        map_area := Rectangle {
+                        MapCanvas {
                             width: 100%;
-                            height: map_area.width * 380 / 360;
-                            background: #0A1F33;
-                            border-radius: 14px;
-                            clip: true;
-                            for l in root.map_lines : Path {
-                                x: 0;
-                                y: 0;
-                                width: 100%;
-                                height: 100%;
-                                viewbox-width: 360;
-                                viewbox-height: 380;
-                                commands: l.cmds;
-                                stroke: l.kind == 0 ? #7FB3D5 : (l.kind == 1 ? #F2C14E : #E57373);
-                                stroke-width: l.kind == 1 ? 4px : 2px;
-                            }
-                            for b in root.map_boxes : Rectangle {
-                                x: map_area.width * b.mx;
-                                y: map_area.height * b.my;
-                                width: map_area.width * b.mw;
-                                height: map_area.height * b.mh;
-                                background: b.kind == 4 ? #5C6BC0 : (b.kind == 2 ? #66BB6A : (b.kind == 3 ? #FFA726 : (b.kind == 1 ? #26A69A : #42A5F5)));
-                                border-radius: 6px;
-                                border-width: b.hi ? 3px : 1px;
-                                border-color: b.hi ? #FFFFFF : #0A1F33;
-                                Text {
-                                    text: b.label;
-                                    color: #FFFFFF;
-                                    font-size: 11px;
-                                    font-weight: 700;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                                TouchArea {
-                                    clicked => {
-                                        if (!(root.expert && root.map_edit)) {
-                                            root.map_box_click(b.id);
-                                        }
-                                    }
-                                    pointer-event(ev) => {
-                                        if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left && root.expert && root.map_edit && b.id != "W") {
-                                            root.drag_id = b.id;
-                                            root.drag_label = b.label;
-                                            root.drag_mw = b.mw;
-                                            root.drag_mh = b.mh;
-                                            root.drag_mx = b.mx;
-                                            root.drag_my = b.my;
-                                            root.drag_moved = false;
-                                        }
-                                        if (ev.kind == PointerEventKind.up && root.drag_id == b.id) {
-                                            if (root.drag_moved) {
-                                                root.map_box_drag_end(b.id, root.drag_mx, root.drag_my);
-                                            }
-                                            root.drag_id = "";
-                                            root.drag_moved = false;
-                                        }
-                                        if (ev.kind == PointerEventKind.cancel && root.drag_id == b.id) {
-                                            root.drag_id = "";
-                                            root.drag_moved = false;
-                                        }
-                                    }
-                                    moved => {
-                                        if (root.drag_id == b.id) {
-                                            root.drag_mx = max(0.0, min(1.0 - b.mw, b.mx + (self.mouse-x - self.pressed-x) / map_area.width));
-                                            root.drag_my = max(0.0, min(1.0 - b.mh, b.my + (self.mouse-y - self.pressed-y) / map_area.height));
-                                            root.drag_moved = true;
-                                        }
-                                    }
-                                }
-                            }
-                            for d in root.map_dots : Rectangle {
-                                x: map_area.width * d.mx - 2px;
-                                y: map_area.height * d.my - 2px;
-                                width: 4px;
-                                height: 4px;
-                                background: #FFFFFF;
-                                border-radius: 2px;
-                            }
-                            if (root.drag_id != "") : Rectangle {
-                                x: map_area.width * root.drag_mx;
-                                y: map_area.height * root.drag_my;
-                                width: map_area.width * root.drag_mw;
-                                height: map_area.height * root.drag_mh;
-                                background: #F2C14E;
-                                border-radius: 6px;
-                                border-width: 3px;
-                                border-color: #FFFFFF;
-                                opacity: 0.9;
-                                Text {
-                                    text: root.drag_label;
-                                    color: #0F2235;
-                                    font-size: 11px;
-                                    font-weight: 700;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                            }
+                            height: self.width * 380 / 360;
+                            lines: root.map_lines;
+                            boxes: root.map_boxes;
+                            dots: root.map_dots;
+                            edit_mode: false;
+                            floor: root.map_floor;
+                            box_click(id) => { root.map_box_click(id); }
+                            drag_end(id, mx, my) => { root.map_box_drag_end(id, mx, my); }
                         }
                         Text { text: root.map_note; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
                         Text { text: "Цвета: синий - 1 этаж (1-й - 4-й), бирюзовый - 2 этаж (5-й - 8-й), зелёный - Микро-Чашкин (куча), оранжевый - Чашкин, фиолетовый - склад."; color: #8FA6BC; font-size: 11px; wrap: word-wrap; }
@@ -1195,6 +1218,44 @@ export component MainWindow inherits Window {
                             TouchArea { clicked => { root.scan_photo_open(p.id); } }
                         }
                     }
+            }
+        }
+
+        // ---- Редактор схемы (вне ScrollView: перетаскивание не перехватывается прокруткой) ----
+        if (root.screen == 14) : Rectangle {
+            vertical-stretch: 1;
+            background: #0F2A43;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    MiniBtn { label: "<"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.map_edit_toggle(); } }
+                    Text { text: "Редактор схемы"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                    MiniBtn { label: "Готово"; kind: 0; bw: 96px; bh: 48px; fs: 14px; clicked => { root.map_edit_toggle(); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    BigBtn { label: "1 этаж"; kind: root.map_floor == 1 ? 0 : 1; bh: 52px; horizontal-stretch: 1; clicked => { root.map_floor_set(1); } }
+                    BigBtn { label: "2 этаж"; kind: root.map_floor == 2 ? 0 : 1; bh: 52px; horizontal-stretch: 1; clicked => { root.map_floor_set(2); } }
+                }
+                Text {
+                    text: "Перетащите контейнер пальцем на нужное место - позиция сохранится автоматически. Нажатие без движения ничего не меняет.";
+                    color: #F2C14E;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                MapCanvas {
+                    width: 100%;
+                    height: min(self.width * 380 / 360, max(240px, root.height - 220px));
+                    lines: root.map_lines;
+                    boxes: root.map_boxes;
+                    dots: root.map_dots;
+                    edit_mode: true;
+                    floor: root.map_floor;
+                    box_click(id) => { root.map_box_click(id); }
+                    drag_end(id, mx, my) => { root.map_box_drag_end(id, mx, my); }
+                }
             }
         }
 

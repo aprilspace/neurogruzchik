@@ -1274,7 +1274,7 @@ impl Controller {
                 if screen == 8 && (prev == 6 || prev == 7) {
                     s.state.edges_back_screen = prev;
                 }
-                if screen != 6 {
+                if screen != 14 {
                     s.state.map_edit = false;
                     s.state.map_lock = None;
                     s.ui.set_map_edit(false);
@@ -1302,6 +1302,10 @@ impl Controller {
                 if !expert {
                     s.state.map_edit = false;
                     s.state.map_lock = None;
+                    s.ui.set_map_edit(false);
+                    if s.ui.get_screen() == 14 {
+                        s.ui.set_screen(6);
+                    }
                 }
                 s.refresh_all();
                 s.toast(if expert {
@@ -1736,23 +1740,26 @@ impl Controller {
             let cc = c.clone();
             ui.on_map_edit_toggle(move || {
                 let mut s = cc.borrow_mut();
-                if s.state.expert {
-                    s.state.map_edit = !s.state.map_edit;
-                    let on = s.state.map_edit;
-                    // На время правки фиксируем масштаб карты, чтобы схема не «прыгала» при пересчёте границ.
-                    s.state.map_lock = if on {
-                        Some(map_view(&s.state.board.territory))
-                    } else {
-                        None
-                    };
-                    s.refresh_map();
-                    s.toast(if on {
-                        "Редактор схемы включён: перетаскивайте контейнеры"
-                    } else {
-                        "Редактор схемы выключен"
-                    });
-                } else {
+                if !s.state.expert {
                     s.toast("Редактор схемы доступен только в режиме эксперта");
+                    return;
+                }
+                if !s.state.map_edit {
+                    s.state.map_edit = true;
+                    // На время правки фиксируем масштаб карты, чтобы схема не «прыгала» при пересчёте границ.
+                    s.state.map_lock = Some(map_view(&s.state.board.territory));
+                    s.refresh_map();
+                    s.ui.set_map_edit(true);
+                    // Отдельный экран 14 вне ScrollView: прокрутка не перехватывает перетаскивание пальцем.
+                    s.ui.set_screen(14);
+                    s.toast("Редактор схемы включён: перетаскивайте контейнеры");
+                } else {
+                    s.state.map_edit = false;
+                    s.state.map_lock = None;
+                    s.ui.set_map_edit(false);
+                    s.refresh_map();
+                    s.ui.set_screen(6);
+                    s.toast("Редактор схемы выключен");
                 }
             });
         }
