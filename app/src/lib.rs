@@ -143,6 +143,10 @@ fn confirm_armed(until: Option<i64>, now: i64) -> bool {
     until.map(|t| now <= t).unwrap_or(false)
 }
 
+fn confirm_expired(until: Option<i64>, now: i64) -> bool {
+    until.map(|t| now > t).unwrap_or(false)
+}
+
 /// Преобразование логических координат схемы в доли карты и обратно.
 #[derive(Clone, Copy)]
 struct MapView {
@@ -1278,11 +1282,12 @@ impl Controller {
                 s.state.confirm_delete_until = None;
                 s.state.confirm_finish_until = None;
                 s.state.confirm_reset_until = None;
+                s.refresh_confirm_labels();
                 s.ui.set_screen(screen);
                 if screen == 6 {
                     s.refresh_map();
                 }
-                if screen == 1 || screen == 7 {
+                if screen == 0 || screen == 1 || screen == 7 {
                     s.refresh_all();
                 }
             });
@@ -1341,6 +1346,9 @@ impl Controller {
                     s.state.task_id.clear();
                 }
                 s.state.confirm_delete_until = None;
+                s.state.confirm_finish_until = None;
+                s.state.confirm_reset_until = None;
+                s.refresh_confirm_labels();
                 s.ui.set_detail_delete_label("Удалить ролик".into());
                 s.refresh_detail();
                 s.ui.set_screen(2);
@@ -1877,6 +1885,10 @@ impl Controller {
                 }
                 s.state.task_pick_filter.clear();
                 s.ui.set_task_pick_search("".into());
+                s.state.confirm_finish_until = None;
+                s.state.confirm_delete_until = None;
+                s.state.confirm_reset_until = None;
+                s.refresh_confirm_labels();
                 s.refresh_task_pick();
                 s.ui.set_screen(11);
             });
@@ -2017,10 +2029,13 @@ impl Controller {
             let cc = c.clone();
             ui.on_task_open(move |id| {
                 let mut s = cc.borrow_mut();
+                s.state.confirm_delete_until = None;
                 s.state.confirm_finish_until = None;
+                s.state.confirm_reset_until = None;
                 s.state.task_id = id.to_string();
                 s.state.detail_id.clear();
                 s.refresh_task();
+                s.refresh_confirm_labels();
                 s.ui.set_screen(4);
             });
         }
@@ -2098,8 +2113,7 @@ impl Controller {
                         s.state.route = Some(r);
                         s.state.route_back_screen = 4;
                         s.ui.set_route_title(format!("Маршрут по заданию {}", tid).into());
-                        s.refresh_route();
-                        s.refresh_map();
+                        s.refresh_all();
                         s.ui.set_screen(5);
                     }
                     None => s.toast("Задание не найдено"),
@@ -2124,8 +2138,7 @@ impl Controller {
                 );
                 s.state.route = Some(r);
                 s.state.route_back_screen = 0;
-                s.refresh_route();
-                s.refresh_map();
+                s.refresh_all();
                 s.ui.set_screen(5);
             });
         }
@@ -2149,9 +2162,14 @@ impl Controller {
         {
             let cc = c.clone();
             ui.on_route_back(move || {
-                let s = cc.borrow();
+                let mut s = cc.borrow_mut();
                 let back = s.state.route_back_screen;
                 s.ui.set_screen(back);
+                if back == 0 {
+                    s.refresh_all();
+                } else if back == 4 {
+                    s.refresh_task();
+                }
             });
         }
 
@@ -2195,6 +2213,24 @@ impl Controller {
                 }
                 s.state.persist();
                 s.refresh_map();
+            });
+        }
+
+        // Сброс подписей подтверждения после истечения 6 секунд.
+        {
+            let cc = c.clone();
+            ui.on_confirm_tick(move || {
+                let mut s = cc.borrow_mut();
+                let now = neurocore::now_ts();
+                let any_expired = confirm_expired(s.state.confirm_delete_until, now)
+                    || confirm_expired(s.state.confirm_finish_until, now)
+                    || confirm_expired(s.state.confirm_reset_until, now);
+                if any_expired {
+                    s.state.confirm_delete_until = None;
+                    s.state.confirm_finish_until = None;
+                    s.state.confirm_reset_until = None;
+                    s.refresh_confirm_labels();
+                }
             });
         }
 
@@ -2343,6 +2379,9 @@ mod tests {
         assert!(confirm_armed(Some(106), 100));
         assert!(confirm_armed(Some(100), 100));
         assert!(!confirm_armed(Some(99), 100));
+        assert!(!confirm_expired(None, 100));
+        assert!(!confirm_expired(Some(100), 100));
+        assert!(confirm_expired(Some(99), 100));
     }
 
     #[test]

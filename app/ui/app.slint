@@ -324,6 +324,7 @@ export component MainWindow inherits Window {
     callback scan_reset();
     callback scan_rotate();
     callback scan_edit_changed();
+    callback confirm_tick();
 
     property <bool> show_nav: root.screen == 0 || root.screen == 1 || root.screen == 3 || root.screen == 7;
 
@@ -331,6 +332,12 @@ export component MainWindow inherits Window {
         interval: 1000ms;
         running: root.screen == 12;
         triggered => { root.scan_tick(); }
+    }
+
+    Timer {
+        interval: 1000ms;
+        running: root.screen == 2 || root.screen == 4 || root.screen == 7;
+        triggered => { root.confirm_tick(); }
     }
 
     vertical-layout-top := VerticalLayout {
@@ -1072,7 +1079,7 @@ export component MainWindow inherits Window {
                             }
                             if (root.task_pick_search != "") : MiniBtn { label: "Сброс"; kind: 1; bw: 84px; bh: 52px; fs: 14px; clicked => { root.task_pick_search_clear(); } }
                         }
-                        if (root.task_pick_rows.length == 0) : Text { text: "Ничего не найдено. Измените запрос или нажмите «Сброс»."; color: #8FA6BC; font-size: 13px; wrap: word-wrap; }
+                        if (root.task_pick_rows.length == 0) : Text { text: root.task_pick_search != "" ? "Ничего не найдено. Измените запрос или нажмите «Сброс»." : "Роликов пока нет."; color: #8FA6BC; font-size: 13px; wrap: word-wrap; }
                         for r in root.task_pick_rows : Rectangle {
                             height: 68px;
                             background: r.in_task ? #1F4A6E : #16344F;
