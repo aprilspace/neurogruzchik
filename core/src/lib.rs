@@ -2,6 +2,7 @@
 //! Не зависит от UI — используется Slint-приложением и тестируется отдельно.
 
 pub mod board;
+pub mod label;
 pub mod model;
 pub mod route;
 pub mod storage;

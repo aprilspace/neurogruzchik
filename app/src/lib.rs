@@ -3,10 +3,17 @@
 
 slint::include_modules!();
 
+mod android_glue;
+#[cfg(target_os = "android")]
+mod camera;
+mod ocr;
+mod photo;
+mod scanner;
+
 use neurocore::model::*;
 use neurocore::route::Route;
 use neurocore::{validate_location, Board, Storage, TakeUndo};
-use slint::{ModelRc, VecModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -155,13 +162,16 @@ fn group_of(c: &Container) -> &'static str {
 struct Controller {
     state: AppState,
     ui: Rc<MainWindow>,
+    scanner: scanner::ScannerHub,
 }
 
 impl Controller {
     fn new(ui: MainWindow, db_path: PathBuf) -> Rc<RefCell<Controller>> {
+        let scanner = scanner::ScannerHub::new(ui.as_weak());
         let c = Rc::new(RefCell::new(Controller {
             state: AppState::new(db_path),
             ui: Rc::new(ui),
+            scanner,
         }));
         Controller::wire(&c);
         c.borrow().refresh_all();
@@ -1098,6 +1108,9 @@ impl Controller {
             let cc = c.clone();
             ui.on_nav(move |screen| {
                 let s = cc.borrow();
+                if s.ui.get_screen() == 12 && screen != 12 {
+                    s.scanner.leave();
+                }
                 if screen == 2 && s.state.detail_id.is_empty() {
                     return;
                 }
@@ -1149,6 +1162,120 @@ impl Controller {
                 s.state.task_id.clear();
                 s.refresh_detail();
                 s.ui.set_screen(2);
+            });
+        }
+
+        // ============ Сканер этикетки ============
+        {
+            let cc = c.clone();
+            ui.on_scan_open(move || {
+                let s = cc.borrow();
+                s.ui.set_screen(12);
+                s.scanner.enter();
+                s.toast("");
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_scan_close(move || {
+                let s = cc.borrow();
+                s.scanner.leave();
+                s.ui.set_screen(0);
+                s.toast("");
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_scan_tick(move || {
+                let s = cc.borrow();
+                s.scanner.tick();
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_scan_from_photo(move || {
+                let s = cc.borrow();
+                s.scanner.open_photo_picker();
+                s.ui.set_screen(13);
+                let (rows, info, _) = scanner::photo_rows();
+                s.ui.set_photo_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
+                s.ui.set_photos_info(info.into());
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_scan_photo_refresh(move || {
+                let s = cc.borrow();
+                let (rows, info, _) = scanner::photo_rows();
+                s.ui.set_photo_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
+                s.ui.set_photos_info(info.into());
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_scan_photo_back(move || {
+                let s = cc.borrow();
+                s.ui.set_screen(12);
+                s.scanner.start_camera(false);
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_scan_photo_open(move |path| {
+                let s = cc.borrow();
+                s.ui.set_screen(12);
+                s.scanner.process_photo(PathBuf::from(path.to_string()));
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_scan_confirm(move || {
+                let mut s = cc.borrow_mut();
+                let name = s.ui.get_scan_name().trim().to_string();
+                if name.is_empty() {
+                    s.toast("Укажите название ткани");
+                    return;
+                }
+                let color = s.ui.get_scan_color().trim().to_string();
+                let meters = s.ui.get_scan_meters().trim().to_string();
+                s.scanner.leave();
+                s.open_picker(0);
+                s.ui.set_picker_field_name(name.into());
+                s.ui.set_picker_field_color(color.into());
+                s.ui.set_picker_field_length(meters.into());
+                s.toast("Проверьте параметры и выберите место ролика");
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_scan_reset(move || {
+                let s = cc.borrow();
+                s.scanner.enter();
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_scan_rotate(move || {
+                let s = cc.borrow();
+                s.scanner.rotate();
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_scan_edit_changed(move || {
+                let s = cc.borrow();
+                if !s.ui.get_scan_user_edited() {
+                    s.ui.set_scan_user_edited(true);
+                }
+                let edited = s.ui.get_scan_user_edited();
+                if edited && s.ui.get_screen() == 12 {
+                    let has = !s.ui.get_scan_name().trim().is_empty()
+                        || !s.ui.get_scan_color().trim().is_empty()
+                        || !s.ui.get_scan_meters().trim().is_empty();
+                    if has {
+                        s.ui.set_scan_has_result(true);
+                    }
+                }
             });
         }
 
@@ -1870,7 +1997,9 @@ pub extern "C" fn android_main(app: slint::android::AndroidApp) {
     if let Some(parent) = db_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
+    let app_for_camera = app.clone();
     slint::android::init(app).unwrap();
+    crate::android_glue::set_app(app_for_camera);
     run_app(db_path);
 }
 

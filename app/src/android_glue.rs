@@ -1,0 +1,141 @@
+//! Android-специфика: runtime-разрешения через JNI (без Java/Kotlin-кода).
+
+#[cfg(target_os = "android")]
+mod imp {
+    use std::sync::OnceLock;
+
+    use jni::objects::{JObject, JValue};
+    use jni::JavaVM;
+    use slint::android::AndroidApp;
+
+    static APP: OnceLock<AndroidApp> = OnceLock::new();
+
+    pub fn set_app(app: AndroidApp) {
+        let _ = APP.set(app);
+    }
+
+    pub fn app() -> Option<AndroidApp> {
+        APP.get().cloned()
+    }
+
+    fn with_env<R>(app: &AndroidApp, f: impl for<'a> FnOnce(&mut jni::JNIEnv<'a>) -> jni::errors::Result<R>) -> Option<R> {
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) }.ok()?;
+        let mut guard = vm.attach_current_thread().ok()?;
+        f(&mut guard).ok()
+    }
+
+    fn sdk_int(app: &AndroidApp) -> i32 {
+        with_env(app, |env| {
+            let v = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?;
+            v.i()
+        })
+        .unwrap_or(30)
+    }
+
+    pub fn has_permission(app: &AndroidApp, perm: &str) -> bool {
+        let res = with_env(app, |env| {
+            let act = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
+            let name = env.new_string(perm)?;
+            let r = env.call_method(
+                &act,
+                "checkSelfPermission",
+                "(Ljava/lang/String;)I",
+                &[JValue::Object(&name)],
+            );
+            std::mem::forget(act);
+            let v = r?;
+            v.i()
+        });
+        matches!(res, Some(0))
+    }
+
+    pub fn request_permissions(app: &AndroidApp, perms: &[&str]) {
+        let app = app.clone();
+        let perms: Vec<String> = perms.iter().map(|s| (*s).to_string()).collect();
+        app.clone().run_on_java_main_thread(Box::new(move || {
+            let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) };
+            let Ok(vm) = vm else { return };
+            let Ok(mut guard) = vm.attach_current_thread() else { return };
+            let res: jni::errors::Result<()> = (|| {
+                let env = &mut *guard;
+                let act = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
+                let arr = env.new_object_array(
+                    perms.len() as i32,
+                    "java/lang/String",
+                    JObject::null(),
+                )?;
+                for (i, p) in perms.iter().enumerate() {
+                    let js = env.new_string(p)?;
+                    env.set_object_array_element(&arr, i as i32, js)?;
+                }
+                let res = env.call_method(
+                    &act,
+                    "requestPermissions",
+                    "([Ljava/lang/String;I)V",
+                    &[JValue::Object(&arr), JValue::Int(1001)],
+                );
+                std::mem::forget(act);
+                res?;
+                Ok(())
+            })();
+            let _ = res;
+        }));
+    }
+
+    pub fn camera_granted() -> bool {
+        match app() {
+            Some(a) => has_permission(&a, "android.permission.CAMERA"),
+            None => false,
+        }
+    }
+
+    pub fn request_camera() {
+        if let Some(a) = app() {
+            request_permissions(&a, &["android.permission.CAMERA"]);
+        }
+    }
+
+    pub fn images_granted() -> bool {
+        match app() {
+            Some(a) => {
+                if sdk_int(&a) >= 33 {
+                    has_permission(&a, "android.permission.READ_MEDIA_IMAGES")
+                } else {
+                    has_permission(&a, "android.permission.READ_EXTERNAL_STORAGE")
+                }
+            }
+            None => false,
+        }
+    }
+
+    pub fn request_images() {
+        if let Some(a) = app() {
+            if sdk_int(&a) >= 33 {
+                request_permissions(&a, &["android.permission.READ_MEDIA_IMAGES"]);
+            } else {
+                request_permissions(&a, &["android.permission.READ_EXTERNAL_STORAGE"]);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub use imp::*;
+
+#[cfg(not(target_os = "android"))]
+mod desktop {
+    pub fn app() -> Option<()> {
+        None
+    }
+    pub fn camera_granted() -> bool {
+        false
+    }
+    pub fn request_camera() {}
+    pub fn images_granted() -> bool {
+        true
+    }
+    pub fn request_images() {}
+}
+
+#[cfg(not(target_os = "android"))]
+pub use desktop::*;

@@ -151,7 +151,8 @@ export component MainWindow inherits Window {
 
     in-out property <int> screen: 0;
     // 0 Главная, 1 Ролики, 2 Карточка, 3 Задания, 4 Задание, 5 Маршрут,
-    // 6 Карта, 7 Ещё, 8 Редактор расстояний, 9 Мастер места, 10 Схема контейнера
+    // 6 Карта, 7 Ещё, 8 Редактор расстояний, 9 Мастер места, 10 Схема контейнера,
+    // 11 Выбор роликов для задания, 12 Сканер этикетки, 13 Фото этикетки
     in-out property <bool> expert: false;
     in-out property <string> status_line: "";
     in-out property <int> selected_count: 0;
@@ -231,6 +232,17 @@ export component MainWindow inherits Window {
     in-out property <[RollRow]> cell_rolls;
     in-out property <[RollRow]> pile_rolls;
 
+    // Сканер этикетки (камера / фото)
+    in-out property <image> scan_preview;
+    in-out property <string> scan_status: "";
+    in-out property <string> scan_name: "";
+    in-out property <string> scan_color: "";
+    in-out property <string> scan_meters: "";
+    in-out property <bool> scan_user_edited: false;
+    in-out property <bool> scan_has_result: false;
+    in-out property <[TextRow]> photo_rows;
+    in-out property <string> photos_info: "";
+
     // Эксперт: настройки и данные
     in-out property <string> settings_speed: "";
     in-out property <string> settings_climb_penalty: "";
@@ -279,8 +291,25 @@ export component MainWindow inherits Window {
     callback export_json();
     callback import_json();
     callback reset_demo();
+    callback scan_open();
+    callback scan_close();
+    callback scan_tick();
+    callback scan_from_photo();
+    callback scan_photo_back();
+    callback scan_photo_open(string);
+    callback scan_photo_refresh();
+    callback scan_confirm();
+    callback scan_reset();
+    callback scan_rotate();
+    callback scan_edit_changed();
 
     property <bool> show_nav: root.screen == 0 || root.screen == 1 || root.screen == 3 || root.screen == 7;
+
+    Timer {
+        interval: 1000ms;
+        running: root.screen == 12;
+        triggered => { root.scan_tick(); }
+    }
 
     vertical-layout-top := VerticalLayout {
         spacing: 0px;
@@ -349,6 +378,13 @@ export component MainWindow inherits Window {
                             bh: 78px;
                             clicked => { root.picker_new(); }
                         }
+                        BigBtn {
+                            label: "Сканировать этикетку";
+                            sub: "камера: навёл на этикетку - параметры распознаны";
+                            kind: 1;
+                            bh: 66px;
+                            clicked => { root.scan_open(); }
+                        }
                         if (root.selected_count > 0) : VerticalLayout {
                             spacing: 8px;
                             BigBtn { label: root.sel_route_label; kind: 0; bh: 58px; clicked => { root.route_build_selected(); } }
@@ -399,6 +435,7 @@ export component MainWindow inherits Window {
                             edited(t) => { root.search_changed(t); }
                         }
                         BigBtn { label: "+ Добавить ролик"; kind: 0; bh: 58px; clicked => { root.picker_new(); } }
+                        BigBtn { label: "Сканировать этикетку камерой"; kind: 1; bh: 54px; clicked => { root.scan_open(); } }
                         Text { text: root.rolls_info; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
                         if (root.selected_count > 0) : VerticalLayout {
                             spacing: 8px;
@@ -919,6 +956,100 @@ export component MainWindow inherits Window {
                             }
                         }
                         BigBtn { label: "Готово"; kind: 0; bh: 54px; clicked => { root.task_pick_close(); } }
+                    }
+
+                    // ================= СКАНЕР ЭТИКЕТКИ =================
+                    if (root.screen == 12) : VerticalLayout {
+                        spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            MiniBtn { label: "<"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.scan_close(); } }
+                            Text { text: "Сканер этикетки"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            MiniBtn { label: "Повернуть"; kind: 1; bw: 100px; bh: 48px; fs: 13px; clicked => { root.scan_rotate(); } }
+                        }
+                        Rectangle {
+                            height: 250px;
+                            background: #081827;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: #24486A;
+                            clip: true;
+                            Image {
+                                source: root.scan_preview;
+                                width: parent.width;
+                                height: parent.height;
+                                image-fit: contain;
+                            }
+                        }
+                        Text { text: root.scan_status; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                        LineEdit {
+                            text <=> root.scan_name;
+                            placeholder-text: "Название ткани";
+                            height: 54px;
+                            font-size: 17px;
+                            edited(t) => { root.scan_edit_changed(); }
+                        }
+                        LineEdit {
+                            text <=> root.scan_color;
+                            placeholder-text: "Цвет";
+                            height: 54px;
+                            font-size: 17px;
+                            edited(t) => { root.scan_edit_changed(); }
+                        }
+                        LineEdit {
+                            text <=> root.scan_meters;
+                            placeholder-text: "Метраж, м";
+                            height: 54px;
+                            font-size: 17px;
+                            edited(t) => { root.scan_edit_changed(); }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            BigBtn { label: "Из фото"; kind: 1; bh: 56px; horizontal-stretch: 1; clicked => { root.scan_from_photo(); } }
+                            BigBtn { label: "Камера заново"; kind: 4; bh: 56px; horizontal-stretch: 1; clicked => { root.scan_reset(); } }
+                        }
+                        BigBtn {
+                            label: "Подтвердить и выбрать место";
+                            sub: "проверьте поля, затем укажите контейнер и ячейку";
+                            kind: root.scan_has_result ? 0 : 1;
+                            bh: 66px;
+                            enabled: root.scan_has_result;
+                            clicked => { root.scan_confirm(); }
+                        }
+                        Text {
+                            text: "Скан идёт непрерывно, пока открыт этот экран. Метраж берётся наименьший из двух (Gross/Net). Правка полей останавливает автообновление; «Камера заново» продолжает скан. Если картинка боком - нажмите «Повернуть».";
+                            color: #8FA6BC;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    // ================= ФОТО ДЛЯ ЭТИКЕТКИ =================
+                    if (root.screen == 13) : VerticalLayout {
+                        spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            MiniBtn { label: "<"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.scan_photo_back(); } }
+                            Text { text: "Фото для этикетки"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            MiniBtn { label: "Обновить"; kind: 1; bw: 100px; bh: 48px; fs: 13px; clicked => { root.scan_photo_refresh(); } }
+                        }
+                        Text { text: root.photos_info; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                        for p in root.photo_rows : Rectangle {
+                            height: 64px;
+                            background: #16344F;
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: #24486A;
+                            VerticalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                alignment: center;
+                                spacing: 2px;
+                                Text { text: p.title; color: #FFFFFF; font-size: 15px; font-weight: 700; overflow: elide; }
+                                Text { text: p.subtitle; color: #A9C0D8; font-size: 11px; overflow: elide; }
+                            }
+                            TouchArea { clicked => { root.scan_photo_open(p.id); } }
+                        }
                     }
             }
         }

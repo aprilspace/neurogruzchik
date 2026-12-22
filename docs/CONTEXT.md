@@ -171,3 +171,28 @@ minSdk 26 (Android 8.0), targetSdk 35, ABI `arm64-v8a`, метка «Нейро�
   задание без отмеченных роликов сразу открывает этот список.
 - Камера для добавления ролика (сканирование в реальном времени) запланирована:
   см. `docs/PLAN.md` и `docs/IDEAS.md`.
+
+## v0.4.0 — сканирование этикеток камерой и офлайн-OCR
+
+- Новые модули приложения: `app/src/scanner.rs` (состояние и логика сканера),
+  `app/src/ocr.rs` (OCR-воркер в отдельном потоке), `app/src/camera.rs` (камера),
+  `app/src/photo.rs` (фото/галерея), `app/src/android_glue.rs` (разрешения JNI).
+- Ядро: `core/src/label.rs` (`neurocore::label`) — разбор/склейка строк этикетки:
+  ткань, цвет, метраж (м / метры / см), партия; тесты в `label::tests::*`.
+- OCR: `pure-onnx-ocr 0.3.2` (tract-onnx 0.23.12) + PP-OCRv6 tiny ONNX модели
+  в `app/models/` (`include_bytes!`/`include_str!`, ~4.3 МБ). Кириллический
+  распознаватель `ppocrv6_tiny_rec_cyrillic.onnx`.
+- Камера: `camera-rs 0.5.1` (только на Android: `backend-camera2`, `runtime-tokio`,
+  `blocking`, `convert-rgb`); NDK-мост Camera2 собирается `cc` в build-script крейта;
+  в CI нужен NDK r30 (`ANDROID_NDK_HOME`/`ROOT` уже заданы workflow).
+- Разрешения Android: `CAMERA`, `READ_MEDIA_IMAGES`, `READ_EXTERNAL_STORAGE`;
+  `android.hardware.camera` — `required=false`. Runtime-запрос — через JNI к
+  `Activity.requestPermissions` (`android_glue.rs`); для запроса используется
+  `AndroidApp::run_on_java_main_thread`.
+- `app/Cargo.toml`: добавлены зависимости `pure-onnx-ocr`, `image`, а для Android —
+  `camera-rs`, `jni 0.21`. Версии `core/app` подняты до 0.4.0.
+- Локальная проверка: `cargo test` в `core` — 30 юнит-тестов + 1 интеграционный;
+  `cargo check` приложения на хосте компилируется (warnings); Android-модули камеры
+  и JNI проверены отдельным пробником `android_probe` под `aarch64-linux-android`.
+  Полная Android-сборка `i-slint-backend-android-activity` локально требует Android
+  SDK (platforms/android.jar + javac/d8) — выполняется в CI (`cargo-apk2`).
