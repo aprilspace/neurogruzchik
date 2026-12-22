@@ -207,6 +207,14 @@ export component MainWindow inherits Window {
     in-out property <[MapBox]> map_boxes;
     in-out property <[MapDot]> map_dots;
     in-out property <int> map_floor: 1;
+    in-out property <bool> map_edit: false;
+    property <string> drag_id: "";
+    property <string> drag_label: "";
+    property <float> drag_mx: 0.0;
+    property <float> drag_my: 0.0;
+    property <float> drag_mw: 0.0;
+    property <float> drag_mh: 0.0;
+    property <bool> drag_moved: false;
 
     // Выбор роликов для задания
     in-out property <[TaskPickRow]> task_pick_rows;
@@ -272,6 +280,8 @@ export component MainWindow inherits Window {
     callback cell_click(int, int);
     callback map_box_click(string);
     callback map_floor_set(int);
+    callback map_edit_toggle();
+    callback map_box_drag_end(string, float, float);
     callback task_pick_open();
     callback task_pick_close();
     callback task_pick_toggle(string);
@@ -648,6 +658,22 @@ export component MainWindow inherits Window {
                             BigBtn { label: "2 этаж"; sub: "5-й - 8-й"; kind: root.map_floor == 2 ? 0 : 1; bh: 56px; horizontal-stretch: 1; clicked => { root.map_floor_set(2); } }
                         }
                         Text { text: "Выберите этаж, затем нажмите на контейнер, чтобы открыть его схему, увидеть ролики в ячейке и отметить «Забрал»."; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                        if (root.expert) : VerticalLayout {
+                            spacing: 6px;
+                            BigBtn {
+                                label: root.map_edit ? "Редактор схемы: ВКЛ" : "Редактор схемы: ВЫКЛ";
+                                sub: root.map_edit ? "Перетаскивайте контейнеры пальцем; нажмите, чтобы выключить" : "Режим эксперта: включить перетаскивание контейнеров";
+                                kind: root.map_edit ? 0 : 1;
+                                bh: 56px;
+                                clicked => { root.map_edit_toggle(); }
+                            }
+                            if (root.map_edit) : Text {
+                                text: "Режим правки схемы: перетащите контейнер на нужное место - позиция сохранится. Нажатие на контейнер в этом режиме не открывает его.";
+                                color: #F2C14E;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+                        }
                         map_area := Rectangle {
                             width: 100%;
                             height: map_area.width * 380 / 360;
@@ -683,7 +709,42 @@ export component MainWindow inherits Window {
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }
-                                TouchArea { clicked => { root.map_box_click(b.id); } }
+                                TouchArea {
+                                    clicked => {
+                                        if (!(root.expert && root.map_edit)) {
+                                            root.map_box_click(b.id);
+                                        }
+                                    }
+                                    pointer-event(ev) => {
+                                        if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left && root.expert && root.map_edit && b.id != "W") {
+                                            root.drag_id = b.id;
+                                            root.drag_label = b.label;
+                                            root.drag_mw = b.mw;
+                                            root.drag_mh = b.mh;
+                                            root.drag_mx = b.mx;
+                                            root.drag_my = b.my;
+                                            root.drag_moved = false;
+                                        }
+                                        if (ev.kind == PointerEventKind.up && root.drag_id == b.id) {
+                                            if (root.drag_moved) {
+                                                root.map_box_drag_end(b.id, root.drag_mx, root.drag_my);
+                                            }
+                                            root.drag_id = "";
+                                            root.drag_moved = false;
+                                        }
+                                        if (ev.kind == PointerEventKind.cancel && root.drag_id == b.id) {
+                                            root.drag_id = "";
+                                            root.drag_moved = false;
+                                        }
+                                    }
+                                    moved => {
+                                        if (root.drag_id == b.id) {
+                                            root.drag_mx = max(0.0, min(1.0 - b.mw, b.mx + (self.mouse-x - self.pressed-x) / map_area.width));
+                                            root.drag_my = max(0.0, min(1.0 - b.mh, b.my + (self.mouse-y - self.pressed-y) / map_area.height));
+                                            root.drag_moved = true;
+                                        }
+                                    }
+                                }
                             }
                             for d in root.map_dots : Rectangle {
                                 x: map_area.width * d.mx - 2px;
@@ -692,6 +753,26 @@ export component MainWindow inherits Window {
                                 height: 4px;
                                 background: #FFFFFF;
                                 border-radius: 2px;
+                            }
+                            if (root.drag_id != "") : Rectangle {
+                                x: map_area.width * root.drag_mx;
+                                y: map_area.height * root.drag_my;
+                                width: map_area.width * root.drag_mw;
+                                height: map_area.height * root.drag_mh;
+                                background: #F2C14E;
+                                border-radius: 6px;
+                                border-width: 3px;
+                                border-color: #FFFFFF;
+                                opacity: 0.9;
+                                Text {
+                                    text: root.drag_label;
+                                    color: #0F2235;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
                             }
                         }
                         Text { text: root.map_note; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }

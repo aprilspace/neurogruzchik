@@ -41,6 +41,8 @@ struct AppState {
     browse_section: u32,
     browse_level: u8,
     map_floor: i32,
+    map_edit: bool,
+    map_lock: Option<MapView>,
     task_pick_filter: String,
     undos: HashMap<String, TakeUndo>,
 }
@@ -74,6 +76,8 @@ impl AppState {
             browse_section: 1,
             browse_level: 1,
             map_floor: 1,
+            map_edit: false,
+            map_lock: None,
             task_pick_filter: String::new(),
             undos: HashMap::new(),
         }
@@ -121,6 +125,70 @@ fn parse_len(s: &str) -> f64 {
 
 fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
+}
+
+/// Преобразование логических координат схемы в доли карты и обратно.
+#[derive(Clone, Copy)]
+struct MapView {
+    minx: f64,
+    miny: f64,
+    k: f64,
+    pad: f64,
+    vw: f64,
+    vh: f64,
+}
+
+impl MapView {
+    fn sx(&self, x: f64) -> f64 {
+        self.pad + (x - self.minx) * self.k
+    }
+    fn sy(&self, y: f64) -> f64 {
+        self.pad + (y - self.miny) * self.k
+    }
+    fn fx(&self, x: f64) -> f32 {
+        (self.sx(x) / self.vw) as f32
+    }
+    fn fy(&self, y: f64) -> f32 {
+        (self.sy(y) / self.vh) as f32
+    }
+    fn world_x(&self, mx: f64) -> f64 {
+        self.minx + (mx * self.vw - self.pad) / self.k
+    }
+    fn world_y(&self, my: f64) -> f64 {
+        self.miny + (my * self.vh - self.pad) / self.k
+    }
+}
+
+fn map_view(t: &Territory) -> MapView {
+    const VW: f64 = 360.0;
+    const VH: f64 = 380.0;
+    let mut minx = f64::INFINITY;
+    let mut maxx = f64::NEG_INFINITY;
+    let mut miny = f64::INFINITY;
+    let mut maxy = f64::NEG_INFINITY;
+    for n in &t.nodes {
+        minx = minx.min(n.x);
+        maxx = maxx.max(n.x);
+        miny = miny.min(n.y);
+        maxy = maxy.max(n.y);
+    }
+    for c in &t.containers {
+        minx = minx.min(c.x);
+        maxx = maxx.max(c.x + c.w);
+        miny = miny.min(c.y);
+        maxy = maxy.max(c.y + c.h);
+    }
+    if !minx.is_finite() {
+        minx = 0.0;
+        maxx = 200.0;
+        miny = 0.0;
+        maxy = 200.0;
+    }
+    let pad = 14.0;
+    let spanx = (maxx - minx).max(1.0);
+    let spany = (maxy - miny).max(1.0);
+    let k = ((VW - 2.0 * pad) / spanx).min((VH - 2.0 * pad) / spany);
+    MapView { minx, miny, k, pad, vw: VW, vh: VH }
 }
 
 fn fmt_time(ts: i64) -> String {
@@ -545,39 +613,20 @@ impl Controller {
         let t = &self.state.board.territory;
         let floor = self.state.map_floor.clamp(1, 2);
         ui.set_map_floor(floor);
+        ui.set_map_edit(self.state.map_edit);
         // Масштабирование схемы в логическое поле 360 x 380; в UI координаты передаются долями.
         const VW: f64 = 360.0;
         const VH: f64 = 380.0;
-        let mut minx = f64::INFINITY;
-        let mut maxx = f64::NEG_INFINITY;
-        let mut miny = f64::INFINITY;
-        let mut maxy = f64::NEG_INFINITY;
-        for n in &t.nodes {
-            minx = minx.min(n.x);
-            maxx = maxx.max(n.x);
-            miny = miny.min(n.y);
-            maxy = maxy.max(n.y);
-        }
-        for c in &t.containers {
-            minx = minx.min(c.x);
-            maxx = maxx.max(c.x + c.w);
-            miny = miny.min(c.y);
-            maxy = maxy.max(c.y + c.h);
-        }
-        if !minx.is_finite() {
-            minx = 0.0;
-            maxx = 200.0;
-            miny = 0.0;
-            maxy = 200.0;
-        }
-        let pad = 14.0;
-        let spanx = (maxx - minx).max(1.0);
-        let spany = (maxy - miny).max(1.0);
-        let k = ((VW - 2.0 * pad) / spanx).min((VH - 2.0 * pad) / spany);
-        let sx = |x: f64| -> f64 { pad + (x - minx) * k };
-        let sy = |y: f64| -> f64 { pad + (y - miny) * k };
-        let fx = |x: f64| -> f32 { (sx(x) / VW) as f32 };
-        let fy = |y: f64| -> f32 { (sy(y) / VH) as f32 };
+        let mv = if self.state.map_edit {
+            self.state.map_lock.unwrap_or_else(|| map_view(t))
+        } else {
+            map_view(t)
+        };
+        let k = mv.k;
+        let sx = |x: f64| -> f64 { mv.sx(x) };
+        let sy = |y: f64| -> f64 { mv.sy(y) };
+        let fx = |x: f64| -> f32 { mv.fx(x) };
+        let fy = |y: f64| -> f32 { mv.fy(y) };
 
         let mut lines: Vec<MapLine> = Vec::new();
         for e in &t.edges {
@@ -1107,7 +1156,7 @@ impl Controller {
         {
             let cc = c.clone();
             ui.on_nav(move |screen| {
-                let s = cc.borrow();
+                let mut s = cc.borrow_mut();
                 if s.ui.get_screen() == 12 && screen != 12 {
                     s.scanner.leave();
                 }
@@ -1117,6 +1166,11 @@ impl Controller {
                 if screen == 4 && s.state.task_id.is_empty() {
                     s.ui.set_screen(3);
                     return;
+                }
+                if screen != 6 {
+                    s.state.map_edit = false;
+                    s.state.map_lock = None;
+                    s.ui.set_map_edit(false);
                 }
                 s.ui.set_screen(screen);
                 if screen == 6 {
@@ -1134,6 +1188,10 @@ impl Controller {
             ui.on_set_mode(move |expert| {
                 let mut s = cc.borrow_mut();
                 s.state.expert = expert;
+                if !expert {
+                    s.state.map_edit = false;
+                    s.state.map_lock = None;
+                }
                 s.refresh_all();
                 s.toast(if expert {
                     "Режим эксперта включён: настройки и редактор расстояний в «Ещё»"
@@ -1516,6 +1574,58 @@ impl Controller {
                 let mut s = cc.borrow_mut();
                 s.state.map_floor = if f == 2 { 2 } else { 1 };
                 s.refresh_map();
+            });
+        }
+
+        // Карта: включение/выключение редактора схемы (только режим эксперта).
+        {
+            let cc = c.clone();
+            ui.on_map_edit_toggle(move || {
+                let mut s = cc.borrow_mut();
+                if s.state.expert {
+                    s.state.map_edit = !s.state.map_edit;
+                    let on = s.state.map_edit;
+                    // На время правки фиксируем масштаб карты, чтобы схема не «прыгала» при пересчёте границ.
+                    s.state.map_lock = if on {
+                        Some(map_view(&s.state.board.territory))
+                    } else {
+                        None
+                    };
+                    s.refresh_map();
+                    s.toast(if on {
+                        "Редактор схемы включён: перетаскивайте контейнеры"
+                    } else {
+                        "Редактор схемы выключен"
+                    });
+                } else {
+                    s.toast("Редактор схемы доступен только в режиме эксперта");
+                }
+            });
+        }
+
+        // Карта: завершение перетаскивания контейнера (доли карты -> логические координаты).
+        {
+            let cc = c.clone();
+            ui.on_map_box_drag_end(move |id, mx, my| {
+                let mut s = cc.borrow_mut();
+                if !s.state.expert || !s.state.map_edit {
+                    return;
+                }
+                let id = id.to_string();
+                let mv = s
+                    .state
+                    .map_lock
+                    .unwrap_or_else(|| map_view(&s.state.board.territory));
+                let nx = round1(mv.world_x(mx as f64));
+                let ny = round1(mv.world_y(my as f64));
+                if s.state.board.territory.set_container_position(&id, nx, ny) {
+                    s.state.persist();
+                    let name = s.state.board.territory.container_name(&id);
+                    s.refresh_map();
+                    s.toast(&format!("{}: позиция сохранена (x {}, y {})", name, nx, ny));
+                } else {
+                    s.refresh_map();
+                }
             });
         }
 
@@ -2010,4 +2120,42 @@ pub fn run_app(db_path: PathBuf) {
     let handle = controller.borrow().ui.clone();
     handle.run().expect("slint event loop");
     drop(controller);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn map_view_roundtrip_matches_container_position() {
+        let t = neurocore::seed_territory();
+        let mv = map_view(&t);
+        for c in &t.containers {
+            let mx = mv.fx(c.x) as f64;
+            let my = mv.fy(c.y) as f64;
+            assert!((mv.world_x(mx) - c.x).abs() < 0.2, "x roundtrip {}", c.id);
+            assert!((mv.world_y(my) - c.y).abs() < 0.2, "y roundtrip {}", c.id);
+        }
+        let c = t.container("К01").unwrap();
+        let mx = mv.fx(c.x) as f64;
+        let my = mv.fy(c.y) as f64;
+        assert!(mv.world_x(mx + 0.1) > c.x + 10.0);
+        assert!(mv.world_y(my + 0.1) > c.y + 10.0);
+    }
+
+    #[test]
+    fn drag_to_world_and_persist_coordinates() {
+        let mut t = neurocore::seed_territory();
+        let mv = map_view(&t);
+        let c = t.container("К01").unwrap().clone();
+        let mx = mv.fx(c.x) as f64 + 0.05;
+        let my = mv.fy(c.y) as f64 + 0.05;
+        let nx = round1(mv.world_x(mx));
+        let ny = round1(mv.world_y(my));
+        assert!(t.set_container_position("К01", nx, ny));
+        let moved = t.container("К01").unwrap();
+        assert!(moved.x > c.x && moved.y > c.y);
+        assert_eq!(moved.x, nx);
+        assert_eq!(moved.y, ny);
+    }
 }

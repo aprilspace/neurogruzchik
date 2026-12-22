@@ -286,6 +286,23 @@ impl Territory {
     pub fn container_mut(&mut self, id: &str) -> Option<&mut Container> {
         self.containers.iter_mut().find(|c| c.id == id)
     }
+    /// Перемещает контейнер на схеме (координаты в логических единицах схемы).
+    /// Возвращает true, если позиция реально изменилась.
+    pub fn set_container_position(&mut self, id: &str, x: f64, y: f64) -> bool {
+        if !x.is_finite() || !y.is_finite() {
+            return false;
+        }
+        let nx = (x.clamp(-1000.0, 1000.0) * 10.0).round() / 10.0;
+        let ny = (y.clamp(-1000.0, 1000.0) * 10.0).round() / 10.0;
+        match self.container_mut(id) {
+            Some(c) if c.x != nx || c.y != ny => {
+                c.x = nx;
+                c.y = ny;
+                true
+            }
+            _ => false,
+        }
+    }
     /// Отображаемое имя контейнера (например, «1-й», «Микро-Чашкин»); если не найден — сам id.
     pub fn container_name(&self, id: &str) -> String {
         self.container(id)
@@ -378,4 +395,34 @@ pub struct HistoryEntry {
     pub action: String,
     #[serde(default)]
     pub comment: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn move_container_position_rounds_and_rejects_invalid() {
+        let mut t = crate::territory::seed_territory();
+        let c = t.container("К01").unwrap().clone();
+        assert!(t.set_container_position("К01", 55.26, 99.94));
+        let moved = t.container("К01").unwrap();
+        assert!((moved.x - 55.3).abs() < 1e-9);
+        assert!((moved.y - 99.9).abs() < 1e-9);
+        assert!(!t.set_container_position("К01", 55.3, 99.9));
+        assert!(!t.set_container_position("К01", f64::NAN, 10.0));
+        assert!(!t.set_container_position("нет-такого", 1.0, 2.0));
+        // Отмена перемещения возвращает исходную позицию.
+        assert!(t.set_container_position("К01", c.x, c.y));
+        assert_eq!(t.container("К01").unwrap().x, c.x);
+    }
+
+    #[test]
+    fn move_container_clamps_extreme_coordinates() {
+        let mut t = crate::territory::seed_territory();
+        assert!(t.set_container_position("К10", 99999.0, -99999.0));
+        let c = t.container("К10").unwrap();
+        assert_eq!(c.x, 1000.0);
+        assert_eq!(c.y, -1000.0);
+    }
 }
