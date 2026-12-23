@@ -7,19 +7,27 @@ use std::path::Path;
 
 pub struct Storage {
     conn: Connection,
+    /// true, если при загрузке схема была приведена к новой стандартной версии.
+    pub schema_migrated: bool,
 }
 
 impl Storage {
     pub fn open<P: AsRef<Path>>(path: P) -> rusqlite::Result<Storage> {
         let conn = Connection::open(path)?;
-        let s = Storage { conn };
+        let s = Storage {
+            conn,
+            schema_migrated: false,
+        };
         s.init()?;
         Ok(s)
     }
 
     pub fn open_in_memory() -> rusqlite::Result<Storage> {
         let conn = Connection::open_in_memory()?;
-        let s = Storage { conn };
+        let s = Storage {
+            conn,
+            schema_migrated: false,
+        };
         s.init()?;
         Ok(s)
     }
@@ -87,6 +95,20 @@ impl Storage {
             }
         };
         let migrated = crate::territory::migrate_legacy_names(&mut territory);
+        // Миграция стандартной схемы: ряд контейнеров 1–4 вплотную, 5–8 над ними.
+        // Если пользователь ничего своего не вводил (старая стандартная схема) —
+        // заменяем целиком; иначе оставляем геометрию и только подтягиваем входы.
+        let mut schema_changed = false;
+        if territory.schema_version < crate::territory::SCHEMA_VERSION {
+            if territory.is_legacy_default() {
+                territory = crate::territory::seed_territory();
+                schema_changed = true;
+            } else {
+                territory.schema_version = crate::territory::SCHEMA_VERSION;
+                territory.sync_all_entrances();
+                schema_changed = true;
+            }
+        }
         let mut rolls: Vec<Roll> = self.load_all("rolls");
         let tasks: Vec<Task> = self.load_all("tasks");
         let history: Vec<HistoryEntry> = self.load_all("history");
@@ -120,6 +142,10 @@ impl Storage {
             let _ = self.set_meta("seeded", "1");
             let _ = self.save_board(&board);
         } else if migrated {
+            let _ = self.save_board(&board);
+        }
+        if schema_changed {
+            self.schema_migrated = true;
             let _ = self.save_board(&board);
         }
         board

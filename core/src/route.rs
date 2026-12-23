@@ -236,6 +236,10 @@ pub struct Route {
     pub unreachable: Vec<String>,
     pub containers: Vec<String>,
     pub total_rolls: usize,
+    /// Узлы графа в порядке обхода: склад → остановки → склад.
+    /// Нужен для отрисовки пути и анимации движения по карте.
+    #[serde(default)]
+    pub map_path: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -372,6 +376,7 @@ pub fn build_route(t: &Territory, rolls: &[(String, Location)]) -> Route {
                 unreachable: rolls.iter().map(|(r, _)| r.clone()).collect(),
                 containers: Vec::new(),
                 total_rolls: rolls.len(),
+                map_path: Vec::new(),
             };
         }
     };
@@ -410,6 +415,7 @@ pub fn build_route(t: &Territory, rolls: &[(String, Location)]) -> Route {
             unreachable,
             containers: Vec::new(),
             total_rolls: rolls.len(),
+            map_path: Vec::new(),
         };
     }
 
@@ -537,6 +543,22 @@ pub fn build_route(t: &Territory, rolls: &[(String, Location)]) -> Route {
     total_cost += ret_cost;
     outside_m += ret_m;
 
+    // Полный путь по узлам для карты и анимации.
+    let mut map_path: Vec<String> = Vec::new();
+    if let Some(&first) = order.first() {
+        map_path.extend(wh_paths[first].iter().cloned());
+        let mut prev = first;
+        for &i in order.iter().skip(1) {
+            for n in paths[prev][i].iter().skip(1) {
+                map_path.push(n.clone());
+            }
+            prev = i;
+        }
+        for n in ret_path.iter().skip(1) {
+            map_path.push(n.clone());
+        }
+    }
+
     let all_climbs = climbs + ret_climbs;
     let all_descents = descents + ret_descents;
     let inside_ascents: u32 = points.iter().map(|p| p.inside_climbs).sum();
@@ -562,6 +584,7 @@ pub fn build_route(t: &Territory, rolls: &[(String, Location)]) -> Route {
         unreachable,
         containers: order.iter().map(|&i| points[i].container_id.clone()).collect(),
         total_rolls: rolls.len(),
+        map_path,
     }
 }
 
@@ -783,9 +806,9 @@ mod tests {
         assert!((r.stops[0].inside_m - 14.0).abs() < 0.01, "inside_m={}", r.stops[0].inside_m);
         assert_eq!(r.stops[0].inside_climbs, 0);
         assert_eq!(r.climbs, 0);
-        // Только один вход: путь от здания до E1 и обратно = 2*(45+20) = 130 м.
-        assert!((r.outside_m - 130.0).abs() < 0.1, "outside_m={}", r.outside_m);
-        assert_eq!(r.return_m, 65.0);
+        // Только один вход: путь от здания до E1 и обратно = 2*(45+22) = 134 м.
+        assert!((r.outside_m - 134.0).abs() < 0.1, "outside_m={}", r.outside_m);
+        assert_eq!(r.return_m, 67.0);
     }
 
     #[test]

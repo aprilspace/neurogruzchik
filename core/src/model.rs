@@ -277,6 +277,13 @@ pub struct Territory {
     pub approx: bool,
     #[serde(default)]
     pub note: String,
+    /// Версия стандартной схемы, по которой создана/мигрирована территория.
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
+}
+
+fn default_schema_version() -> u32 {
+    1
 }
 
 impl Territory {
@@ -287,6 +294,8 @@ impl Territory {
         self.containers.iter_mut().find(|c| c.id == id)
     }
     /// Перемещает контейнер на схеме (координаты в логических единицах схемы).
+    /// Точка входа контейнера едет вместе с ним — маршрут остаётся привязанным
+    /// к контейнеру, а не к старым координатам узла.
     /// Возвращает true, если позиция реально изменилась.
     pub fn set_container_position(&mut self, id: &str, x: f64, y: f64) -> bool {
         if !x.is_finite() || !y.is_finite() {
@@ -294,14 +303,18 @@ impl Territory {
         }
         let nx = (x.clamp(-1000.0, 1000.0) * 10.0).round() / 10.0;
         let ny = (y.clamp(-1000.0, 1000.0) * 10.0).round() / 10.0;
-        match self.container_mut(id) {
+        let moved = match self.container_mut(id) {
             Some(c) if c.x != nx || c.y != ny => {
                 c.x = nx;
                 c.y = ny;
                 true
             }
             _ => false,
+        };
+        if moved {
+            self.sync_entrance(id);
         }
+        moved
     }
     /// Отображаемое имя контейнера (например, «1-й», «Микро-Чашкин»); если не найден — сам id.
     pub fn container_name(&self, id: &str) -> String {

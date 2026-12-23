@@ -1,13 +1,27 @@
-//! Примерная схема территории склада.
+//! Схема территории склада.
 //!
-//! ВАЖНО: координаты и расстояния — условные, для наглядности, не соответствуют реальному
-//! масштабу. Пользователь редактирует расстояния рёбер и расположение объектов в редакторе карты.
+//! Схема по умолчанию повторяет реальную площадку: четыре нижних контейнера (1-й — 4-й)
+//! стоят вплотную в один ряд, над ними на втором этаже — контейнеры 5-й — 8-й.
+//! Контейнеры развёрнуты так, что узкий торец с входом обращён к складу, а вытянутая
+//! сторона уходит от склада. Более далёкие объекты (Микро-Чашкин, Чашкин) — за рядом
+//! и в отдалении.
 //!
-//! Состав схемы: здание склада, 4 нижних обычных контейнера, 4 верхних контейнера над ними,
-//! лестница к верхнему уровню, 1 маленький контейнер за основной группой, 1 отдельный контейнер
-//! в отдалении. Итого 10 контейнеров.
+//! Расстояния в рёбрах — условные метры: их настраивает пользователь
+//! (экран «Расстояния» или расширенный редактор проходов).
 
 use crate::model::*;
+
+/// Версия схемы по умолчанию. Поднимается при изменении стандартной геометрии —
+/// по ней `storage::load_board` решает, нужна ли миграция сохранённой территории.
+pub const SCHEMA_VERSION: u32 = 2;
+
+/// Размеры контейнера: узкий торец (вход) к складу, вытянутая сторона от склада.
+const BOX_W: f64 = 20.0;
+const BOX_H: f64 = 36.0;
+/// Верхняя граница ряда нижних контейнеров; входы — на нижней грани (ближе к складу).
+const ROW_TOP: f64 = 70.0;
+const ROW_STEP: f64 = 20.0;
+const ROW_LEFT: f64 = 20.0;
 
 fn node(id: &str, label: &str, kind: NodeKind, x: f64, y: f64) -> MapNode {
     MapNode {
@@ -30,7 +44,7 @@ fn edge(id: &str, a: &str, b: &str, d: f64, label: &str) -> MapEdge {
     }
 }
 
-fn regular(id: &str, name: &str, level: u8, entrance: &str, sections: u32, x: f64, y: f64) -> Container {
+fn regular(id: &str, name: &str, level: u8, entrance: &str, sections: u32, x: f64) -> Container {
     Container {
         id: id.to_string(),
         name: name.to_string(),
@@ -41,71 +55,90 @@ fn regular(id: &str, name: &str, level: u8, entrance: &str, sections: u32, x: f6
         first_section_m: 1.0,
         section_step_m: 1.5,
         x,
-        y,
-        w: 36.0,
-        h: 20.0,
+        y: ROW_TOP,
+        w: BOX_W,
+        h: BOX_H,
         note: String::new(),
     }
 }
 
-/// Примерная схема. Масштаб и расстояния УСЛОВНЫ — их нужно настроить под реальную площадку.
+/// Координата входа по умолчанию: центр нижней (обращённой к складу) грани.
+fn entrance_x(x: f64) -> f64 {
+    x + BOX_W / 2.0
+}
+
+fn entrance_y() -> f64 {
+    ROW_TOP + BOX_H
+}
+
+/// Схема по умолчанию: ряд 1–4 вплотную, 5–8 над ними, входы к складу.
 pub fn seed_territory() -> Territory {
-    // Верхние контейнеры К05..К08 стоят над нижними К01..К04 (та же площадка, уровень 2).
-    // Входы верхних контейнеров доступны только по лестнице: узел ST (верх лестницы)
-    // соединяет входы верхних контейнеров; нижние входы и здание — на земле.
+    let row_y = entrance_y();
+    let x1 = ROW_LEFT;
+    let x2 = ROW_LEFT + ROW_STEP;
+    let x3 = ROW_LEFT + 2.0 * ROW_STEP;
+    let x4 = ROW_LEFT + 3.0 * ROW_STEP;
+    let right_end = x4 + BOX_W;
+
     let nodes = vec![
-        node("W", "Здание склада", NodeKind::Warehouse, 50.0, 150.0),
-        node("E1", "Вход 1-й (низ)", NodeKind::Entrance, 30.0, 110.0),
-        node("E2", "Вход 2-й (низ)", NodeKind::Entrance, 70.0, 110.0),
-        node("E3", "Вход 3-й (низ)", NodeKind::Entrance, 30.0, 70.0),
-        node("E4", "Вход 4-й (низ)", NodeKind::Entrance, 70.0, 70.0),
-        node("E5", "Вход 5-й (верх)", NodeKind::Entrance, 30.0, 110.0),
-        node("E6", "Вход 6-й (верх)", NodeKind::Entrance, 70.0, 110.0),
-        node("E7", "Вход 7-й (верх)", NodeKind::Entrance, 30.0, 70.0),
-        node("E8", "Вход 8-й (верх)", NodeKind::Entrance, 70.0, 70.0),
-        node("E9", "Вход в Микро-Чашкин", NodeKind::Entrance, 50.0, 40.0),
-        node("E10", "Вход в Чашкин", NodeKind::Entrance, 150.0, 20.0),
-        node("SB", "Лестница — низ", NodeKind::StairsBottom, 12.0, 90.0),
-        node("ST", "Лестница — верх", NodeKind::StairsTop, 12.0, 90.0),
-        node("J1", "Развилка у главной группы", NodeKind::Junction, 50.0, 110.0),
-        node("J2", "Поворот к маленькому контейнеру", NodeKind::Junction, 50.0, 65.0),
+        node("W", "Здание склада", NodeKind::Warehouse, 60.0, 165.0),
+        node("J1", "Развилка перед рядом", NodeKind::Junction, 60.0, 130.0),
+        // Входы нижних контейнеров — на нижней грани, обращённой к складу.
+        node("E1", "Вход 1-го (низ)", NodeKind::Entrance, entrance_x(x1), row_y),
+        node("E2", "Вход 2-го (низ)", NodeKind::Entrance, entrance_x(x2), row_y),
+        node("E3", "Вход 3-го (низ)", NodeKind::Entrance, entrance_x(x3), row_y),
+        node("E4", "Вход 4-го (низ)", NodeKind::Entrance, entrance_x(x4), row_y),
+        // Входы верхних контейнеров — там же, но доступны только по лестнице.
+        node("E5", "Вход 5-го (верх)", NodeKind::Entrance, entrance_x(x1), row_y),
+        node("E6", "Вход 6-го (верх)", NodeKind::Entrance, entrance_x(x2), row_y),
+        node("E7", "Вход 7-го (верх)", NodeKind::Entrance, entrance_x(x3), row_y),
+        node("E8", "Вход 8-го (верх)", NodeKind::Entrance, entrance_x(x4), row_y),
+        node("E9", "Вход в Микро-Чашкин", NodeKind::Entrance, 60.0, 34.0),
+        node("E10", "Вход в Чашкин", NodeKind::Entrance, 182.0, 34.0),
+        // Проходы вокруг ряда: между контейнерами проходов нет, обход только по торцам.
+        node("JL", "Обход слева", NodeKind::Junction, ROW_LEFT - 10.0, 88.0),
+        node("JR", "Обход справа", NodeKind::Junction, right_end + 10.0, 88.0),
+        node("JB", "Задний проход", NodeKind::Junction, 60.0, 50.0),
+        node("J2", "Поворот к Чашкину", NodeKind::Junction, right_end + 30.0, 50.0),
+        node("SB", "Лестница — низ", NodeKind::StairsBottom, ROW_LEFT - 10.0, 145.0),
+        node("ST", "Лестница — верх", NodeKind::StairsTop, ROW_LEFT - 10.0, 145.0),
     ];
 
     let edges = vec![
-        // Земля: здание -> развилка -> входы нижних контейнеров.
-        edge("e1", "W", "J1", 45.0, "Здание — главная развилка"),
-        edge("e21", "W", "J2", 60.0, "Здание — боковая дорожка"),
-        edge("e2", "J1", "E1", 20.0, "К 1-й"),
-        edge("e3", "J1", "E2", 20.0, "К 2-й"),
-        edge("e4", "E1", "E3", 40.0, "Вдоль нижнего ряда"),
-        edge("e5", "E2", "E4", 40.0, "Вдоль нижнего ряда"),
-        edge("e6", "E3", "E4", 40.0, "Торцевой проход"),
-        edge("e7", "J1", "J2", 45.0, "К маленькому контейнеру"),
-        edge("e8", "J2", "E9", 25.0, "К Микро-Чашкину"),
-        edge("e9", "J2", "E4", 22.0, "От развилки к 4-й"),
-        // Лестница: низ соединён с землёй у здания, верх — с входами верхних контейнеров.
-        edge("e10", "W", "SB", 25.0, "Здание — лестница (низ)"),
-        edge("e11", "SB", "ST", 6.0, "Подъём по лестнице"),
-        edge("e12", "ST", "E5", 20.0, "Верх — 5-й"),
-        edge("e13", "ST", "E7", 20.0, "Верх — 7-й"),
-        edge("e14", "E5", "E6", 40.0, "Верхний ряд"),
-        edge("e15", "E7", "E8", 40.0, "Верхний ряд"),
-        edge("e16", "E6", "E8", 40.0, "Верхний торцевой проход"),
-        edge("e17", "E5", "E7", 40.0, "Верхний ряд (бок)"),
-        // Отдельный контейнер.
-        edge("e19", "J2", "E10", 110.0, "Дальняя дорожка"),
-        edge("e20", "E10", "E9", 95.0, "Обратная дорожка"),
+        // Земля: склад -> развилка -> входы нижнего ряда (ряд вплотную).
+        edge("e1", "W", "J1", 45.0, "Здание — развилка перед рядом"),
+        edge("e2", "J1", "E1", 22.0, "К 1-му"),
+        edge("e3", "E1", "E2", 2.0, "Вдоль ряда: 1–2"),
+        edge("e4", "E2", "E3", 2.0, "Вдоль ряда: 2–3"),
+        edge("e5", "E3", "E4", 2.0, "Вдоль ряда: 3–4"),
+        // Обход ряда по торцам (между контейнерами проходов нет).
+        edge("e6", "J1", "JL", 26.0, "Обход слева"),
+        edge("e7", "JL", "JB", 45.0, "Задний проход (слева)"),
+        edge("e8", "JB", "E9", 12.0, "К Микро-Чашкину"),
+        edge("e9", "J1", "JR", 26.0, "Обход справа"),
+        edge("e10", "JR", "J2", 20.0, "За рядом справа"),
+        edge("e11", "J2", "E10", 65.0, "К Чашкину"),
+        edge("e12", "J2", "JB", 40.0, "Задний проход (справа)"),
+        // Лестница на второй этаж.
+        edge("e19", "W", "JR", 58.0, "Здание — правый обход"),
+        edge("e13", "W", "SB", 28.0, "Здание — лестница (низ)"),
+        edge("e14", "SB", "ST", 6.0, "Лестница 1 → 2 этаж"),
+        // Верхний этаж: от верха лестницы к входам верхних контейнеров.
+        edge("e15", "ST", "E5", 24.0, "Верх — к 5-му"),
+        edge("e16", "E5", "E6", 2.0, "Верхний ряд: 5–6"),
+        edge("e17", "E6", "E7", 2.0, "Верхний ряд: 6–7"),
+        edge("e18", "E7", "E8", 2.0, "Верхний ряд: 7–8"),
     ];
 
     let containers = vec![
-        regular("К01", "1-й", 1, "E1", 10, 20.0, 100.0),
-        regular("К02", "2-й", 1, "E2", 10, 80.0, 100.0),
-        regular("К03", "3-й", 1, "E3", 10, 20.0, 60.0),
-        regular("К04", "4-й", 1, "E4", 10, 80.0, 60.0),
-        regular("К05", "5-й", 2, "E5", 10, 20.0, 100.0),
-        regular("К06", "6-й", 2, "E6", 10, 80.0, 100.0),
-        regular("К07", "7-й", 2, "E7", 10, 20.0, 60.0),
-        regular("К08", "8-й", 2, "E8", 10, 80.0, 60.0),
+        regular("К01", "1-й", 1, "E1", 10, x1),
+        regular("К02", "2-й", 1, "E2", 10, x2),
+        regular("К03", "3-й", 1, "E3", 10, x3),
+        regular("К04", "4-й", 1, "E4", 10, x4),
+        regular("К05", "5-й", 2, "E5", 10, x1),
+        regular("К06", "6-й", 2, "E6", 10, x2),
+        regular("К07", "7-й", 2, "E7", 10, x3),
+        regular("К08", "8-й", 2, "E8", 10, x4),
         Container {
             id: "К09".to_string(),
             name: "Микро-Чашкин".to_string(),
@@ -115,10 +148,10 @@ pub fn seed_territory() -> Territory {
             sections: 0,
             first_section_m: 0.0,
             section_step_m: 0.0,
-            x: 40.0,
-            y: 25.0,
+            x: 47.0,
+            y: 16.0,
             w: 26.0,
-            h: 16.0,
+            h: 18.0,
             note: "Стеллажей нет: ролики лежат общей кучей на полу".to_string(),
         },
         Container {
@@ -130,8 +163,8 @@ pub fn seed_territory() -> Territory {
             sections: 10,
             first_section_m: 1.0,
             section_step_m: 1.5,
-            x: 145.0,
-            y: 8.0,
+            x: 164.0,
+            y: 14.0,
             w: 36.0,
             h: 20.0,
             note: "Стоит отдельно, в отдалении от основной группы".to_string(),
@@ -144,9 +177,11 @@ pub fn seed_territory() -> Territory {
         containers,
         settings: Settings::default(),
         approx: true,
-        note: "Примерная схема. Расстояния и расположение объектов УСЛОВНЫ и не соответствуют \
-               реальному масштабу — настройте их в редакторе карты."
+        note: "Схема по умолчанию: контейнеры 1–4 вплотную в ряд, 5–8 над ними на втором \
+               этаже, входы обращены к складу. Расстояния УСЛОВНЫ — задайте реальные \
+               в разделе «Расстояния»."
             .to_string(),
+        schema_version: SCHEMA_VERSION,
     }
 }
 
@@ -176,10 +211,6 @@ pub fn migrate_legacy_names(t: &mut Territory) -> bool {
                 changed = true;
             }
         }
-        if c.note.contains("ролик") {
-            c.note = c.note.replace("ролики", "ролики").replace("роликов", "роликов");
-            changed = true;
-        }
     }
     for n in t.nodes.iter_mut() {
         for (id, name) in CONTAINER_NAME_BY_ID.iter() {
@@ -198,4 +229,330 @@ pub fn migrate_legacy_names(t: &mut Territory) -> bool {
         }
     }
     changed
+}
+
+impl Territory {
+    fn node_mut(&mut self, id: &str) -> Option<&mut MapNode> {
+        self.nodes.iter_mut().find(|n| n.id == id)
+    }
+
+    /// Ставит узел входа контейнера на середину грани, ближайшей к складу:
+    /// вход всегда обращён к складу, даже если контейнер перетащили.
+    pub fn sync_entrance(&mut self, id: &str) -> bool {
+        let (entrance_id, x, y, w, h) = match self.container(id) {
+            Some(c) if !c.entrance_node.is_empty() => (c.entrance_node.clone(), c.x, c.y, c.w, c.h),
+            _ => return false,
+        };
+        let (wx, wy) = match self.warehouse_node() {
+            Some(w) => (w.x, w.y),
+            None => (x + w / 2.0, y + h + 1.0),
+        };
+        let cx = x + w / 2.0;
+        let cy = y + h / 2.0;
+        let dx = wx - cx;
+        let dy = wy - cy;
+        let (nx, ny) = if dy.abs() >= dx.abs() {
+            if dy >= 0.0 {
+                (cx, y + h)
+            } else {
+                (cx, y)
+            }
+        } else if dx >= 0.0 {
+            (x + w, cy)
+        } else {
+            (x, cy)
+        };
+        match self.node_mut(&entrance_id) {
+            Some(n) if (n.x - nx).abs() > 1e-9 || (n.y - ny).abs() > 1e-9 => {
+                n.x = nx;
+                n.y = ny;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn sync_all_entrances(&mut self) -> bool {
+        let ids: Vec<String> = self.containers.iter().map(|c| c.id.clone()).collect();
+        let mut changed = false;
+        for id in ids {
+            changed |= self.sync_entrance(&id);
+        }
+        changed
+    }
+
+    /// Кратчайший путь (по метрам рёбер, закрытые проходы пропускаются) между узлами.
+    fn shortest(&self, from: &str, to: &str) -> Option<(f64, Vec<String>)> {
+        use std::collections::{HashMap, HashSet};
+        let mut dist: HashMap<&str, f64> = HashMap::new();
+        let mut prev: HashMap<&str, &str> = HashMap::new();
+        let mut done: HashSet<&str> = HashSet::new();
+        for n in &self.nodes {
+            dist.insert(n.id.as_str(), f64::INFINITY);
+        }
+        if !dist.contains_key(from) {
+            return None;
+        }
+        dist.insert(from, 0.0);
+        loop {
+            let mut best: Option<(&str, f64)> = None;
+            for (id, d) in dist.iter() {
+                if done.contains(*id) || !d.is_finite() {
+                    continue;
+                }
+                if best.map(|(_, bd)| *d < bd).unwrap_or(true) {
+                    best = Some((id, *d));
+                }
+            }
+            let (cur, cur_d) = best?;
+            if cur == to {
+                let mut path = vec![cur.to_string()];
+                let mut k = cur;
+                while let Some(p) = prev.get(k) {
+                    path.push(p.to_string());
+                    k = p;
+                }
+                path.reverse();
+                return Some((cur_d, path));
+            }
+            done.insert(cur);
+            for e in self.edges.iter().filter(|e| !e.closed) {
+                let (a, b) = if e.a == cur {
+                    (e.a.as_str(), e.b.as_str())
+                } else if e.b == cur {
+                    (e.b.as_str(), e.a.as_str())
+                } else {
+                    continue;
+                };
+                if done.contains(b) || !dist.contains_key(b) {
+                    continue;
+                }
+                let nd = cur_d + e.distance_m.max(0.0);
+                if nd < *dist.get(b).unwrap_or(&f64::INFINITY) {
+                    dist.insert(b, nd);
+                    prev.insert(b, a);
+                }
+            }
+        }
+    }
+
+    /// Текущее расстояние от склада до входа контейнера по проходам, м.
+    pub fn warehouse_distance_m(&self, container_id: &str) -> Option<f64> {
+        let c = self.container(container_id)?;
+        self.shortest("W", &c.entrance_node).map(|(d, _)| d)
+    }
+
+    /// Задаёт расстояние «склад → контейнер»: масштабирует рёбра кратчайшего пути,
+    /// поэтому значения остаются согласованными с соседними контейнерами.
+    pub fn set_warehouse_distance_m(&mut self, container_id: &str, meters: f64) -> bool {
+        if !meters.is_finite() || meters <= 0.0 {
+            return false;
+        }
+        let target = (meters * 10.0).round() / 10.0;
+        let entrance = match self.container(container_id) {
+            Some(c) => c.entrance_node.clone(),
+            None => return false,
+        };
+        let (current, path) = match self.shortest("W", &entrance) {
+            Some(v) => v,
+            None => return false,
+        };
+        if current <= 0.0 || path.len() < 2 {
+            return false;
+        }
+        let k = target / current;
+        let mut changed = false;
+        for pair in path.windows(2) {
+            let (a, b) = (pair[0].clone(), pair[1].clone());
+            for e in self.edges.iter_mut() {
+                if (e.a == a && e.b == b) || (e.a == b && e.b == a) {
+                    let nd = ((e.distance_m * k) * 10.0).round() / 10.0;
+                    if (e.distance_m - nd).abs() > 1e-9 {
+                        e.distance_m = nd.max(0.0);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    fn is_stairs_edge(&self, e: &MapEdge) -> bool {
+        let a = self.nodes.iter().find(|n| n.id == e.a).map(|n| n.kind);
+        let b = self.nodes.iter().find(|n| n.id == e.b).map(|n| n.kind);
+        matches!(
+            (a, b),
+            (Some(NodeKind::StairsBottom), Some(NodeKind::StairsTop))
+                | (Some(NodeKind::StairsTop), Some(NodeKind::StairsBottom))
+        )
+    }
+
+    /// Расстояние лестницы с первого на второй этаж, м.
+    pub fn stairs_m(&self) -> Option<f64> {
+        self.edges
+            .iter()
+            .find(|e| self.is_stairs_edge(e))
+            .map(|e| e.distance_m)
+    }
+
+    /// Задаёт расстояние лестницы 1 → 2 этаж, м.
+    pub fn set_stairs_m(&mut self, meters: f64) -> bool {
+        if !meters.is_finite() || meters <= 0.0 {
+            return false;
+        }
+        let v = (meters * 10.0).round() / 10.0;
+        let edge_id = match self
+            .edges
+            .iter()
+            .find(|e| self.is_stairs_edge(e))
+            .map(|e| e.id.clone())
+        {
+            Some(id) => id,
+            None => return false,
+        };
+        match self.edges.iter_mut().find(|e| e.id == edge_id) {
+            Some(e) if (e.distance_m - v).abs() > 1e-9 => {
+                e.distance_m = v;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Похожа ли сохранённая схема на старую стандартную (сетка 2×2, горизонтальные
+    /// контейнеры 36×20 и стандартные расстояния)? Если да — её можно безопасно
+    /// заменить новой схемой по умолчанию: пользователь ничего своего не вводил.
+    pub fn is_legacy_default(&self) -> bool {
+        let legacy_sizes = [
+            ("К01", 20.0, 100.0),
+            ("К02", 80.0, 100.0),
+            ("К03", 20.0, 60.0),
+            ("К04", 80.0, 60.0),
+        ];
+        let mut matched = 0;
+        for (id, x, y) in legacy_sizes.iter() {
+            if let Some(c) = self.container(id) {
+                let same_box = (c.w - 36.0).abs() < 0.01 && (c.h - 20.0).abs() < 0.01;
+                let near = (c.x - x).abs() < 30.0 && (c.y - y).abs() < 30.0;
+                if same_box && near {
+                    matched += 1;
+                }
+            }
+        }
+        if matched < 4 {
+            return false;
+        }
+        // Расстояния: пользователь их не вводил, если они совпадают со старыми значениями.
+        let legacy = [45.0, 20.0, 40.0, 40.0, 45.0, 25.0, 6.0, 20.0, 110.0, 95.0];
+        let mut hits = 0;
+        for e in &self.edges {
+            if legacy.iter().any(|d| (e.distance_m - d).abs() < 0.05) {
+                hits += 1;
+            }
+        }
+        hits * 2 >= self.edges.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lower_of(upper: &str) -> String {
+        let n: u8 = upper.trim_start_matches('К').parse().unwrap();
+        format!("К0{}", n - 4)
+    }
+
+    #[test]
+    fn seed_row_is_flush_and_rotated() {
+        let t = seed_territory();
+        let mut spans: Vec<(f64, f64)> = Vec::new();
+        for id in ["К01", "К02", "К03", "К04"] {
+            let c = t.container(id).expect("container");
+            assert_eq!(c.w, 20.0, "{}: узкий торец к складу", id);
+            assert_eq!(c.h, 36.0, "{}: вытянутая сторона от склада", id);
+            assert_eq!(c.y, ROW_TOP, "{}: общий верхний край", id);
+            spans.push((c.x, c.x + c.w));
+        }
+        spans.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        for w in spans.windows(2) {
+            assert!((w[0].1 - w[1].0).abs() < 1e-9, "ряд должен быть вплотную");
+        }
+        for id in ["К05", "К06", "К07", "К08"] {
+            let up = t.container(id).expect("container");
+            let low = t.container(&lower_of(id)).expect("lower");
+            assert_eq!(up.level, 2);
+            assert_eq!((up.x, up.y), (low.x, low.y), "{id} стоит над нижним");
+        }
+    }
+
+    #[test]
+    fn entrances_face_warehouse() {
+        let t = seed_territory();
+        for id in ["К01", "К02", "К03", "К04", "К05", "К06", "К07", "К08"] {
+            let c = t.container(id).unwrap();
+            let e = t.nodes.iter().find(|n| n.id == c.entrance_node).unwrap();
+            assert!((e.y - (c.y + c.h)).abs() < 1e-9, "{}: вход на грани к складу", id);
+            assert!((e.x - (c.x + c.w / 2.0)).abs() < 1e-9, "{}: вход по центру торца", id);
+        }
+    }
+
+    #[test]
+    fn entrance_follows_container() {
+        let mut t = seed_territory();
+        // set_container_position сам переставляет вход вместе с контейнером.
+        assert!(t.set_container_position("К02", 70.0, 40.0));
+        let c = t.container("К02").unwrap().clone();
+        let e = t.nodes.iter().find(|n| n.id == "E2").unwrap().clone();
+        assert!((e.x - (c.x + c.w / 2.0)).abs() < 1e-9);
+        assert!((e.y - (c.y + c.h)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn warehouse_distance_scales_edges() {
+        let mut t = seed_territory();
+        let before = t.warehouse_distance_m("К01").unwrap();
+        assert!((before - 67.0).abs() < 0.01, "45 + 22 = 67, получено {before}");
+        assert!(t.set_warehouse_distance_m("К01", 30.0));
+        let after = t.warehouse_distance_m("К01").unwrap();
+        assert!((after - 30.0).abs() < 0.05, "получено {after}");
+        let k02 = t.warehouse_distance_m("К02").unwrap();
+        assert!(k02 > after, "2-й дальше 1-го: {k02} vs {after}");
+    }
+
+    #[test]
+    fn stairs_distance_is_editable() {
+        let mut t = seed_territory();
+        assert_eq!(t.stairs_m(), Some(6.0));
+        assert!(t.set_stairs_m(14.0));
+        assert_eq!(t.stairs_m(), Some(14.0));
+        assert!(!t.set_stairs_m(-1.0));
+    }
+
+    #[test]
+    fn legacy_default_detected() {
+        let mut old = seed_territory();
+        let legacy = [
+            ("К01", 20.0, 100.0),
+            ("К02", 80.0, 100.0),
+            ("К03", 20.0, 60.0),
+            ("К04", 80.0, 60.0),
+        ];
+        for c in old.containers.iter_mut() {
+            c.w = 36.0;
+            c.h = 20.0;
+        }
+        for (id, x, y) in legacy {
+            let c = old.container_mut(id).unwrap();
+            c.x = x;
+            c.y = y;
+        }
+        // Старые расстояния: пользователь их не менял.
+        let legacy_dist = [45.0, 20.0, 40.0, 40.0, 45.0, 25.0, 6.0, 20.0, 110.0, 95.0];
+        for (i, e) in old.edges.iter_mut().enumerate() {
+            e.distance_m = legacy_dist[i % legacy_dist.len()];
+        }
+        assert!(old.is_legacy_default());
+        assert!(!seed_territory().is_legacy_default(), "новая схема не старая");
+    }
 }
