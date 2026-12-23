@@ -27,6 +27,11 @@
   приоритетно вместо API-вызовов; remote `origin` настроен на публичный репозиторий).
 - Исходники и документация публикуются в GitHub (`aprilspace/neurogruzchik`, ветка `main`),
   при необходимости — через REST API (`GITHUB_TOKEN`).
+- Токен интеграции OpenHands даёт **только чтение** (clone, релизы, логи CI).
+  Запись (push, ветки, релизы) требует PAT с правом Contents: write из секрета
+  окружения; глобальный `credential.helper` OpenHands перекрывает его, поэтому
+  push выполняется так: `git -c credential.helper= -c credential.helper='!f() { echo
+  "username=aprilspace"; echo "password=$<СЕКРЕТ>"; }; f' push origin main`.
 - Сборка APK — только в GitHub Actions (`ubuntu-latest`, NDK r30, JDK 17, cargo-apk2).
 - Локальный `cargo check`/`cargo test` возможен только если в окружении есть
   переносимый Rust (в прошлом использовались `C:\Apps\w64devkit\bin`, `~/.cargo/bin`,
