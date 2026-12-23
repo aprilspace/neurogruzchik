@@ -890,6 +890,38 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn map_path_starts_at_warehouse_and_returns() {
+        let t = seed_territory();
+        let r = build_route(&t, &[roll("A", "К01", StorageKind::Rack, 1, 1, "")]);
+        assert!(r.map_path.len() >= 3, "путь: {:?}", r.map_path);
+        assert_eq!(r.map_path.first().unwrap(), "W");
+        assert_eq!(r.map_path.last().unwrap(), "W");
+        assert!(r.map_path.iter().any(|n| n == "E1"));
+        for w in r.map_path.windows(2) {
+            let joined = t
+                .edges
+                .iter()
+                .any(|e| (e.a == w[0] && e.b == w[1]) || (e.a == w[1] && e.b == w[0]));
+            assert!(joined, "в пути нет ребра {} — {}", w[0], w[1]);
+        }
+    }
+
+    #[test]
+    fn route_entry_follows_moved_container() {
+        let mut t = seed_territory();
+        t.set_container_position("К02", 150.0, 30.0);
+        let r = build_route(&t, &[roll("A", "К02", StorageKind::Rack, 1, 1, "")]);
+        assert_eq!(r.stops.len(), 1);
+        let entry = r.stops[0].entrance_node.clone();
+        let node = t.nodes.iter().find(|n| n.id == entry).expect("узел входа");
+        let c = t.container("К02").unwrap();
+        // Вход переехал вместе с контейнером: маршрут привязан к контейнеру, а не к точке.
+        assert!((node.x - (c.x + c.w / 2.0)).abs() < 1e-9);
+        assert!((node.y - (c.y + c.h)).abs() < 1e-9);
+        assert!(r.unreachable.is_empty());
+    }
+
     fn tour_visits_all_and_returns() {
         let t = seed_territory();
         let rolls = vec![

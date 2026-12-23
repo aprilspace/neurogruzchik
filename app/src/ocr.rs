@@ -2,6 +2,7 @@
 //! распознаватель) на чистом Rust (tract). Работает в отдельном потоке.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
@@ -143,17 +144,202 @@ fn poly_points(r: &OcrResult) -> Vec<(f64, f64)> {
     pts
 }
 
+/// Ниже этой короткой стороны кадр увеличиваем — мелкий текст распознаётся хуже.
+const MIN_SHORT_SIDE: u32 = 700;
+/// Больше этого угла наклона считаем не наклоном, а перевёрнутой строкой.
+const MAX_DESKEW_DEG: f64 = 45.0;
+/// Наклон меньше этого не исправляем: выигрыш меньше ошибки интерполяции.
+const MIN_DESKEW_DEG: f64 = 4.0;
+/// Какое значение при повороте кадра оказалось рабочим (кэш между кадрами).
+static PREFERRED_ROT: AtomicU32 = AtomicU32::new(0);
+
+/// Насколько результат похож на этикетку. Метраж весит больше: он и есть главное поле.
+fn parse_score(f: &LabelParse) -> u32 {
+    let mut s = 0;
+    if !f.name.is_empty() {
+        s += 2;
+    }
+    if !f.color.is_empty() {
+        s += 2;
+    }
+    if f.meters.is_some() {
+        s += 3;
+    }
+    s
+}
+
+/// Угол базовой линии текста по рамкам слов, в градусах (−90…90).
+pub fn baseline_angle(results: &[OcrResult]) -> f64 {
+    let mut sum_cos = 0.0f64;
+    let mut sum_sin = 0.0f64;
+    let mut weight = 0.0f64;
+    for r in results {
+        let pts = poly_points(r);
+        if pts.len() < 2 {
+            continue;
+        }
+        let (dx, dy) = (pts[1].0 - pts[0].0, pts[1].1 - pts[0].1);
+        let len = (dx * dx + dy * dy).sqrt();
+        if len <= 8.0 {
+            continue;
+        }
+        let a = dy.atan2(dx);
+        let w = len * (r.text.chars().count().max(1) as f64);
+        sum_cos += a.cos() * w;
+        sum_sin += a.sin() * w;
+        weight += w;
+    }
+    if weight <= 0.0 {
+        return 0.0;
+    }
+    let mut deg = sum_sin.atan2(sum_cos).to_degrees();
+    // Перевёрнутая строка даёт угол около ±180 — приводим к наклону.
+    if deg > 90.0 {
+        deg -= 180.0;
+    } else if deg < -90.0 {
+        deg += 180.0;
+    }
+    deg
+}
+
+/// Поворот на произвольный угол (билинейная интерполяция, фон — белый).
+pub fn rotate_arbitrary(img: &DynamicImage, deg: f64) -> DynamicImage {
+    let rgb = img.to_rgb8();
+    let (w, h) = rgb.dimensions();
+    let (wf, hf) = (w as f32, h as f32);
+    let ang = (deg as f32).to_radians();
+    let (s, c) = (ang.sin(), ang.cos());
+    let nw = ((wf * c.abs() + hf * s.abs()).ceil() as u32).max(1);
+    let nh = ((wf * s.abs() + hf * c.abs()).ceil() as u32).max(1);
+    let mut out = RgbImage::new(nw, nh);
+    let (cx, cy) = (wf / 2.0, hf / 2.0);
+    let (ncx, ncy) = (nw as f32 / 2.0, nh as f32 / 2.0);
+    for y in 0..nh {
+        for x in 0..nw {
+            let dx = x as f32 - ncx;
+            let dy = y as f32 - ncy;
+            let sx = dx * c + dy * s + cx;
+            let sy = -dx * s + dy * c + cy;
+            let px = if sx < 0.0 || sy < 0.0 || sx >= wf - 1.0 || sy >= hf - 1.0 {
+                image::Rgb([255, 255, 255])
+            } else {
+                let (x0, y0) = (sx.floor() as u32, sy.floor() as u32);
+                let (fx, fy) = (sx - x0 as f32, sy - y0 as f32);
+                let p00 = rgb.get_pixel(x0, y0);
+                let p10 = rgb.get_pixel(x0 + 1, y0);
+                let p01 = rgb.get_pixel(x0, y0 + 1);
+                let p11 = rgb.get_pixel(x0 + 1, y0 + 1);
+                let mut o = [0u8; 3];
+                for i in 0..3 {
+                    let v = (p00[i] as f32) * (1.0 - fx) * (1.0 - fy)
+                        + (p10[i] as f32) * fx * (1.0 - fy)
+                        + (p01[i] as f32) * (1.0 - fx) * fy
+                        + (p11[i] as f32) * fx * fy;
+                    o[i] = v.clamp(0.0, 255.0) as u8;
+                }
+                image::Rgb(o)
+            };
+            out.put_pixel(x, y, px);
+        }
+    }
+    DynamicImage::ImageRgb8(out)
+}
+
+/// Подготовка кадра: мелкий кадр увеличиваем, чтобы модель читала буквы.
+fn prepare(img: &DynamicImage) -> DynamicImage {
+    let rgb = img.to_rgb8();
+    let (w, h) = rgb.dimensions();
+    let short = w.min(h);
+    if short == 0 || short >= MIN_SHORT_SIDE {
+        return DynamicImage::ImageRgb8(rgb);
+    }
+    let k = (MIN_SHORT_SIDE as f32 / short as f32).min(3.0);
+    let nw = ((w as f32 * k).round() as u32).max(1);
+    let nh = ((h as f32 * k).round() as u32).max(1);
+    let resized = image::imageops::resize(&rgb, nw, nh, image::imageops::FilterType::Lanczos3);
+    DynamicImage::ImageRgb8(resized)
+}
+
+fn rotate_step(img: &DynamicImage, deg: u32) -> DynamicImage {
+    match deg % 360 {
+        90 => DynamicImage::ImageRgb8(image::imageops::rotate90(&img.to_rgb8())),
+        180 => DynamicImage::ImageRgb8(image::imageops::rotate180(&img.to_rgb8())),
+        270 => DynamicImage::ImageRgb8(image::imageops::rotate270(&img.to_rgb8())),
+        _ => img.clone(),
+    }
+}
+
+fn run_ocr(engine: &OcrEngine, img: &DynamicImage) -> Result<(LabelParse, f64), String> {
+    let res = engine
+        .run_from_image(img)
+        .map_err(|e| format!("OCR: {e}"))?;
+    let angle = baseline_angle(&res);
+    let lines = results_to_lines(&res);
+    Ok((parse_label(&lines), angle))
+}
+
+/// Одно чтение кадра: если текст наклонён, выравниваем и читаем заново,
+/// оставляя результат лучше по числу найденных полей.
+fn attempt(engine: &OcrEngine, img: &DynamicImage) -> Option<(u32, LabelParse)> {
+    let (parsed, angle) = run_ocr(engine, img).ok()?;
+    let mut best = (parse_score(&parsed), parsed);
+    if angle.abs() >= MIN_DESKEW_DEG && angle.abs() <= MAX_DESKEW_DEG {
+        let straight = rotate_arbitrary(img, -angle);
+        if let Ok((p2, _)) = run_ocr(engine, &straight) {
+            let s2 = parse_score(&p2);
+            if s2 > best.0 {
+                best = (s2, p2);
+            }
+        }
+    }
+    if best.0 == 0 {
+        None
+    } else {
+        Some(best)
+    }
+}
+
+/// Чтение этикетки при любом угле съёмки: сначала текущая ориентация (и, если она
+/// уже работала, сразу она), затем повороты 90/180/270 — берём лучший результат.
+pub fn read_label(engine: &OcrEngine, img: &DynamicImage) -> Result<LabelParse, String> {
+    let base = prepare(img);
+    let cached = PREFERRED_ROT.load(Ordering::Relaxed);
+    let mut order: Vec<u32> = Vec::new();
+    for r in [cached, 0, 90, 180, 270] {
+        if !order.contains(&r) {
+            order.push(r);
+        }
+    }
+    let mut best: Option<(u32, LabelParse, u32)> = None;
+    for r in order {
+        let cand = rotate_step(&base, r);
+        if let Some((score, parsed)) = attempt(engine, &cand) {
+            let better = best.as_ref().map(|(s, _, _)| score > *s).unwrap_or(true);
+            if better {
+                best = Some((score, parsed, r));
+            }
+            // Полный набор полей — дальше крутить кадр незачем.
+            if best.as_ref().map(|(s, _, _)| *s >= 7).unwrap_or(false) {
+                break;
+            }
+        }
+    }
+    match best {
+        Some((_, parsed, rot)) => {
+            PREFERRED_ROT.store(rot, Ordering::Relaxed);
+            Ok(parsed)
+        }
+        None => Err("На кадре не найден текст этикетки".to_string()),
+    }
+}
+
 fn process_camera(engine: &OcrEngine, rgb: Vec<u8>, width: u32, height: u32) -> ScanUpdate {
     let start = Instant::now();
     let result = (|| -> Result<LabelParse, String> {
         let img = RgbImage::from_raw(width, height, rgb)
             .ok_or_else(|| "Буфер кадра неверного размера".to_string())?;
         let dynimg = DynamicImage::ImageRgb8(img);
-        let res = engine
-            .run_from_image(&dynimg)
-            .map_err(|e| format!("OCR: {e}"))?;
-        let lines = results_to_lines(&res);
-        Ok(parse_label(&lines))
+        read_label(engine, &dynimg)
     })();
     ScanUpdate {
         source: ScanSource::Camera,
@@ -223,11 +409,7 @@ fn process_photo(engine: &OcrEngine, path: &PathBuf) -> ScanUpdate {
         let img = RgbImage::from_raw(w, h, rgb)
             .ok_or_else(|| "Буфер фото неверного размера".to_string())?;
         let dynimg = DynamicImage::ImageRgb8(img);
-        let res = engine
-            .run_from_image(&dynimg)
-            .map_err(|e| format!("OCR: {e}"))?;
-        let lines = results_to_lines(&res);
-        Ok(parse_label(&lines))
+        read_label(engine, &dynimg)
     })();
     ScanUpdate {
         source: ScanSource::Photo,
@@ -287,6 +469,69 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn boxed_result(pts: Vec<(f64, f64)>, text: &str) -> OcrResult {
+        use pure_onnx_ocr::{Point, Polygon};
+        let ring: Vec<Point<f64>> = pts
+            .iter()
+            .chain(pts.first())
+            .map(|(x, y)| Point::new(*x, *y))
+            .collect();
+        OcrResult {
+            text: text.to_string(),
+            confidence: 0.99,
+            bounding_box: Polygon::new(ring.into(), vec![]),
+        }
+    }
+
+    #[test]
+    fn baseline_angle_detects_slope() {
+        use pure_onnx_ocr::{Point, Polygon};
+        fn boxed(cx: f64, cy: f64, deg: f64) -> OcrResult {
+            let a = deg.to_radians();
+            let (c, s) = (a.cos(), a.sin());
+            let pts: Vec<(f64, f64)> = [(-40.0, -10.0), (40.0, -10.0), (40.0, 10.0), (-40.0, 10.0)]
+                .iter()
+                .map(|(x, y)| (cx + x * c - y * s, cy + x * s + y * c))
+                .collect();
+            boxed_result(pts, "Футер")
+        }
+        let res = vec![boxed(100.0, 100.0, 12.0), boxed(100.0, 140.0, 12.0)];
+        let a = baseline_angle(&res);
+        assert!((a - 12.0).abs() < 0.5, "угол {a}");
+        let flat = vec![boxed(100.0, 100.0, 0.0)];
+        assert!(baseline_angle(&flat).abs() < 0.5);
+    }
+
+    #[test]
+    fn parse_score_prefers_full_set() {
+        let empty = LabelParse::default();
+        let partial = LabelParse { name: "Футер".into(), ..Default::default() };
+        let full = LabelParse {
+            name: "Футер".into(),
+            color: "синий".into(),
+            meters: Some(50.0),
+            raw: Vec::new(),
+        };
+        assert_eq!(parse_score(&empty), 0);
+        assert!(parse_score(&partial) > parse_score(&empty));
+        assert!(parse_score(&full) > parse_score(&partial));
+    }
+
+    #[test]
+    fn rotate_arbitrary_keeps_size_and_content() {
+        let mut img = RgbImage::new(40, 20);
+        for (x, y, p) in img.enumerate_pixels_mut() {
+            *p = if x < 20 { image::Rgb([0, 0, 0]) } else { image::Rgb([255, 255, 255]) };
+            let _ = y;
+        }
+        let src = DynamicImage::ImageRgb8(img);
+        let same = rotate_arbitrary(&src, 0.0);
+        assert_eq!(same.to_rgb8().dimensions(), src.to_rgb8().dimensions());
+        let turned = rotate_arbitrary(&src, 90.0);
+        let (w, h) = turned.to_rgb8().dimensions();
+        assert!(h > w, "после поворота на 90° кадр становится вертикальным: {w}x{h}");
+    }
 
     #[test]
     fn geometry_aligns_rotated_boxes() {
