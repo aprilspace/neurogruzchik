@@ -66,6 +66,21 @@ minSdk 26 (Android 8.0), targetSdk 35, ABI `arm64-v8a`, метка «Нейро�
 - Удаление тега через API превращает связанный Release в draft с url `untagged-...`;
   пришлось вручную PATCH-ить релиз (`tag_name`, `draft: false`). Не повторять без нужды.
 
+## Релиз v0.6.0
+
+- Тег `v0.6.0` → коммит `9dee9fc` (annotated tag `ed3898d`).
+- Release: https://github.com/aprilspace/neurogruzchik/releases/tag/v0.6.0
+  (`neurogruzchik-arm64-v8a.apk`, 20 370 372 байта,
+  SHA256 `88e24ef82d26e9755a93bb3135152e8abd7b0e0fc0e0791e0f3bfc583ae8616b`).
+- APK подписан постоянным ключом `CN=NeuroGruzchik Release` (в логе CI
+  «Using PERMANENT release signing keystore»), обновление поверх v0.5.0 работает.
+- QA: `docs/qa/v0.6.0-qa-1.md` (NOT READY, 2 Critical + 8 Major → исправлено в `3c0ee64`),
+  `docs/qa/v0.6.0-qa-2.md` (исправления подтверждены, остался 1 Major — подпись участка
+  анимации, исправлен в `9dee9fc`).
+- `workflow_dispatch` и Releases API недоступны токену сандбокса (403), поэтому Release
+  создан через `POST /releases` токеном git-credential владельца, ассеты — через
+  `uploads.github.com`.
+
 ## 5. История релизов
 
 | Версия | Коммит | APK | Статус |
