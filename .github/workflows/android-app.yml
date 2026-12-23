@@ -15,9 +15,9 @@ on:
         default: false
         type: boolean
       release_tag:
-        description: "Release tag (used only when publish_release=true)"
+        description: "Release tag, обязательно при publish_release=true (например v0.6.0)"
         required: false
-        default: "v0.5.0"
+        default: ""
         type: string
 
 permissions:
@@ -34,7 +34,7 @@ jobs:
     timeout-minutes: 90
     env:
       ANDROID_NDK_VERSION: "30.0.16248370"
-      RELEASE_TAG: ${{ github.event.inputs.release_tag || 'v0.5.0' }}
+      RELEASE_TAG: ${{ github.event.inputs.release_tag }}
 
     steps:
       - name: Checkout
@@ -174,22 +174,41 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-      - name: Require permanent signing key for release
+      - name: Require tag and permanent signing key for release
         if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
         run: |
           set -euo pipefail
+          if [ -z "${RELEASE_TAG:-}" ]; then
+            echo "::error::release_tag is required when publish_release=true (например v0.6.0)."
+            exit 1
+          fi
+          if ! printf '%s' "$RELEASE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::release_tag must look like vX.Y.Z, got: $RELEASE_TAG"
+            exit 1
+          fi
           if [ "${SIGNING_KEY:-}" != "permanent" ]; then
             echo "::error::Refusing to publish a release signed with an ephemeral key."
             exit 1
           fi
-          echo "Release signing key: permanent"
+          echo "Release tag: $RELEASE_TAG, signing key: permanent"
 
-      - name: Point release tag to built commit
+      - name: Create release tag on built commit
         if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
         run: |
           set -euo pipefail
-          git tag -f "$RELEASE_TAG" "$GITHUB_SHA"
-          git push --force origin "refs/tags/$RELEASE_TAG"
+          # Существующий тег не двигаем: v0.5.0 указывает на опубликованный релиз,
+          # перезапись тега сломала бы уже опубликованную сборку.
+          EXISTING="$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG" | awk '{print $1}')"
+          if [ -n "$EXISTING" ]; then
+            if [ "$EXISTING" != "$GITHUB_SHA" ]; then
+              echo "::error::Tag $RELEASE_TAG already exists on $EXISTING, refusing to move it. Use a new tag (e.g. next version)."
+              exit 1
+            fi
+            echo "Tag $RELEASE_TAG already points to this commit."
+          else
+            git tag "$RELEASE_TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$RELEASE_TAG"
+          fi
 
       - name: Publish GitHub Release
         if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
@@ -213,7 +232,29 @@ jobs:
             2. Разрешите установку из неизвестных источников и установите APK.
             3. Проверьте контрольную сумму по `SHA256SUMS.txt`.
 
-            ### Новое в v0.5.0: удобный интерфейс и редактор схемы
+            ### Новое в этой версии (v0.6.0)
+            - **Схема как на площадке**: контейнеры 1–4 вплотную в ряд, узкий торец
+              с входом к складу, 5–8 над ними на втором этаже, 9-й и 10-й отдельно.
+              Сохранённая схема обновляется сама; нетронутая стандартная заменяется,
+              пользовательские правки, расстояния и закрытые проходы сохраняются.
+              В эксперте есть «Сбросить схему к стандартной» (с подтверждением).
+            - **Маршрут привязан к контейнерам**: вход едет за контейнером, маршрут
+              и время пересобираются после перетаскивания, правки рёбер и настроек.
+            - **Анимация маршрута на карте**: линия маршрута и зацикленная точка,
+              подпись текущего участка («у входа: 5-й (2 этаж)»), переключатель.
+            - **Расстояния понятными словами**: поле «от склада, м» на каждый
+              контейнер с ±1/±10, строка согласованности вдоль ряда, отдельное поле
+              лестницы 1 → 2 этаж. Лестница больше не меняется при правке контейнеров.
+            - **Подписи, единицы и пояснения** у всех полей ввода.
+            - **Сканер без «ловли момента»**: кадры копятся, по каждому полю берётся
+              самое подтверждённое значение, автофиксация при полном наборе и кнопка
+              «Зафиксировать»; введённые вручную значения при фиксации не затираются.
+            - **Чтение под любым углом**: выравнивание по углу строки (до 80°),
+              апскейл мелкого кадра, перебор поворотов 90/180/270.
+            - **Проведение обхода**: рёбра обхода ряда больше не проходят сквозь
+              контейнеры — маршрут идёт по проходам и торцам.
+
+            ### Ранее: v0.5.0 — удобный интерфейс и редактор схемы
             - **Редактор схемы (эксперт)**: на карте склада кнопка
               «Редактор схемы: открыть» открывает отдельный экран без прокрутки
               (перетаскивание пальцем не перехватывается скроллом), порог drag 5 px,

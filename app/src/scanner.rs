@@ -128,7 +128,14 @@ impl ScannerHub {
         if self.photo_mode.load(Ordering::SeqCst) {
             return;
         }
-        if self.ui.upgrade().map(|u| u.get_scan_frozen()).unwrap_or(false) {
+        let frozen = self
+            .ui
+            .upgrade()
+            .map(|u| u.get_scan_frozen())
+            .unwrap_or(false);
+        if frozen {
+            // Автофиксация уже проставила флаг — гасим камеру, а не просто выходим.
+            self.stop_camera();
             return;
         }
         let running = self
@@ -259,23 +266,39 @@ impl ScannerHub {
     }
 
     /// Ручная фиксация: останавливает скан и оставляет текущие значения.
+    /// Пустые поля заполняются накопленным, введённое и исправленное руками — не трогаем.
     pub fn freeze(&self) {
         let parsed = self.acc.lock().map(|mut a| a.freeze()).unwrap_or_default();
         self.stop_camera();
         if let Some(ui) = self.ui.upgrade() {
+            let edited = ui.get_scan_user_edited();
+            if ui.get_scan_name().is_empty() && !parsed.name.is_empty() {
+                ui.set_scan_name(parsed.name.clone().into());
+            }
+            if ui.get_scan_color().is_empty() && !parsed.color.is_empty() {
+                ui.set_scan_color(parsed.color.clone().into());
+            }
+            if ui.get_scan_meters().is_empty() && parsed.meters.is_some() {
+                ui.set_scan_meters(parsed.meters_text().into());
+            }
             ui.set_scan_frozen(true);
             ui.set_scan_has_result(true);
-            ui.set_scan_name(parsed.name.clone().into());
-            ui.set_scan_color(parsed.color.clone().into());
-            ui.set_scan_meters(parsed.meters_text().into());
-            ui.set_scan_user_edited(false);
             let support = self
                 .acc
                 .lock()
                 .map(|a| a.support().describe())
                 .unwrap_or_default();
             ui.set_scan_support(support.into());
-            ui.set_scan_status("Значения зафиксированы. Проверьте поля и подтвердите.".into());
+            let status = if edited {
+                "Зафиксировано: значения, введённые вручную, сохранены. Проверьте и подтвердите."
+            } else if ui.get_scan_name().is_empty() && ui.get_scan_color().is_empty()
+                && ui.get_scan_meters().is_empty()
+            {
+                "Скан остановлен. Введите значения вручную и подтвердите."
+            } else {
+                "Значения зафиксированы. Проверьте поля и подтвердите."
+            };
+            ui.set_scan_status(status.into());
         }
     }
 
@@ -361,6 +384,13 @@ fn apply_update(ui: &MainWindow, u: ScanUpdate, acc: &Arc<Mutex<ScanAccumulator>
             a.push(&u.fields, conf);
         }
     }
+    if ui.get_scan_user_edited() {
+        // Правка пользователя важнее распознанного: поля и фиксацию не трогаем.
+        if has_any {
+            ui.set_scan_has_result(true);
+        }
+        return;
+    }
     let (auto_frozen, best, support_txt, frames) = {
         let mut a = match acc.lock() {
             Ok(a) => a,
@@ -375,13 +405,6 @@ fn apply_update(ui: &MainWindow, u: ScanUpdate, acc: &Arc<Mutex<ScanAccumulator>
     };
     if has_any || !support_txt.is_empty() {
         ui.set_scan_support(support_txt.into());
-    }
-    if ui.get_scan_user_edited() {
-        // Правка пользователя важнее распознанного: поля не трогаем.
-        if has_any {
-            ui.set_scan_has_result(true);
-        }
-        return;
     }
     // Показываем не последний кадр, а накопленное лучшее значение по каждому полю.
     if !best.name.is_empty() {

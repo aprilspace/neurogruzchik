@@ -15,6 +15,30 @@ use crate::model::*;
 /// по ней `storage::load_board` решает, нужна ли миграция сохранённой территории.
 pub const SCHEMA_VERSION: u32 = 2;
 
+/// Расстояния рёбер в схеме v0.5.0 — эталон «пользователь ничего не менял».
+const LEGACY_EDGES: [(&str, f64); 20] = [
+    ("e1", 45.0),
+    ("e2", 20.0),
+    ("e3", 20.0),
+    ("e4", 40.0),
+    ("e5", 40.0),
+    ("e6", 40.0),
+    ("e7", 45.0),
+    ("e8", 25.0),
+    ("e9", 22.0),
+    ("e10", 25.0),
+    ("e11", 6.0),
+    ("e12", 20.0),
+    ("e13", 20.0),
+    ("e14", 40.0),
+    ("e15", 40.0),
+    ("e16", 40.0),
+    ("e17", 40.0),
+    ("e19", 110.0),
+    ("e20", 95.0),
+    ("e21", 60.0),
+];
+
 /// Размеры контейнера: узкий торец (вход) к складу, вытянутая сторона от склада.
 const BOX_W: f64 = 20.0;
 const BOX_H: f64 = 36.0;
@@ -96,8 +120,10 @@ pub fn seed_territory() -> Territory {
         node("E9", "Вход в Микро-Чашкин", NodeKind::Entrance, 60.0, 34.0),
         node("E10", "Вход в Чашкин", NodeKind::Entrance, 182.0, 34.0),
         // Проходы вокруг ряда: между контейнерами проходов нет, обход только по торцам.
-        node("JL", "Обход слева", NodeKind::Junction, ROW_LEFT - 10.0, 88.0),
-        node("JR", "Обход справа", NodeKind::Junction, right_end + 10.0, 88.0),
+        node("JL", "Обход слева (перед рядом)", NodeKind::Junction, ROW_LEFT - 10.0, 130.0),
+        node("JLU", "Левый торец ряда", NodeKind::Junction, ROW_LEFT - 10.0, 50.0),
+        node("JR", "Обход справа (перед рядом)", NodeKind::Junction, right_end + 10.0, 130.0),
+        node("JRU", "Правый торец ряда", NodeKind::Junction, right_end + 10.0, 50.0),
         node("JB", "Задний проход", NodeKind::Junction, 60.0, 50.0),
         node("J2", "Поворот к Чашкину", NodeKind::Junction, right_end + 30.0, 50.0),
         node("SB", "Лестница — низ", NodeKind::StairsBottom, ROW_LEFT - 10.0, 145.0),
@@ -113,10 +139,12 @@ pub fn seed_territory() -> Territory {
         edge("e5", "E3", "E4", 2.0, "Вдоль ряда: 3–4"),
         // Обход ряда по торцам (между контейнерами проходов нет).
         edge("e6", "J1", "JL", 26.0, "Обход слева"),
-        edge("e7", "JL", "JB", 45.0, "Задний проход (слева)"),
+        edge("e7", "JL", "JLU", 40.0, "Левый торец ряда"),
+        edge("e20", "JLU", "JB", 45.0, "Задний проход (слева)"),
         edge("e8", "JB", "E9", 12.0, "К Микро-Чашкину"),
         edge("e9", "J1", "JR", 26.0, "Обход справа"),
-        edge("e10", "JR", "J2", 20.0, "За рядом справа"),
+        edge("e10", "JR", "JRU", 40.0, "Правый торец ряда"),
+        edge("e21", "JRU", "J2", 20.0, "За рядом справа"),
         edge("e11", "J2", "E10", 65.0, "К Чашкину"),
         edge("e12", "J2", "JB", 40.0, "Задний проход (справа)"),
         // Лестница на второй этаж.
@@ -342,8 +370,9 @@ impl Territory {
         self.shortest("W", &c.entrance_node).map(|(d, _)| d)
     }
 
-    /// Задаёт расстояние «склад → контейнер»: масштабирует рёбра кратчайшего пути,
-    /// поэтому значения остаются согласованными с соседними контейнерами.
+    /// Задаёт расстояние «склад → контейнер»: масштабирует подходные рёбра кратчайшего
+    /// пути. Лестница 1 → 2 этаж в масштабирование не входит — у неё отдельное поле,
+    /// иначе правка 5-го контейнера меняла бы 6–8-й и саму лестницу.
     pub fn set_warehouse_distance_m(&mut self, container_id: &str, meters: f64) -> bool {
         if !meters.is_finite() || meters <= 0.0 {
             return false;
@@ -360,17 +389,57 @@ impl Territory {
         if current <= 0.0 || path.len() < 2 {
             return false;
         }
-        let k = target / current;
+        // Фиксированная часть пути — рёбра лестницы.
+        let mut fixed = 0.0;
+        for pair in path.windows(2) {
+            let (a, b) = (pair[0].clone(), pair[1].clone());
+            for e in self.edges.iter() {
+                if ((e.a == a && e.b == b) || (e.a == b && e.b == a)) && self.is_stairs_edge(e) {
+                    fixed += e.distance_m;
+                }
+            }
+        }
+        let scalable = current - fixed;
+        let want = target - fixed;
+        // Ближе лестницы верхний контейнер оказаться не может — не выдумываем значения.
+        if scalable <= 0.0 || want < 1.0 {
+            return false;
+        }
+        let k = want / scalable;
         let mut changed = false;
         for pair in path.windows(2) {
             let (a, b) = (pair[0].clone(), pair[1].clone());
             for e in self.edges.iter_mut() {
-                if (e.a == a && e.b == b) || (e.a == b && e.b == a) {
-                    let nd = ((e.distance_m * k) * 10.0).round() / 10.0;
-                    if (e.distance_m - nd).abs() > 1e-9 {
-                        e.distance_m = nd.max(0.0);
-                        changed = true;
-                    }
+                let on_path = (e.a == a && e.b == b) || (e.a == b && e.b == a);
+                if !on_path || e.distance_m <= 0.0 {
+                    continue;
+                }
+                let stairs = {
+                    let ea = e.a.clone();
+                    let eb = e.b.clone();
+                    self.nodes
+                        .iter()
+                        .find(|n| n.id == ea)
+                        .map(|n| n.kind)
+                        .zip(self.nodes.iter().find(|n| n.id == eb).map(|n| n.kind))
+                        .map(|(ka, kb)| {
+                            matches!(
+                                (ka, kb),
+                                (NodeKind::StairsBottom, NodeKind::StairsTop)
+                                    | (NodeKind::StairsTop, NodeKind::StairsBottom)
+                            )
+                        })
+                        .unwrap_or(false)
+                };
+                if stairs {
+                    continue;
+                }
+                // Минимум 1 м: нулевое ребро ломает граф и импорт/экспорт.
+                let nd = ((e.distance_m * k) * 10.0).round() / 10.0;
+                let nd = nd.clamp(1.0, 1000.0);
+                if (e.distance_m - nd).abs() > 1e-9 {
+                    e.distance_m = nd;
+                    changed = true;
                 }
             }
         }
@@ -419,10 +488,10 @@ impl Territory {
         }
     }
 
-    /// Старая ли это схема (горизонтальные контейнеры 36×20 и стандартные расстояния)?
-    /// Позиции не проверяем: в v0.5.0 контейнеры можно было перетаскивать, и заказчик
-    /// как раз выстраивал их в ряд вручную. Если размеры и расстояния не менялись,
-    /// схема заменяется новой стандартной без потери пользовательских данных.
+    /// Старая ли это схема? Позиции не проверяем: в v0.5.0 контейнеры можно было
+    /// перетаскивать, и заказчик как раз выстраивал их в ряд вручную. Заменяем схему
+    /// только если пользователь не менял ничего, кроме позиций: размеры 36×20,
+    /// все 20 рёбер на стандартных метрах, нет закрытых проходов и настройки по умолчанию.
     pub fn is_legacy_default(&self) -> bool {
         let mut matched = 0;
         for id in ["К01", "К02", "К03", "К04"] {
@@ -435,15 +504,24 @@ impl Territory {
         if matched < 4 {
             return false;
         }
-        // Расстояния: пользователь их не вводил, если они совпадают со старыми значениями.
-        let legacy = [45.0, 20.0, 40.0, 40.0, 45.0, 25.0, 6.0, 20.0, 110.0, 95.0];
-        let mut hits = 0;
-        for e in &self.edges {
-            if legacy.iter().any(|d| (e.distance_m - d).abs() < 0.05) {
-                hits += 1;
-            }
+        if self.settings != Settings::default() {
+            return false;
         }
-        hits * 2 >= self.edges.len()
+        if self.edges.iter().any(|e| e.closed) {
+            return false;
+        }
+        // Расстояния старой схемы по идентификаторам рёбер: любая правка пользователя
+        // даёт несовпадение и сохраняет его данные.
+        if self.edges.len() != LEGACY_EDGES.len() {
+            return false;
+        }
+        self.edges.iter().all(|e| {
+            LEGACY_EDGES
+                .iter()
+                .find(|(id, _)| *id == e.id)
+                .map(|(_, d)| (e.distance_m - d).abs() < 0.05)
+                .unwrap_or(false)
+        })
     }
 }
 
@@ -522,24 +600,103 @@ mod tests {
         assert!(!t.set_stairs_m(-1.0));
     }
 
-    #[test]
-    fn legacy_default_detected() {
+    /// Собирает схему ровно как в v0.5.0: горизонтальные контейнеры 36×20 и старые метры.
+    fn legacy_board() -> Territory {
         let mut old = seed_territory();
         for c in old.containers.iter_mut() {
             c.w = 36.0;
             c.h = 20.0;
         }
+        old.edges.retain(|e| LEGACY_EDGES.iter().any(|(id, _)| *id == e.id));
+        for e in old.edges.iter_mut() {
+            e.distance_m = LEGACY_EDGES.iter().find(|(id, _)| *id == e.id).unwrap().1;
+            e.closed = false;
+        }
+        old
+    }
+
+    #[test]
+    fn upper_distance_does_not_touch_stairs() {
+        let mut t = seed_territory();
+        let stairs_before = t.stairs_m().unwrap();
+        assert!(t.set_warehouse_distance_m("К05", 40.0));
+        let stairs_after = t.stairs_m().unwrap();
+        assert!(
+            (stairs_before - stairs_after).abs() < 1e-9,
+            "лестница изменилась: {stairs_before} -> {stairs_after}"
+        );
+        let d5 = t.warehouse_distance_m("К05").unwrap();
+        assert!((d5 - 40.0).abs() < 0.1, "до К05 {d5}");
+        // Сосед по ряду меняется согласованно, но не скачком.
+        let d6 = t.warehouse_distance_m("К06").unwrap();
+        assert!(d6 > d5 && d6 < 60.0, "до К06 {d6}");
+    }
+
+    #[test]
+    fn edges_do_not_cross_containers() {
+        let t = seed_territory();
+        // Пересечение отрезка с прямоугольником, сжатым на 0.5 (касание грани не считается).
+        fn crosses(a: (f64, f64), b: (f64, f64), r: (f64, f64, f64, f64)) -> bool {
+            let (x0, y0, x1, y1) = (r.0 + 0.5, r.1 + 0.5, r.2 - 0.5, r.3 - 0.5);
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let (mut t0, mut t1) = (0.0f64, 1.0f64);
+            for &(p, q) in &[(-dx, a.0 - x0), (dx, x1 - a.0), (-dy, a.1 - y0), (dy, y1 - a.1)] {
+                if p.abs() < 1e-12 {
+                    if q < 0.0 {
+                        return false;
+                    }
+                    continue;
+                }
+                let r = q / p;
+                if p < 0.0 {
+                    if r > t1 {
+                        return false;
+                    }
+                    if r > t0 {
+                        t0 = r;
+                    }
+                } else {
+                    if r < t0 {
+                        return false;
+                    }
+                    if r < t1 {
+                        t1 = r;
+                    }
+                }
+            }
+            t1 - t0 > 1e-9
+        }
+        let pos = |id: &str| {
+            t.nodes
+                .iter()
+                .find(|n| n.id == id)
+                .map(|n| (n.x, n.y))
+                .unwrap_or_else(|| panic!("нет узла {id}"))
+        };
+        for e in &t.edges {
+            let (a, b) = (pos(&e.a), pos(&e.b));
+            for c in &t.containers {
+                assert!(
+                    !crosses(a, b, (c.x, c.y, c.x + c.w, c.y + c.h)),
+                    "ребро {} ({}-{}) проходит сквозь {}",
+                    e.id,
+                    e.a,
+                    e.b,
+                    c.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_default_detected() {
+        let mut old = legacy_board();
         // Заказчик вручную выстроил контейнеры в ряд — это всё ещё старая схема.
         let pos = [("К01", 20.0, 100.0), ("К02", 60.0, 100.0), ("К03", 100.0, 100.0), ("К04", 140.0, 100.0)];
         for (id, x, y) in pos {
             let c = old.container_mut(id).unwrap();
             c.x = x;
             c.y = y;
-        }
-        // Старые расстояния: пользователь их не менял.
-        let legacy_dist = [45.0, 20.0, 40.0, 40.0, 45.0, 25.0, 6.0, 20.0, 110.0, 95.0];
-        for (i, e) in old.edges.iter_mut().enumerate() {
-            e.distance_m = legacy_dist[i % legacy_dist.len()];
         }
         assert!(old.is_legacy_default());
         assert!(!seed_territory().is_legacy_default(), "новая схема не старая");

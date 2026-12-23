@@ -890,7 +890,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn map_path_starts_at_warehouse_and_returns() {
         let t = seed_territory();
         let r = build_route(&t, &[roll("A", "К01", StorageKind::Rack, 1, 1, "")]);
@@ -905,6 +904,22 @@ mod tests {
                 .any(|e| (e.a == w[0] && e.b == w[1]) || (e.a == w[1] && e.b == w[0]));
             assert!(joined, "в пути нет ребра {} — {}", w[0], w[1]);
         }
+    }
+
+    #[test]
+    fn route_uses_edited_distance() {
+        let mut t = seed_territory();
+        let r1 = build_route(&t, &[roll("A", "К01", StorageKind::Rack, 1, 1, "")]);
+        assert!(t.set_warehouse_distance_m("К01", 30.0));
+        let r2 = build_route(&t, &[roll("A", "К01", StorageKind::Rack, 1, 1, "")]);
+        assert!(
+            r2.outside_m < r1.outside_m,
+            "путь до К01 не изменился: {} -> {}",
+            r1.outside_m,
+            r2.outside_m
+        );
+        // Значения вводятся в метрах от склада — проверяем по остановке.
+        assert!((r2.stops[0].travel_m - 30.0).abs() < 0.5, "до К01 {:?}", r2.stops[0].travel_m);
     }
 
     #[test]

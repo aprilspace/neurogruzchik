@@ -16,3 +16,6 @@
 __pycache__/
 target/
 *.bak
+
+# временные файлы агента
+.agent_tmp/

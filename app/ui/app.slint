@@ -677,9 +677,10 @@ export component MainWindow inherits Window {
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 6px;
+                            Text { text: "Поиск по роликам"; color: #A9C0D8; font-size: 12px; font-weight: 700; vertical-alignment: center; }
                             LineEdit {
                                 text <=> root.search_text;
-                                placeholder-text: "Поиск: название, цвет, партия, место";
+                                placeholder-text: "Название, цвет, партия, место";
                                 height: 52px;
                                 font-size: 16px;
                                 horizontal-stretch: 1;
@@ -795,10 +796,10 @@ export component MainWindow inherits Window {
                             Text { text: "Статус (режим эксперта)"; color: #A9C0D8; font-size: 12px; }
                             HorizontalLayout {
                                 spacing: 6px;
-                                MiniBtn { label: "На месте"; kind: 1; bw: 80px; bh: 46px; fs: 12px; clicked => { root.roll_set_status(0); } }
-                                MiniBtn { label: "Резерв"; kind: 1; bw: 70px; bh: 46px; fs: 12px; clicked => { root.roll_set_status(1); } }
-                                MiniBtn { label: "Собир."; kind: 1; bw: 70px; bh: 46px; fs: 12px; clicked => { root.roll_set_status(2); } }
-                                MiniBtn { label: "Выдан"; kind: 1; bw: 70px; bh: 46px; fs: 12px; clicked => { root.roll_set_status(3); } }
+                                MiniBtn { label: "На месте"; kind: 1; bw: 80px; bh: 48px; fs: 12px; clicked => { root.roll_set_status(0); } }
+                                MiniBtn { label: "Резерв"; kind: 1; bw: 70px; bh: 48px; fs: 12px; clicked => { root.roll_set_status(1); } }
+                                MiniBtn { label: "Собир."; kind: 1; bw: 70px; bh: 48px; fs: 12px; clicked => { root.roll_set_status(2); } }
+                                MiniBtn { label: "Выдан"; kind: 1; bw: 70px; bh: 48px; fs: 12px; clicked => { root.roll_set_status(3); } }
                             }
                             BigBtn { label: root.detail_delete_label; kind: 3; bh: 48px; clicked => { root.roll_delete(); } }
                         }
@@ -815,7 +816,7 @@ export component MainWindow inherits Window {
                         spacing: 10px;
                         Text { text: "Задания"; color: #F2C14E; font-size: 20px; font-weight: 700; }
                         BigBtn { label: root.sel_task_label; kind: 0; bh: 58px; clicked => { root.task_new(); } }
-                        LineEdit { text <=> root.new_task_title; placeholder-text: "Название задания (необязательно)"; height: 50px; font-size: 16px; }
+                        FieldBox { label: "Название нового задания"; placeholder: "Например: Заказ № 42"; hint: "Необязательно. Если пусто, задание получит номер автоматически."; ih: 50px; text <=> root.new_task_title; }
                         Text { text: root.tasks_info; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
                         if (root.tasks.length == 0) : Text { text: "Заданий пока нет. Отметьте ролики в списке «Ролики» кнопкой «+» или нажмите «Создать задание»."; color: #8FA6BC; font-size: 13px; wrap: word-wrap; }
                         for t in root.tasks : Rectangle {
@@ -906,7 +907,7 @@ export component MainWindow inherits Window {
                                 Text { text: s.order + ". " + s.title; color: #FFFFFF; font-size: 16px; font-weight: 700; wrap: word-wrap; }
                                 Text { text: s.subtitle; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
                                 Text { text: s.cells; color: #F2C14E; font-size: 13px; wrap: word-wrap; }
-                                BigBtn { label: "Открыть контейнер"; kind: 1; bh: 46px; clicked => { root.route_stop_open(s.cid); } }
+                                BigBtn { label: "Открыть контейнер"; kind: 1; bh: 48px; clicked => { root.route_stop_open(s.cid); } }
                             }
                         }
                         for u in root.unreachable : Text { text: "Недостижимо: " + u.title; color: #FF8A80; font-size: 13px; wrap: word-wrap; }
@@ -1003,7 +1004,7 @@ export component MainWindow inherits Window {
                             Text { text: "Резервное копирование"; color: #A9C0D8; font-size: 13px; font-weight: 700; }
                             BigBtn { label: "Экспорт данных (JSON)"; kind: 1; bh: 52px; clicked => { root.export_json(); } }
                             BigBtn { label: "Импорт из поля ниже"; kind: 1; bh: 52px; clicked => { root.import_json(); } }
-                            LineEdit { text <=> root.export_text; placeholder-text: "JSON для импорта (или экспорт покажет данные здесь)"; height: 48px; font-size: 13px; }
+                            FieldBox { label: "JSON для импорта и экспорта"; placeholder: "{\"rolls\": [...]}"; hint: "Нажмите «Экспорт данных», скопируйте текст, чтобы сохранить копию. Для восстановления вставьте JSON сюда и нажмите «Импорт из поля ниже»."; ih: 96px; text <=> root.export_text; }
                             BigBtn { label: root.reset_demo_label; kind: 3; bh: 50px; clicked => { root.reset_demo(); } }
                         }
                         Text {
@@ -1029,8 +1030,8 @@ export component MainWindow inherits Window {
                             Text { text: d.title; color: #FFFFFF; font-size: 14px; font-weight: 700; }
                             HorizontalLayout {
                                 spacing: 4px;
-                                MiniBtn { label: "-10"; kind: 1; bw: 52px; bh: 46px; fs: 14px; clicked => { root.dist_step(d.id, -10); } }
-                                MiniBtn { label: "-1"; kind: 1; bw: 44px; bh: 46px; fs: 14px; clicked => { root.dist_step(d.id, -1); } }
+                                MiniBtn { label: "-10"; kind: 1; bw: 52px; bh: 48px; fs: 14px; clicked => { root.dist_step(d.id, -10); } }
+                                MiniBtn { label: "-1"; kind: 1; bw: 48px; bh: 48px; fs: 14px; clicked => { root.dist_step(d.id, -1); } }
                                 LineEdit {
                                     text: d.value;
                                     height: 46px;
@@ -1039,8 +1040,8 @@ export component MainWindow inherits Window {
                                     edited(t) => { root.dist_edit(d.id, t); }
                                 }
                                 Text { text: "м"; color: #F2C14E; font-size: 14px; font-weight: 700; vertical-alignment: center; }
-                                MiniBtn { label: "+1"; kind: 1; bw: 44px; bh: 46px; fs: 14px; clicked => { root.dist_step(d.id, 1); } }
-                                MiniBtn { label: "+10"; kind: 1; bw: 52px; bh: 46px; fs: 14px; clicked => { root.dist_step(d.id, 10); } }
+                                MiniBtn { label: "+1"; kind: 1; bw: 48px; bh: 48px; fs: 14px; clicked => { root.dist_step(d.id, 1); } }
+                                MiniBtn { label: "+10"; kind: 1; bw: 52px; bh: 48px; fs: 14px; clicked => { root.dist_step(d.id, 10); } }
                             }
                             if (d.hint != "") : Text { text: d.hint; color: #8FA6BC; font-size: 11px; wrap: word-wrap; }
                         }
@@ -1065,12 +1066,12 @@ export component MainWindow inherits Window {
                             Text { text: e.title; color: e.closed ? #FF8A80 : #FFFFFF; font-size: 14px; wrap: word-wrap; }
                             HorizontalLayout {
                                 spacing: 4px;
-                                MiniBtn { label: "-10"; kind: 1; bw: 52px; bh: 46px; fs: 14px; clicked => { root.edge_step(e.id, -10); } }
-                                MiniBtn { label: "-1"; kind: 1; bw: 44px; bh: 46px; fs: 14px; clicked => { root.edge_step(e.id, -1); } }
+                                MiniBtn { label: "-10"; kind: 1; bw: 52px; bh: 48px; fs: 14px; clicked => { root.edge_step(e.id, -10); } }
+                                MiniBtn { label: "-1"; kind: 1; bw: 48px; bh: 48px; fs: 14px; clicked => { root.edge_step(e.id, -1); } }
                                 Text { text: e.distance + " м"; color: #F2C14E; font-size: 15px; vertical-alignment: center; horizontal-alignment: center; horizontal-stretch: 1; }
-                                MiniBtn { label: "+1"; kind: 1; bw: 44px; bh: 46px; fs: 14px; clicked => { root.edge_step(e.id, 1); } }
-                                MiniBtn { label: "+10"; kind: 1; bw: 52px; bh: 46px; fs: 14px; clicked => { root.edge_step(e.id, 10); } }
-                                MiniBtn { label: e.closed ? "Открыть" : "Закрыть"; kind: e.closed ? 2 : 3; bw: 78px; bh: 46px; fs: 13px; clicked => { root.edge_toggle_closed(e.id); } }
+                                MiniBtn { label: "+1"; kind: 1; bw: 48px; bh: 48px; fs: 14px; clicked => { root.edge_step(e.id, 1); } }
+                                MiniBtn { label: "+10"; kind: 1; bw: 52px; bh: 48px; fs: 14px; clicked => { root.edge_step(e.id, 10); } }
+                                MiniBtn { label: e.closed ? "Открыть" : "Закрыть"; kind: e.closed ? 2 : 3; bw: 78px; bh: 48px; fs: 13px; clicked => { root.edge_toggle_closed(e.id); } }
                             }
                         }
                         BigBtn { label: "Назад"; kind: 1; bh: 50px; clicked => { root.edges_back(); } }
@@ -1146,7 +1147,7 @@ export component MainWindow inherits Window {
                                         Text { text: "Стеллажей нет - ролики лежат кучей"; color: #A9C0D8; font-size: 12px; horizontal-alignment: center; }
                                     }
                                 }
-                                LineEdit { text <=> root.picker_pile_note; placeholder-text: "Где лежит (необязательно): у окна, проход..."; height: 52px; font-size: 16px; }
+                                FieldBox { label: "Где лежит"; placeholder: "У окна, у прохода..."; hint: "Необязательно. Подсказка для себя: как быстро найти эту кучу в контейнере."; ih: 52px; text <=> root.picker_pile_note; }
                                 Text { text: root.picker_place_summary; color: #F2C14E; font-size: 14px; font-weight: 700; }
                                 for r in root.pile_rolls : HorizontalLayout {
                                     spacing: 6px;
@@ -1242,9 +1243,10 @@ export component MainWindow inherits Window {
                         Text { text: root.task_pick_info; color: #DCE7F3; font-size: 13px; wrap: word-wrap; }
                         HorizontalLayout {
                             spacing: 6px;
+                            Text { text: "Поиск"; color: #A9C0D8; font-size: 12px; font-weight: 700; vertical-alignment: center; }
                             LineEdit {
                                 text <=> root.task_pick_search;
-                                placeholder-text: "Поиск: название, цвет, партия, место";
+                                placeholder-text: "Название, цвет, партия, место";
                                 height: 52px;
                                 font-size: 16px;
                                 horizontal-stretch: 1;

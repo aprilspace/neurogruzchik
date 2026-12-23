@@ -9,6 +9,8 @@ pub struct Storage {
     conn: Connection,
     /// true, если при загрузке схема была приведена к новой стандартной версии.
     pub schema_migrated: bool,
+    /// Схема заменена целиком (а не только входы подтянуты).
+    pub schema_replaced: bool,
 }
 
 impl Storage {
@@ -17,6 +19,7 @@ impl Storage {
         let s = Storage {
             conn,
             schema_migrated: false,
+            schema_replaced: false,
         };
         s.init()?;
         Ok(s)
@@ -27,6 +30,7 @@ impl Storage {
         let s = Storage {
             conn,
             schema_migrated: false,
+            schema_replaced: false,
         };
         s.init()?;
         Ok(s)
@@ -99,10 +103,12 @@ impl Storage {
         // Если пользователь ничего своего не вводил (старая стандартная схема) —
         // заменяем целиком; иначе оставляем геометрию и только подтягиваем входы.
         let mut schema_changed = false;
+        let mut schema_replaced = false;
         if territory.schema_version < crate::territory::SCHEMA_VERSION {
             if territory.is_legacy_default() {
                 territory = crate::territory::seed_territory();
                 schema_changed = true;
+                schema_replaced = true;
             } else {
                 territory.schema_version = crate::territory::SCHEMA_VERSION;
                 territory.sync_all_entrances();
@@ -146,6 +152,7 @@ impl Storage {
         }
         if schema_changed {
             self.schema_migrated = true;
+            self.schema_replaced = schema_replaced;
             let _ = self.save_board(&board);
         }
         board
@@ -166,5 +173,76 @@ impl Storage {
     pub fn reset(&mut self) -> rusqlite::Result<()> {
         self.conn.execute_batch("DELETE FROM rolls; DELETE FROM tasks; DELETE FROM history; DELETE FROM meta;")?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::territory::{seed_territory, SCHEMA_VERSION};
+    use crate::model::Settings;
+
+    fn legacy_territory() -> crate::model::Territory {
+        let mut t = seed_territory();
+        t.schema_version = 1;
+        for c in t.containers.iter_mut() {
+            c.w = 36.0;
+            c.h = 20.0;
+        }
+        // Расстояния старой схемы v0.5.0.
+        let legacy = [
+            ("e1", 45.0), ("e2", 20.0), ("e3", 20.0), ("e4", 40.0), ("e5", 40.0),
+            ("e6", 40.0), ("e7", 45.0), ("e8", 25.0), ("e9", 22.0), ("e10", 25.0),
+            ("e11", 6.0), ("e12", 20.0), ("e13", 20.0), ("e14", 40.0), ("e15", 40.0),
+            ("e16", 40.0), ("e17", 40.0), ("e19", 110.0), ("e20", 95.0), ("e21", 60.0),
+        ];
+        t.edges.retain(|e| legacy.iter().any(|(id, _)| *id == e.id));
+        for e in t.edges.iter_mut() {
+            e.distance_m = legacy.iter().find(|(id, _)| *id == e.id).unwrap().1;
+            e.closed = false;
+        }
+        t
+    }
+
+    fn store(storage: &mut Storage, t: &crate::model::Territory) {
+        storage
+            .set_meta("territory", &serde_json::to_string(t).unwrap())
+            .unwrap();
+    }
+
+    #[test]
+    fn untouched_legacy_schema_is_replaced() {
+        let mut st = Storage::open_in_memory().unwrap();
+        store(&mut st, &legacy_territory());
+        let board = st.load_board();
+        assert!(st.schema_migrated);
+        assert!(st.schema_replaced);
+        assert_eq!(board.territory.schema_version, SCHEMA_VERSION);
+        assert_eq!(board.territory.container("К01").unwrap().w, 20.0);
+    }
+
+    #[test]
+    fn user_changes_survive_migration() {
+        let mut st = Storage::open_in_memory().unwrap();
+        let mut t = legacy_territory();
+        // Пользователь ввёл свои расстояния и закрыл проход.
+        if let Some(e) = t.edges.iter_mut().find(|e| e.id == "e1") {
+            e.distance_m = 33.0;
+        }
+        if let Some(e) = t.edges.iter_mut().find(|e| e.id == "e2") {
+            e.closed = true;
+        }
+        t.settings = Settings { walk_speed_m_per_min: 55.0, ..Settings::default() };
+        store(&mut st, &t);
+
+        let board = st.load_board();
+        assert!(st.schema_migrated);
+        assert!(!st.schema_replaced, "пользовательскую схему целиком не заменяем");
+        let e1 = board.territory.edges.iter().find(|e| e.id == "e1").unwrap();
+        assert!((e1.distance_m - 33.0).abs() < 1e-9, "расстояние потеряно");
+        let e2 = board.territory.edges.iter().find(|e| e.id == "e2").unwrap();
+        assert!(e2.closed, "закрытый проход потерян");
+        assert!((board.territory.settings.walk_speed_m_per_min - 55.0).abs() < 1e-9);
+        assert_eq!(board.territory.schema_version, SCHEMA_VERSION);
     }
 }

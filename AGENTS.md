@@ -7,7 +7,9 @@
 
 «Нейрогрузчик» — standalone Android-приложение для комплектовщика роликов ткани,
 работающего пешком. Стек: **Rust + Slint** (`backend-android-activity-06`, `NativeActivity`),
-**без Kotlin/Java/JNI и без Gradle**. APK собирается `cargo-apk2`.
+**без Java/Kotlin-кода приложения и без Gradle**. JNI используется только для
+системных вызовов Android (разрешения, камера, файлы) в `app/src/android_glue.rs`.
+APK собирается `cargo-apk2`.
 
 - `core/` — ядро `neurocore` (модели, схема территории, маршрутизация Дейкстра + Хелд–Карп,
   SQLite через rusqlite, задания, история). Без UI. Здесь же тесты (`cargo test`).

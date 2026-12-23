@@ -60,6 +60,7 @@ struct AppState {
     confirm_delete_until: Option<i64>,
     confirm_finish_until: Option<i64>,
     confirm_reset_until: Option<i64>,
+    confirm_schema_until: Option<i64>,
     task_pick_filter: String,
     undos: HashMap<String, TakeUndo>,
 }
@@ -103,6 +104,7 @@ impl AppState {
             confirm_delete_until: None,
             confirm_finish_until: None,
             confirm_reset_until: None,
+            confirm_schema_until: None,
             task_pick_filter: String::new(),
             undos: HashMap::new(),
         }
@@ -276,9 +278,13 @@ impl Controller {
         }));
         Controller::wire(&c);
         c.borrow().refresh_all();
-        if c.borrow().state.storage.schema_migrated {
+        if c.borrow().state.storage.schema_replaced {
             c.borrow().toast(
                 "Схема склада обновлена: контейнеры 1–4 в ряд, 5–8 над ними. Проверьте на карте",
+            );
+        } else if c.borrow().state.storage.schema_migrated {
+            c.borrow().toast(
+                "Входы контейнеров подтянуты к новым правилам схемы. Проверьте карту и расстояния",
             );
         }
         c
@@ -312,14 +318,19 @@ impl Controller {
         }
     }
 
-    /// Точки маршрута в координатах схемы — для линии и анимации на карте.
-    fn route_points(&self) -> Vec<(f64, f64)> {
+    /// Точки маршрута (узел + координаты) — для линии, анимации и подписи участка.
+    fn route_nodes(&self) -> Vec<(String, f64, f64)> {
         let t = &self.state.board.territory;
         match &self.state.route {
             Some(r) => r
                 .map_path
                 .iter()
-                .filter_map(|id| t.nodes.iter().find(|n| &n.id == id).map(|n| (n.x, n.y)))
+                .filter_map(|id| {
+                    t.nodes
+                        .iter()
+                        .find(|n| &n.id == id)
+                        .map(|n| (n.id.clone(), n.x, n.y))
+                })
                 .collect(),
             None => Vec::new(),
         }
@@ -328,7 +339,8 @@ impl Controller {
     /// Позиция «человечка» на маршруте по прогрессу анимации.
     fn refresh_anim(&self) {
         let ui = &self.ui;
-        let pts = self.route_points();
+        let nodes = self.route_nodes();
+        let pts: Vec<(f64, f64)> = nodes.iter().map(|(_, x, y)| (*x, *y)).collect();
         if pts.len() < 2 {
             ui.set_anim_label("".into());
             return;
@@ -356,25 +368,29 @@ impl Controller {
         }
         ui.set_anim_mx(mv.fx(pos.0));
         ui.set_anim_my(mv.fy(pos.1));
-        let near = pts
+        // Ближайший узел маршрута по идентификатору, а не по координатам: входы
+        // первого и второго этажа стоят в одних и тех же точках.
+        let near_idx = nodes
             .iter()
-            .min_by(|a, b| {
-                let da = (a.0 - pos.0).powi(2) + (a.1 - pos.1).powi(2);
-                let db = (b.0 - pos.0).powi(2) + (b.1 - pos.1).powi(2);
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
+                let da = (a.1 - pos.0).powi(2) + (a.2 - pos.1).powi(2);
+                let db = (b.1 - pos.0).powi(2) + (b.2 - pos.1).powi(2);
                 da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
             })
-            .copied()
-            .unwrap_or(pos);
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        let near_id = nodes[near_idx].0.clone();
         let label = t
             .nodes
             .iter()
-            .find(|n| (n.x - near.0).abs() < 1e-6 && (n.y - near.1).abs() < 1e-6)
+            .find(|n| n.id == near_id)
             .map(|n| {
                 if matches!(n.kind, NodeKind::Entrance) {
                     t.containers
                         .iter()
                         .find(|c| c.entrance_node == n.id)
-                        .map(|c| format!("у входа: {}", c.name))
+                        .map(|c| format!("у входа: {} ({} этаж)", c.name, c.level))
                         .unwrap_or_else(|| n.label.clone())
                 } else {
                     n.label.clone()
@@ -930,12 +946,16 @@ impl Controller {
         ui.set_map_boxes(ModelRc::new(VecModel::from(boxes)));
 
         // Линия маршрута поверх схемы (по узлам map_path) и точка анимации.
-        let pts = self.route_points();
+        let nodes = self.route_nodes();
         let mut cmds = String::new();
-        if pts.len() >= 2 {
-            cmds.push_str(&format!("M {} {}", round1(sx(pts[0].0)), round1(sy(pts[0].1))));
-            for p in pts.iter().skip(1) {
-                cmds.push_str(&format!(" L {} {}", round1(sx(p.0)), round1(sy(p.1))));
+        if nodes.len() >= 2 {
+            cmds.push_str(&format!(
+                "M {} {}",
+                round1(sx(nodes[0].1)),
+                round1(sy(nodes[0].2))
+            ));
+            for n in nodes.iter().skip(1) {
+                cmds.push_str(&format!(" L {} {}", round1(sx(n.1)), round1(sy(n.2))));
             }
         }
         ui.set_route_cmds(cmds.into());
@@ -2319,7 +2339,8 @@ impl Controller {
             let cc = c.clone();
             ui.on_anim_tick(move || {
                 let mut s = cc.borrow_mut();
-                let pts = s.route_points();
+                let pts: Vec<(f64, f64)> =
+                    s.route_nodes().iter().map(|(_, x, y)| (*x, *y)).collect();
                 if pts.len() < 2 {
                     return;
                 }
@@ -2359,13 +2380,26 @@ impl Controller {
                     s.refresh_distances();
                     return;
                 }
-                s.state
+                let ok = s
+                    .state
                     .board
                     .territory
                     .set_warehouse_distance_m(&id, m);
+                let name = s.state.board.territory.container_name(&id);
+                if !ok {
+                    // Верхний контейнер не может быть ближе лестницы — честно говорим об этом.
+                    let floor = s.state.board.territory.stairs_m().unwrap_or(0.0);
+                    s.toast(&format!(
+                        "До {}: значение {:.1} м не подходит. Для 2 этажа минимум {:.1} м (лестница)",
+                        name,
+                        m,
+                        floor + 1.0
+                    ));
+                    s.refresh_distances();
+                    return;
+                }
                 s.state.persist();
                 s.after_territory_change();
-                let name = s.state.board.territory.container_name(&id);
                 let actual = s
                     .state
                     .board
@@ -2405,10 +2439,15 @@ impl Controller {
                     s.refresh_distances();
                     return;
                 }
-                s.state.board.territory.set_stairs_m(m);
+                if !s.state.board.territory.set_stairs_m(m) {
+                    s.toast("Длина лестницы должна быть от 1 до 100 м");
+                    s.refresh_distances();
+                    return;
+                }
                 s.state.persist();
                 s.after_territory_change();
-                s.toast(&format!("Лестница 1 → 2 этаж: {:.1} м", m));
+                let actual = s.state.board.territory.stairs_m().unwrap_or(m);
+                s.toast(&format!("Лестница 1 → 2 этаж: {:.1} м", actual));
             });
         }
 
@@ -2417,6 +2456,15 @@ impl Controller {
             let cc = c.clone();
             ui.on_territory_reset(move || {
                 let mut s = cc.borrow_mut();
+                let now = neurocore::now_ts();
+                if !confirm_armed(s.state.confirm_schema_until, now) {
+                    s.state.confirm_schema_until = Some(now + 6);
+                    s.toast(
+                        "Сброс схемы заменит позиции, расстояния и проходы. Нажмите ещё раз в течение 6 секунд",
+                    );
+                    return;
+                }
+                s.state.confirm_schema_until = None;
                 s.state.board.territory = neurocore::territory::seed_territory();
                 s.state.persist();
                 s.state.anim_t = 0.0;
@@ -2518,11 +2566,8 @@ impl Controller {
                 let mut s = cc.borrow_mut();
                 let back = s.state.edges_back_screen;
                 s.ui.set_screen(back);
-                if back == 6 {
-                    s.refresh_map();
-                } else {
-                    s.refresh_all();
-                }
+                s.after_territory_change();
+                s.refresh_all();
             });
         }
 
@@ -2536,7 +2581,7 @@ impl Controller {
                     e.distance_m = (e.distance_m + delta as f64).clamp(1.0, 2000.0);
                 }
                 s.state.persist();
-                s.refresh_map();
+                s.after_territory_change();
             });
         }
 
@@ -2550,7 +2595,7 @@ impl Controller {
                     e.closed = !e.closed;
                 }
                 s.state.persist();
-                s.refresh_map();
+                s.after_territory_change();
             });
         }
 
@@ -2562,11 +2607,13 @@ impl Controller {
                 let now = neurocore::now_ts();
                 let any_expired = confirm_expired(s.state.confirm_delete_until, now)
                     || confirm_expired(s.state.confirm_finish_until, now)
-                    || confirm_expired(s.state.confirm_reset_until, now);
+                    || confirm_expired(s.state.confirm_reset_until, now)
+                    || confirm_expired(s.state.confirm_schema_until, now);
                 if any_expired {
                     s.state.confirm_delete_until = None;
                     s.state.confirm_finish_until = None;
                     s.state.confirm_reset_until = None;
+                    s.state.confirm_schema_until = None;
                     s.refresh_confirm_labels();
                 }
             });
@@ -2599,8 +2646,9 @@ impl Controller {
                 st.climb_seconds = cs;
                 st.descent_seconds = ds;
                 s.state.persist();
+                s.after_territory_change();
                 s.refresh_all();
-                s.toast("Настройки сохранены");
+                s.toast("Настройки сохранены, время маршрута пересчитано");
             });
         }
 
@@ -2628,6 +2676,8 @@ impl Controller {
                         s.state.detail_id.clear();
                         s.state.task_id.clear();
                         s.state.route = None;
+                        s.state.route_src = RouteSrc::None;
+                        s.state.anim_t = 0.0;
                         s.state.undos.clear();
                         s.state.persist();
                         s.refresh_all();
