@@ -469,6 +469,7 @@ impl Territory {
         if !meters.is_finite() || meters <= 0.0 {
             return false;
         }
+        let meters = meters.clamp(1.0, 100.0);
         let v = (meters * 10.0).round() / 10.0;
         let edge_id = match self
             .edges

@@ -937,6 +937,7 @@ mod tests {
         assert!(r.unreachable.is_empty());
     }
 
+    #[test]
     fn tour_visits_all_and_returns() {
         let t = seed_territory();
         let rolls = vec![

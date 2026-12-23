@@ -356,30 +356,31 @@ impl Controller {
         let target = self.state.anim_t.rem_euclid(1.0) * total;
         let mut acc = 0.0;
         let mut pos = pts[0];
-        for w in pts.windows(2) {
+        let mut seg_idx = 0usize;
+        let mut seg_f = 0.0f64;
+        for (i, w) in pts.windows(2).enumerate() {
             let l = seg(w[0], w[1]);
             if acc + l >= target {
                 let f = if l > 0.0 { (target - acc) / l } else { 0.0 };
                 pos = (w[0].0 + (w[1].0 - w[0].0) * f, w[0].1 + (w[1].1 - w[0].1) * f);
+                seg_idx = i;
+                seg_f = f;
                 break;
             }
             acc += l;
             pos = w[1];
+            seg_idx = i;
+            seg_f = 1.0;
         }
         ui.set_anim_mx(mv.fx(pos.0));
         ui.set_anim_my(mv.fy(pos.1));
-        // Ближайший узел маршрута по идентификатору, а не по координатам: входы
-        // первого и второго этажа стоят в одних и тех же точках.
-        let near_idx = nodes
-            .iter()
-            .enumerate()
-            .min_by(|(_, a), (_, b)| {
-                let da = (a.1 - pos.0).powi(2) + (a.2 - pos.1).powi(2);
-                let db = (b.1 - pos.0).powi(2) + (b.2 - pos.1).powi(2);
-                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .map(|(i, _)| i)
-            .unwrap_or(0);
+        // Подпись берём по сегменту пути, а не по ближайшей координате: входы 1-го
+        // и 2-го этажа стоят в одних точках, и «ближайший» узел путал этажи.
+        let near_idx = if seg_f >= 0.5 {
+            (seg_idx + 1).min(nodes.len() - 1)
+        } else {
+            seg_idx
+        };
         let near_id = nodes[near_idx].0.clone();
         let label = t
             .nodes
@@ -2387,13 +2388,16 @@ impl Controller {
                     .set_warehouse_distance_m(&id, m);
                 let name = s.state.board.territory.container_name(&id);
                 if !ok {
-                    // Верхний контейнер не может быть ближе лестницы — честно говорим об этом.
-                    let floor = s.state.board.territory.stairs_m().unwrap_or(0.0);
+                    let t = &s.state.board.territory;
+                    let level = t.container(&id).map(|c| c.level).unwrap_or(1);
+                    let min = if level >= 2 {
+                        t.stairs_m().unwrap_or(0.0) + 1.0
+                    } else {
+                        1.0
+                    };
                     s.toast(&format!(
-                        "До {}: значение {:.1} м не подходит. Для 2 этажа минимум {:.1} м (лестница)",
-                        name,
-                        m,
-                        floor + 1.0
+                        "До {}: значение {:.1} м не подходит, минимум {:.1} м",
+                        name, m, min
                     ));
                     s.refresh_distances();
                     return;
@@ -2421,10 +2425,12 @@ impl Controller {
                     .warehouse_distance_m(&id)
                     .unwrap_or(0.0);
                 let target = (cur + delta as f64).max(1.0);
-                s.state
-                    .board
-                    .territory
-                    .set_warehouse_distance_m(&id, target);
+                let ok = s.state.board.territory.set_warehouse_distance_m(&id, target);
+                if !ok {
+                    s.toast("Дальше уменьшать некуда: минимум пути до контейнера");
+                    s.refresh_distances();
+                    return;
+                }
                 s.state.persist();
                 s.after_territory_change();
             });
@@ -2440,7 +2446,7 @@ impl Controller {
                     return;
                 }
                 if !s.state.board.territory.set_stairs_m(m) {
-                    s.toast("Длина лестницы должна быть от 1 до 100 м");
+                    s.toast("Длина лестницы должна быть больше нуля");
                     s.refresh_distances();
                     return;
                 }

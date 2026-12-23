@@ -200,7 +200,7 @@ minSdk 26 (Android 8.0), targetSdk 35, ABI `arm64-v8a`, метка «Нейро�
   `AndroidApp::run_on_java_main_thread`.
 - `app/Cargo.toml`: добавлены зависимости `pure-onnx-ocr`, `image`, а для Android —
   `camera-rs`, `jni 0.21`. Версии `core/app` подняты до 0.4.0.
-- Локальная проверка: `cargo test` в `core` — 30 юнит-тестов + 1 интеграционный;
+- Локальная проверка: `cargo test` в `core` — 51 юнит-тест ядра + 1 интеграционный;
   `cargo check` приложения на хосте компилируется (warnings); Android-модули камеры
   и JNI проверены отдельным пробником `android_probe` под `aarch64-linux-android`.
   Полная Android-сборка `i-slint-backend-android-activity` локально требует Android
