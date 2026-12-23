@@ -9,6 +9,7 @@ export struct ContainerTile { id: string, title: string, subtitle: string, }
 export struct RackCell { section: int, level: int, label: string, sub: string, count: int, selected: bool, empty: bool, }
 export struct StopRow { order: string, title: string, subtitle: string, cells: string, cid: string, }
 export struct EdgeRow { id: string, title: string, distance: string, closed: bool, }
+export struct DistRow { id: string, title: string, value: string, hint: string, }
 export struct HistRow { title: string, subtitle: string, }
 export struct MapLine { cmds: string, kind: int, }
 export struct MapBox { id: string, mx: float, my: float, mw: float, mh: float, label: string, kind: int, hi: bool, }
@@ -145,12 +146,54 @@ component RackGrid inherits Rectangle {
     }
 }
 
+component FieldBox inherits VerticalLayout {
+    in property <string> label;
+    in property <string> unit: "";
+    in property <string> hint: "";
+    in property <string> placeholder: "";
+    in property <length> ih: 54px;
+    in-out property <string> text;
+    callback edited(string);
+
+    spacing: 3px;
+    Text { text: root.label; color: #A9C0D8; font-size: 12px; font-weight: 700; }
+    HorizontalLayout {
+        spacing: 6px;
+        LineEdit {
+            text <=> root.text;
+            placeholder-text: root.placeholder;
+            height: root.ih;
+            font-size: 16px;
+            horizontal-stretch: 1;
+            edited(t) => { root.edited(t); }
+        }
+        if (root.unit != "") : Text {
+            text: root.unit;
+            color: #F2C14E;
+            font-size: 14px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+    if (root.hint != "") : Text {
+        text: root.hint;
+        color: #8FA6BC;
+        font-size: 11px;
+        wrap: word-wrap;
+    }
+}
+
 component MapCanvas inherits Rectangle {
     in property <[MapLine]> lines;
     in property <[MapBox]> boxes;
     in property <[MapDot]> dots;
     in property <bool> edit_mode: false;
     in property <int> floor: 1;
+    in property <string> route_cmds: "";
+    in property <bool> anim_on: false;
+    in property <float> anim_mx: 0.0;
+    in property <float> anim_my: 0.0;
+    in property <string> anim_label: "";
     callback box_click(string);
     callback drag_end(string, float, float);
 
@@ -179,6 +222,19 @@ component MapCanvas inherits Rectangle {
         commands: l.cmds;
         stroke: l.kind == 0 ? #7FB3D5 : (l.kind == 1 ? #F2C14E : #E57373);
         stroke-width: l.kind == 1 ? 4px : 2px;
+    }
+    if (root.route_cmds != "") : Path {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        viewbox-width: 360;
+        viewbox-height: 380;
+        commands: root.route_cmds;
+        fill: transparent;
+        stroke: #F2C14E;
+        stroke-width: 5px;
+        opacity: 0.6;
     }
     for b in root.boxes : Rectangle {
         x: root.width * b.mx;
@@ -269,6 +325,16 @@ component MapCanvas inherits Rectangle {
             overflow: elide;
         }
     }
+    if (root.anim_on && root.anim_label != "") : Rectangle {
+        x: root.width * root.anim_mx - 9px;
+        y: root.height * root.anim_my - 9px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: #FFFFFF;
+        border-width: 3px;
+        border-color: #F2C14E;
+    }
 }
 
 export component MainWindow inherits Window {
@@ -339,6 +405,18 @@ export component MainWindow inherits Window {
     in-out property <int> map_floor: 1;
     in-out property <bool> map_edit: false;
 
+    // Анимация маршрута на карте
+    in-out property <string> route_cmds: "";
+    in-out property <bool> anim_on: true;
+    in-out property <float> anim_mx: 0.0;
+    in-out property <float> anim_my: 0.0;
+    in-out property <string> anim_label: "";
+
+    // Расстояния от склада (экран «Расстояния»)
+    in-out property <[DistRow]> dist_rows;
+    in-out property <string> stairs_value: "";
+    in-out property <string> distance_note: "";
+
     // Выбор роликов для задания
     in-out property <[TaskPickRow]> task_pick_rows;
     in-out property <string> task_pick_search: "";
@@ -371,6 +449,8 @@ export component MainWindow inherits Window {
     in-out property <string> scan_meters: "";
     in-out property <bool> scan_user_edited: false;
     in-out property <bool> scan_has_result: false;
+    in-out property <bool> scan_frozen: false;
+    in-out property <string> scan_support: "";
     in-out property <[TextRow]> photo_rows;
     in-out property <string> photos_info: "";
 
@@ -384,6 +464,13 @@ export component MainWindow inherits Window {
     in-out property <string> reset_demo_label: "Сбросить схему и демо-данные";
 
     callback nav(int);
+    callback anim_tick();
+    callback anim_toggle();
+    callback dist_edit(string, string);
+    callback dist_step(string, int);
+    callback stairs_edit(string);
+    callback scan_freeze();
+    callback territory_reset();
     callback set_mode(bool);
     callback search_changed(string);
     callback search_clear();
@@ -457,6 +544,12 @@ export component MainWindow inherits Window {
         interval: 1000ms;
         running: root.screen == 2 || root.screen == 4 || root.screen == 7;
         triggered => { root.confirm_tick(); }
+    }
+
+    Timer {
+        interval: 100ms;
+        running: root.screen == 6 && root.anim_on;
+        triggered => { root.anim_tick(); }
     }
 
     vertical-layout-top := VerticalLayout {
@@ -672,13 +765,13 @@ export component MainWindow inherits Window {
                             clicked => { root.roll_take_toggle(root.detail_id); }
                         }
                         Text { text: root.detail_status; color: #DCE7F3; font-size: 14px; }
-                        LineEdit { text <=> root.detail_name; placeholder-text: "Название ткани"; height: 54px; font-size: 16px; }
-                        LineEdit { text <=> root.detail_color; placeholder-text: "Цвет"; height: 54px; font-size: 16px; }
-                        LineEdit { text <=> root.detail_length; placeholder-text: "Метраж, м (например 50)"; height: 54px; font-size: 16px; }
+                        FieldBox { label: "Название ткани"; placeholder: "Например: Футер"; hint: "Как на этикетке — по этому названию ролик ищут в списке."; text <=> root.detail_name; }
+                        FieldBox { label: "Цвет"; placeholder: "Например: синий"; hint: "Цвет ткани с этикетки, свободным текстом."; text <=> root.detail_color; }
+                        FieldBox { label: "Метраж"; unit: "м"; placeholder: "Например 50"; hint: "Длина ролика в метрах. Можно вводить 50,5 или 50.5."; text <=> root.detail_length; }
                         if (root.expert) : VerticalLayout {
                             spacing: 8px;
-                            LineEdit { text <=> root.detail_batch; placeholder-text: "Партия (необязательно)"; height: 48px; font-size: 15px; }
-                            LineEdit { text <=> root.detail_notes; placeholder-text: "Заметка к ролику"; height: 48px; font-size: 15px; }
+                            FieldBox { label: "Партия"; placeholder: "Необязательно"; hint: "Номер партии поставки, если указан на этикетке."; ih: 48px; text <=> root.detail_batch; }
+                            FieldBox { label: "Заметка к ролику"; placeholder: "Например: с браком по краю"; hint: "Свободный комментарий, виден только в карточке ролика."; ih: 48px; text <=> root.detail_notes; }
                         }
                         Rectangle {
                             background: #16344F;
@@ -850,10 +943,30 @@ export component MainWindow inherits Window {
                             lines: root.map_lines;
                             boxes: root.map_boxes;
                             dots: root.map_dots;
+                            route_cmds: root.route_cmds;
+                            anim_on: root.anim_on;
+                            anim_mx: root.anim_mx;
+                            anim_my: root.anim_my;
+                            anim_label: root.anim_label;
                             edit_mode: false;
                             floor: root.map_floor;
                             box_click(id) => { root.map_box_click(id); }
                             drag_end(id, mx, my) => { root.map_box_drag_end(id, mx, my); }
+                        }
+                        if (root.anim_label != "") : Text { text: root.anim_label; color: #F2C14E; font-size: 13px; wrap: word-wrap; }
+                        if (root.route_cmds != "") : BigBtn {
+                            label: root.anim_on ? "Анимация маршрута: включена" : "Анимация маршрута: выключена";
+                            sub: "движение по маршруту по кругу, с подсветкой шага";
+                            kind: 1;
+                            bh: 52px;
+                            clicked => { root.anim_toggle(); }
+                        }
+                        if (root.expert) : BigBtn {
+                            label: "Сбросить схему к стандартной";
+                            sub: "контейнеры 1–4 в ряд, 5–8 над ними; ролики и задания сохраняются";
+                            kind: 3;
+                            bh: 52px;
+                            clicked => { root.territory_reset(); }
                         }
                         Text { text: root.map_note; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
                         Text { text: "Цвета: синий - 1 этаж (1-й - 4-й), бирюзовый - 2 этаж (5-й - 8-й), зелёный - Микро-Чашкин (куча), оранжевый - Чашкин, фиолетовый - склад."; color: #8FA6BC; font-size: 11px; wrap: word-wrap; }
@@ -880,11 +993,11 @@ export component MainWindow inherits Window {
                         if (root.expert) : VerticalLayout {
                             spacing: 8px;
                             Text { text: "Параметры маршрута"; color: #A9C0D8; font-size: 13px; font-weight: 700; }
-                            LineEdit { text <=> root.settings_speed; placeholder-text: "Скорость шага, м/мин (обычно 60)"; height: 48px; font-size: 15px; }
-                            LineEdit { text <=> root.settings_climb_penalty; placeholder-text: "Штраф за подъём, усл. м (обычно 12)"; height: 48px; font-size: 15px; }
-                            LineEdit { text <=> root.settings_descent_penalty; placeholder-text: "Штраф за спуск, усл. м (обычно 3)"; height: 48px; font-size: 15px; }
-                            LineEdit { text <=> root.settings_climb_seconds; placeholder-text: "Время подъёма, сек (обычно 30)"; height: 48px; font-size: 15px; }
-                            LineEdit { text <=> root.settings_descent_seconds; placeholder-text: "Время спуска, сек (обычно 12)"; height: 48px; font-size: 15px; }
+                            FieldBox { label: "Скорость шага с грузом"; unit: "м/мин"; placeholder: "Обычно 60"; hint: "Сколько метров вы проходите за минуту. Влияет на оценку времени маршрута."; ih: 48px; text <=> root.settings_speed; }
+                            FieldBox { label: "Штраф за подъём"; unit: "усл. м"; placeholder: "Обычно 12"; hint: "Насколько подъём по лестнице «дороже» метра пути. Больше значение — реже выбираются контейнеры 5–8."; ih: 48px; text <=> root.settings_climb_penalty; }
+                            FieldBox { label: "Штраф за спуск"; unit: "усл. м"; placeholder: "Обычно 3"; hint: "То же для спуска: чем больше, тем реже маршрут идёт через второй этаж вниз."; ih: 48px; text <=> root.settings_descent_penalty; }
+                            FieldBox { label: "Время подъёма по лестнице"; unit: "сек"; placeholder: "Обычно 30"; hint: "Сколько секунд занимает подъём с 1-го на 2-й этаж."; ih: 48px; text <=> root.settings_climb_seconds; }
+                            FieldBox { label: "Время спуска по лестнице"; unit: "сек"; placeholder: "Обычно 12"; hint: "Сколько секунд занимает спуск со 2-го на 1-й этаж."; ih: 48px; text <=> root.settings_descent_seconds; }
                             BigBtn { label: "Сохранить настройки"; kind: 0; bh: 52px; clicked => { root.settings_save(); } }
                             BigBtn { label: "Редактор расстояний и проходов"; kind: 1; bh: 52px; clicked => { root.nav(8); } }
                             Text { text: "Резервное копирование"; color: #A9C0D8; font-size: 13px; font-weight: 700; }
@@ -909,7 +1022,44 @@ export component MainWindow inherits Window {
                             MiniBtn { label: "<"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.edges_back(); } }
                             Text { text: "Редактор расстояний"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
                         }
-                        Text { text: "Условные метры. Настройте под реальную площадку. Закрытый проход исключается из маршрута."; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                        Text { text: "Расстояния от склада"; color: #F2C14E; font-size: 15px; font-weight: 700; }
+                        Text { text: "Введите метры по проходам: от здания склада до входа в контейнер. Для 5–8 входит подъём по лестнице."; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                        for d in root.dist_rows : VerticalLayout {
+                            spacing: 3px;
+                            Text { text: d.title; color: #FFFFFF; font-size: 14px; font-weight: 700; }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                MiniBtn { label: "-10"; kind: 1; bw: 52px; bh: 46px; fs: 14px; clicked => { root.dist_step(d.id, -10); } }
+                                MiniBtn { label: "-1"; kind: 1; bw: 44px; bh: 46px; fs: 14px; clicked => { root.dist_step(d.id, -1); } }
+                                LineEdit {
+                                    text: d.value;
+                                    height: 46px;
+                                    font-size: 15px;
+                                    horizontal-stretch: 1;
+                                    edited(t) => { root.dist_edit(d.id, t); }
+                                }
+                                Text { text: "м"; color: #F2C14E; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                                MiniBtn { label: "+1"; kind: 1; bw: 44px; bh: 46px; fs: 14px; clicked => { root.dist_step(d.id, 1); } }
+                                MiniBtn { label: "+10"; kind: 1; bw: 52px; bh: 46px; fs: 14px; clicked => { root.dist_step(d.id, 10); } }
+                            }
+                            if (d.hint != "") : Text { text: d.hint; color: #8FA6BC; font-size: 11px; wrap: word-wrap; }
+                        }
+                        Text { text: "Лестница между этажами"; color: #F2C14E; font-size: 15px; font-weight: 700; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            LineEdit {
+                                text: root.stairs_value;
+                                height: 46px;
+                                font-size: 15px;
+                                horizontal-stretch: 1;
+                                edited(t) => { root.stairs_edit(t); }
+                            }
+                            Text { text: "м"; color: #F2C14E; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                        }
+                        Text { text: "Сколько метров прохода занимает подъём с 1-го на 2-й этаж."; color: #8FA6BC; font-size: 11px; wrap: word-wrap; }
+                        if (root.distance_note != "") : Text { text: root.distance_note; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                        Text { text: "Отдельные проходы (расширенный режим)"; color: #F2C14E; font-size: 15px; font-weight: 700; }
+                        Text { text: "Условные метры по рёбрам схемы. Закрытый проход исключается из маршрута."; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
                         for e in root.edges : VerticalLayout {
                             spacing: 3px;
                             Text { text: e.title; color: e.closed ? #FF8A80 : #FFFFFF; font-size: 14px; wrap: word-wrap; }
@@ -936,9 +1086,9 @@ export component MainWindow inherits Window {
                         }
                         if (root.picker_mode == 0) : VerticalLayout {
                             spacing: 8px;
-                            LineEdit { text <=> root.picker_field_name; placeholder-text: "Название ткани (обязательно)"; height: 54px; font-size: 17px; }
-                            LineEdit { text <=> root.picker_field_color; placeholder-text: "Цвет"; height: 54px; font-size: 17px; }
-                            LineEdit { text <=> root.picker_field_length; placeholder-text: "Метраж, м (например 50)"; height: 54px; font-size: 17px; }
+                            FieldBox { label: "Название ткани"; placeholder: "Обязательно, например: Футер"; hint: "Без названия ролик не сохранится."; ih: 54px; text <=> root.picker_field_name; }
+                            FieldBox { label: "Цвет"; placeholder: "Например: синий"; hint: "Цвет ткани с этикетки."; ih: 54px; text <=> root.picker_field_color; }
+                            FieldBox { label: "Метраж"; unit: "м"; placeholder: "Например 50"; hint: "Длина ролика в метрах. Можно вводить 50,5."; ih: 54px; text <=> root.picker_field_length; }
                         }
                         Text {
                             text: root.picker_step == 0 ? "Шаг 1 из 3 - выберите группу контейнеров на схеме" : (root.picker_step == 1 ? "Шаг 2 из 3 - выберите контейнер" : "Шаг 3 из 3 - выберите место");
@@ -1149,26 +1299,36 @@ export component MainWindow inherits Window {
                             }
                         }
                         Text { text: root.scan_status; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
-                        LineEdit {
+                        FieldBox {
+                            label: "Название ткани";
+                            placeholder: "Распознаётся автоматически";
+                            hint: "Можно поправить руками — правка важнее распознанного.";
                             text <=> root.scan_name;
-                            placeholder-text: "Название ткани";
-                            height: 54px;
-                            font-size: 17px;
                             edited(t) => { root.scan_edit_changed(); }
                         }
-                        LineEdit {
+                        FieldBox {
+                            label: "Цвет";
+                            placeholder: "Распознаётся автоматически";
+                            hint: "Цвет ткани с этикетки.";
                             text <=> root.scan_color;
-                            placeholder-text: "Цвет";
-                            height: 54px;
-                            font-size: 17px;
                             edited(t) => { root.scan_edit_changed(); }
                         }
-                        LineEdit {
+                        FieldBox {
+                            label: "Метраж";
+                            unit: "м";
+                            placeholder: "Распознаётся автоматически";
+                            hint: "Если на этикетке два числа (Gross/Net), берётся меньшее.";
                             text <=> root.scan_meters;
-                            placeholder-text: "Метраж, м";
-                            height: 54px;
-                            font-size: 17px;
                             edited(t) => { root.scan_edit_changed(); }
+                        }
+                        if (root.scan_support != "") : Text { text: root.scan_support; color: #F2C14E; font-size: 12px; wrap: word-wrap; }
+                        BigBtn {
+                            label: root.scan_frozen ? "Значения зафиксированы" : "Зафиксировать значения";
+                            sub: root.scan_frozen ? "поля больше не меняются сами" : "остановить скан и оставить текущие значения";
+                            kind: root.scan_frozen ? 2 : 1;
+                            bh: 56px;
+                            enabled: !root.scan_frozen;
+                            clicked => { root.scan_freeze(); }
                         }
                         HorizontalLayout {
                             spacing: 8px;

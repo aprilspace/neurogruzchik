@@ -7,6 +7,8 @@ use std::time::Instant;
 
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer, Weak};
 
+use neurocore::scan::ScanAccumulator;
+
 use crate::ocr::{spawn_ocr_worker, OcrHandle, RgbaFrame, ScanSource, ScanUpdate};
 use crate::{MainWindow, TextRow};
 
@@ -24,6 +26,8 @@ pub struct ScannerHub {
     ocr: OcrHandle,
     cam: Arc<Mutex<CamState>>,
     photo_mode: Arc<AtomicBool>,
+    /// Накопитель кадров: выбирает устойчивые значения и фиксирует их.
+    acc: Arc<Mutex<ScanAccumulator>>,
 }
 
 fn rgba_image(frame: RgbaFrame) -> Image {
@@ -51,20 +55,24 @@ fn summary(fields: &neurocore::label::LabelParse) -> String {
 impl ScannerHub {
     pub fn new(ui: Weak<MainWindow>) -> Self {
         let ui_for_ocr = ui.clone();
+        let acc = Arc::new(Mutex::new(ScanAccumulator::new()));
+        let acc_for_ocr = acc.clone();
         let ocr = spawn_ocr_worker(move |update: ScanUpdate| {
             let weak = ui_for_ocr.clone();
+            let acc_for_cb = acc_for_ocr.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     if ui.get_screen() != 12 {
                         return;
                     }
-                    apply_update(&ui, update);
+                    apply_update(&ui, update, &acc_for_cb);
                 }
             });
         });
         ScannerHub {
             ui,
             ocr,
+            acc,
             cam: Arc::new(Mutex::new(CamState {
                 stop: None,
                 running: None,
@@ -85,12 +93,17 @@ impl ScannerHub {
     /// Войти на экран сканера: сбросить поля и запустить камеру.
     pub fn enter(&self) {
         self.photo_mode.store(false, Ordering::SeqCst);
+        if let Ok(mut a) = self.acc.lock() {
+            a.reset();
+        }
         if let Some(ui) = self.ui.upgrade() {
             ui.set_scan_name("".into());
             ui.set_scan_color("".into());
             ui.set_scan_meters("".into());
             ui.set_scan_user_edited(false);
             ui.set_scan_has_result(false);
+            ui.set_scan_frozen(false);
+            ui.set_scan_support("".into());
             ui.set_scan_status("Наведите камеру на этикетку...".into());
         }
         self.start_camera(true);
@@ -113,6 +126,9 @@ impl ScannerHub {
             return;
         }
         if self.photo_mode.load(Ordering::SeqCst) {
+            return;
+        }
+        if self.ui.upgrade().map(|u| u.get_scan_frozen()).unwrap_or(false) {
             return;
         }
         let running = self
@@ -242,6 +258,27 @@ impl ScannerHub {
         spawn_camera_thread(stop, running, rotation, cb);
     }
 
+    /// Ручная фиксация: останавливает скан и оставляет текущие значения.
+    pub fn freeze(&self) {
+        let parsed = self.acc.lock().map(|mut a| a.freeze()).unwrap_or_default();
+        self.stop_camera();
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_scan_frozen(true);
+            ui.set_scan_has_result(true);
+            ui.set_scan_name(parsed.name.clone().into());
+            ui.set_scan_color(parsed.color.clone().into());
+            ui.set_scan_meters(parsed.meters_text().into());
+            ui.set_scan_user_edited(false);
+            let support = self
+                .acc
+                .lock()
+                .map(|a| a.support().describe())
+                .unwrap_or_default();
+            ui.set_scan_support(support.into());
+            ui.set_scan_status("Значения зафиксированы. Проверьте поля и подтвердите.".into());
+        }
+    }
+
     pub fn stop_camera(&self) {
         if let Ok(cam) = self.cam.lock() {
             if let Some(stop) = cam.stop.as_ref() {
@@ -298,7 +335,7 @@ impl ScannerHub {
     }
 }
 
-fn apply_update(ui: &MainWindow, u: ScanUpdate) {
+fn apply_update(ui: &MainWindow, u: ScanUpdate, acc: &Arc<Mutex<ScanAccumulator>>) {
     match u.source {
         ScanSource::Photo => {
             if let Some(p) = u.preview {
@@ -307,49 +344,82 @@ fn apply_update(ui: &MainWindow, u: ScanUpdate) {
         }
         ScanSource::Camera => {}
     }
+    if ui.get_scan_frozen() {
+        return;
+    }
     if let Some(err) = u.error {
         ui.set_scan_status(format!("Ошибка распознавания: {}", err).into());
         return;
     }
-    let user_edited = ui.get_scan_user_edited();
-    let has_any = !u.fields.name.is_empty() || !u.fields.color.is_empty() || u.fields.meters.is_some();
+    let has_any = !u.fields.name.is_empty()
+        || !u.fields.color.is_empty()
+        || u.fields.meters.is_some();
     if has_any {
+        // Уверенность условная: полный набор полей считаем более надёжным кадром.
+        let conf = if u.fields.is_complete() { 1.0 } else { 0.6 };
+        if let Ok(mut a) = acc.lock() {
+            a.push(&u.fields, conf);
+        }
+    }
+    let (auto_frozen, best, support_txt, frames) = {
+        let mut a = match acc.lock() {
+            Ok(a) => a,
+            Err(_) => return,
+        };
+        let auto_frozen = a.freeze_if_ready();
+        let best = match a.frozen() {
+            Some(f) => f.clone(),
+            None => a.best(),
+        };
+        (auto_frozen, best, a.support().describe(), a.frames())
+    };
+    if has_any || !support_txt.is_empty() {
+        ui.set_scan_support(support_txt.into());
+    }
+    if ui.get_scan_user_edited() {
+        // Правка пользователя важнее распознанного: поля не трогаем.
+        if has_any {
+            ui.set_scan_has_result(true);
+        }
+        return;
+    }
+    // Показываем не последний кадр, а накопленное лучшее значение по каждому полю.
+    if !best.name.is_empty() {
+        ui.set_scan_name(best.name.clone().into());
+    }
+    if !best.color.is_empty() {
+        ui.set_scan_color(best.color.clone().into());
+    }
+    if let Some(m) = best.meters {
+        ui.set_scan_meters(neurocore::label::format_meters(m).into());
+    }
+    if !(best.name.is_empty() && best.color.is_empty() && best.meters.is_none()) {
         ui.set_scan_has_result(true);
     }
-    if !user_edited {
-        // Пока пользователь не начал править поля, показываем распознанное.
-        if !u.fields.name.is_empty() {
-            ui.set_scan_name(u.fields.name.clone().into());
-        }
-        if !u.fields.color.is_empty() {
-            ui.set_scan_color(u.fields.color.clone().into());
-        }
-        if let Some(m) = u.fields.meters {
-            ui.set_scan_meters(neurocore::label::format_meters(m).into());
-        }
-    }
-    let s = summary(&u.fields);
     let prefix = match u.source {
         ScanSource::Camera => "",
         ScanSource::Photo => "Фото: ",
     };
-    let status = if has_any {
-        if u.fields.is_complete() {
-            format!("{}Распознано: {} ({} мс)", prefix, s, u.elapsed_ms)
-        } else if u.source == ScanSource::Photo {
-            format!("{}Распознано частично: {} — дополните вручную", prefix, s)
+    let status = if auto_frozen {
+        ui.set_scan_frozen(true);
+        format!(
+            "{}Все поля распознаны — значения зафиксированы ({} кадров). Проверьте и подтвердите.",
+            prefix, frames
+        )
+    } else if best.name.is_empty() && best.color.is_empty() && best.meters.is_none() {
+        if u.source == ScanSource::Photo {
+            "На фото не удалось найти параметры этикетки. Попробуйте другое фото или введите вручную"
+                .to_string()
         } else {
-            format!("Сканирую... {}", s)
+            "Наведите камеру на этикетку...".to_string()
         }
-    } else if u.source == ScanSource::Photo {
-        "На фото не удалось найти параметры этикетки. Попробуйте другое фото или введите вручную".to_string()
     } else {
-        "Наведите камеру на этикетку: держите её в кадре, распознавание идёт непрерывно".to_string()
-    };
-    let status = if user_edited && u.source == ScanSource::Camera && has_any {
-        format!("{} (поля изменены вручную — автообновление приостановлено)", status)
-    } else {
-        status
+        format!(
+            "{}Накоплено ({} кадров): {} — дополните пустые поля или нажмите «Зафиксировать»",
+            prefix,
+            frames,
+            summary(&best)
+        )
     };
     ui.set_scan_status(status.into());
 }

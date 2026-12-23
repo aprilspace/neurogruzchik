@@ -19,6 +19,15 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+/// Откуда построен текущий маршрут: нужен, чтобы пересобрать его после
+/// перетаскивания контейнера и правки расстояний.
+#[derive(Clone)]
+enum RouteSrc {
+    None,
+    Task(String),
+    Rolls(Vec<String>),
+}
+
 struct AppState {
     board: Board,
     storage: Storage,
@@ -26,7 +35,9 @@ struct AppState {
     detail_id: String,
     task_id: String,
     route: Option<Route>,
+    route_src: RouteSrc,
     route_back_screen: i32,
+    anim_t: f64,
     search: String,
     expert: bool,
     picker_mode: i32,
@@ -67,7 +78,9 @@ impl AppState {
             detail_id: String::new(),
             task_id: String::new(),
             route: None,
+            route_src: RouteSrc::None,
             route_back_screen: 0,
+            anim_t: 0.0,
             search: String::new(),
             expert: false,
             picker_mode: 0,
@@ -263,7 +276,177 @@ impl Controller {
         }));
         Controller::wire(&c);
         c.borrow().refresh_all();
+        if c.borrow().state.storage.schema_migrated {
+            c.borrow().toast(
+                "Схема склада обновлена: контейнеры 1–4 в ряд, 5–8 над ними. Проверьте на карте",
+            );
+        }
         c
+    }
+
+    /// Пересобирает текущий маршрут по сохранённому источнику (задание или отмеченные ролики).
+    fn rebuild_route(&mut self) -> bool {
+        let src = self.state.route_src.clone();
+        let r = match src {
+            RouteSrc::Task(t) => self.state.board.route_for_task(&t),
+            RouteSrc::Rolls(ids) => Some(self.state.board.route_for_rolls(&ids)),
+            RouteSrc::None => return false,
+        };
+        match r {
+            Some(r) => {
+                self.state.route = Some(r);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Общая реакция на правку схемы или расстояний: маршрут, карта, экран расстояний.
+    fn after_territory_change(&mut self) {
+        let had_route = self.state.route.is_some();
+        self.rebuild_route();
+        self.refresh_distances();
+        self.refresh_map();
+        if had_route && self.state.route.is_some() && self.ui.get_screen() == 5 {
+            self.refresh_route();
+        }
+    }
+
+    /// Точки маршрута в координатах схемы — для линии и анимации на карте.
+    fn route_points(&self) -> Vec<(f64, f64)> {
+        let t = &self.state.board.territory;
+        match &self.state.route {
+            Some(r) => r
+                .map_path
+                .iter()
+                .filter_map(|id| t.nodes.iter().find(|n| &n.id == id).map(|n| (n.x, n.y)))
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Позиция «человечка» на маршруте по прогрессу анимации.
+    fn refresh_anim(&self) {
+        let ui = &self.ui;
+        let pts = self.route_points();
+        if pts.len() < 2 {
+            ui.set_anim_label("".into());
+            return;
+        }
+        let t = &self.state.board.territory;
+        let mv = map_view(t);
+        let seg = |a: (f64, f64), b: (f64, f64)| ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+        let total: f64 = pts.windows(2).map(|w| seg(w[0], w[1])).sum();
+        if total <= 0.0 {
+            ui.set_anim_label("".into());
+            return;
+        }
+        let target = self.state.anim_t.rem_euclid(1.0) * total;
+        let mut acc = 0.0;
+        let mut pos = pts[0];
+        for w in pts.windows(2) {
+            let l = seg(w[0], w[1]);
+            if acc + l >= target {
+                let f = if l > 0.0 { (target - acc) / l } else { 0.0 };
+                pos = (w[0].0 + (w[1].0 - w[0].0) * f, w[0].1 + (w[1].1 - w[0].1) * f);
+                break;
+            }
+            acc += l;
+            pos = w[1];
+        }
+        ui.set_anim_mx(mv.fx(pos.0));
+        ui.set_anim_my(mv.fy(pos.1));
+        let near = pts
+            .iter()
+            .min_by(|a, b| {
+                let da = (a.0 - pos.0).powi(2) + (a.1 - pos.1).powi(2);
+                let db = (b.0 - pos.0).powi(2) + (b.1 - pos.1).powi(2);
+                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .copied()
+            .unwrap_or(pos);
+        let label = t
+            .nodes
+            .iter()
+            .find(|n| (n.x - near.0).abs() < 1e-6 && (n.y - near.1).abs() < 1e-6)
+            .map(|n| {
+                if matches!(n.kind, NodeKind::Entrance) {
+                    t.containers
+                        .iter()
+                        .find(|c| c.entrance_node == n.id)
+                        .map(|c| format!("у входа: {}", c.name))
+                        .unwrap_or_else(|| n.label.clone())
+                } else {
+                    n.label.clone()
+                }
+            })
+            .unwrap_or_default();
+        ui.set_anim_label(
+            format!(
+                "Анимация: {} · {:.0}% пути",
+                label,
+                self.state.anim_t.rem_euclid(1.0) * 100.0
+            )
+            .into(),
+        );
+    }
+
+    /// Экран «Расстояния»: метры от склада до каждого контейнера и лестница.
+    fn refresh_distances(&self) {
+        let ui = &self.ui;
+        let t = &self.state.board.territory;
+        let rows: Vec<DistRow> = t
+            .containers
+            .iter()
+            .map(|c| {
+                let d = t.warehouse_distance_m(&c.id).unwrap_or(0.0);
+                DistRow {
+                    id: c.id.clone().into(),
+                    title: format!(
+                        "{} — {} этаж",
+                        c.name,
+                        if c.level >= 2 { "2" } else { "1" }
+                    )
+                    .into(),
+                    value: format!("{:.1}", d).into(),
+                    hint: if c.level >= 2 {
+                        "включая лестницу 1 → 2 этаж".to_string()
+                    } else if c.kind != ContainerKind::Regular {
+                        "отдельный объект, путь по проходам".to_string()
+                    } else {
+                        String::new()
+                    }
+                    .into(),
+                }
+            })
+            .collect();
+        ui.set_dist_rows(ModelRc::new(VecModel::from(rows)));
+        ui.set_stairs_value(format!("{:.1}", t.stairs_m().unwrap_or(0.0)).into());
+        let mut notes: Vec<String> = Vec::new();
+        for a in t.containers.iter() {
+            for b in t.containers.iter() {
+                if a.id < b.id
+                    && a.level == b.level
+                    && (a.y - b.y).abs() < 0.05
+                    && (b.x - (a.x + a.w)).abs() < 0.05
+                {
+                    if let (Some(da), Some(db)) = (
+                        t.warehouse_distance_m(&a.id),
+                        t.warehouse_distance_m(&b.id),
+                    ) {
+                        notes.push(format!("{} → {}: {:.1} м", a.name, b.name, (db - da).abs()));
+                    }
+                }
+            }
+        }
+        ui.set_distance_note(
+            if notes.is_empty() {
+                String::new()
+            } else {
+                format!("Вдоль ряда получилось: {}", notes.join(", "))
+            }
+            .into(),
+        );
     }
 
     fn toast(&self, msg: &str) {
@@ -500,6 +683,7 @@ impl Controller {
         let ui = &self.ui;
         let st = &self.state;
         let b = &st.board;
+        self.refresh_distances();
 
         ui.set_expert(st.expert);
 
@@ -744,6 +928,18 @@ impl Controller {
             });
         }
         ui.set_map_boxes(ModelRc::new(VecModel::from(boxes)));
+
+        // Линия маршрута поверх схемы (по узлам map_path) и точка анимации.
+        let pts = self.route_points();
+        let mut cmds = String::new();
+        if pts.len() >= 2 {
+            cmds.push_str(&format!("M {} {}", round1(sx(pts[0].0)), round1(sy(pts[0].1))));
+            for p in pts.iter().skip(1) {
+                cmds.push_str(&format!(" L {} {}", round1(sx(p.0)), round1(sy(p.1))));
+            }
+        }
+        ui.set_route_cmds(cmds.into());
+        self.refresh_anim();
         ui.set_map_note(
             format!(
                 "Показан {} этаж. {} {}",
@@ -1782,8 +1978,17 @@ impl Controller {
                 if s.state.board.territory.set_container_position(&id, nx, ny) {
                     s.state.persist();
                     let name = s.state.board.territory.container_name(&id);
+                    let rebuilt = s.rebuild_route();
                     s.refresh_map();
-                    s.toast(&format!("{}: позиция сохранена (x {}, y {})", name, nx, ny));
+                    if rebuilt && s.state.route.is_some() {
+                        s.refresh_route();
+                        s.toast(&format!(
+                            "{}: позиция сохранена, маршрут перестроен по новому положению",
+                            name
+                        ));
+                    } else {
+                        s.toast(&format!("{}: позиция сохранена (x {}, y {})", name, nx, ny));
+                    }
                 } else {
                     s.refresh_map();
                 }
@@ -2109,6 +2314,128 @@ impl Controller {
             });
         }
 
+        // Анимация маршрута на карте: зацикленное движение по пути.
+        {
+            let cc = c.clone();
+            ui.on_anim_tick(move || {
+                let mut s = cc.borrow_mut();
+                let pts = s.route_points();
+                if pts.len() < 2 {
+                    return;
+                }
+                let total: f64 = pts
+                    .windows(2)
+                    .map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt())
+                    .sum();
+                if total <= 0.0 {
+                    return;
+                }
+                // Около 10 секунд на полный круг при логических координатах схемы.
+                s.state.anim_t = (s.state.anim_t + 2.0 / total).rem_euclid(1.0);
+                s.refresh_anim();
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_anim_toggle(move || {
+                let s = cc.borrow();
+                let on = !s.ui.get_anim_on();
+                s.ui.set_anim_on(on);
+                if on {
+                    s.refresh_anim();
+                }
+            });
+        }
+
+        // Расстояния: «склад → контейнер» и лестница 1 → 2 этаж.
+        {
+            let cc = c.clone();
+            ui.on_dist_edit(move |id, text| {
+                let mut s = cc.borrow_mut();
+                let id = id.to_string();
+                let m = parse_len(&text.to_string());
+                if m <= 0.0 {
+                    s.toast("Введите расстояние в метрах, например 30");
+                    s.refresh_distances();
+                    return;
+                }
+                s.state
+                    .board
+                    .territory
+                    .set_warehouse_distance_m(&id, m);
+                s.state.persist();
+                s.after_territory_change();
+                let name = s.state.board.territory.container_name(&id);
+                let actual = s
+                    .state
+                    .board
+                    .territory
+                    .warehouse_distance_m(&id)
+                    .unwrap_or(m);
+                s.toast(&format!("До {}: {:.1} м", name, actual));
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_dist_step(move |id, delta| {
+                let mut s = cc.borrow_mut();
+                let id = id.to_string();
+                let cur = s
+                    .state
+                    .board
+                    .territory
+                    .warehouse_distance_m(&id)
+                    .unwrap_or(0.0);
+                let target = (cur + delta as f64).max(1.0);
+                s.state
+                    .board
+                    .territory
+                    .set_warehouse_distance_m(&id, target);
+                s.state.persist();
+                s.after_territory_change();
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_stairs_edit(move |text| {
+                let mut s = cc.borrow_mut();
+                let m = parse_len(&text.to_string());
+                if m <= 0.0 {
+                    s.toast("Введите длину лестницы в метрах, например 6");
+                    s.refresh_distances();
+                    return;
+                }
+                s.state.board.territory.set_stairs_m(m);
+                s.state.persist();
+                s.after_territory_change();
+                s.toast(&format!("Лестница 1 → 2 этаж: {:.1} м", m));
+            });
+        }
+
+        // Сброс схемы к стандартной (ролики и задания не трогаем).
+        {
+            let cc = c.clone();
+            ui.on_territory_reset(move || {
+                let mut s = cc.borrow_mut();
+                s.state.board.territory = neurocore::territory::seed_territory();
+                s.state.persist();
+                s.state.anim_t = 0.0;
+                s.rebuild_route();
+                s.refresh_all();
+                s.refresh_map();
+                s.toast("Схема сброшена к стандартной: контейнеры 1–4 в ряд, 5–8 над ними");
+            });
+        }
+
+        // Сканер: ручная фиксация значений.
+        {
+            let cc = c.clone();
+            ui.on_scan_freeze(move || {
+                let s = cc.borrow();
+                s.scanner.freeze();
+            });
+        }
+
         // Задание: маршрут.
         {
             let cc = c.clone();
@@ -2118,6 +2445,8 @@ impl Controller {
                 match s.state.board.route_for_task(&tid) {
                     Some(r) => {
                         s.state.route = Some(r);
+                        s.state.route_src = RouteSrc::Task(tid.clone());
+                        s.state.anim_t = 0.0;
                         s.state.route_back_screen = 4;
                         s.ui.set_route_title(format!("Маршрут по заданию {}", tid).into());
                         s.refresh_all();
@@ -2144,6 +2473,8 @@ impl Controller {
                     .into(),
                 );
                 s.state.route = Some(r);
+                s.state.route_src = RouteSrc::Rolls(ids.clone());
+                s.state.anim_t = 0.0;
                 s.state.route_back_screen = 0;
                 s.refresh_all();
                 s.ui.set_screen(5);

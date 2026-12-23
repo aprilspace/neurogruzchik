@@ -5,6 +5,7 @@ pub mod board;
 pub mod label;
 pub mod model;
 pub mod route;
+pub mod scan;
 pub mod storage;
 pub mod territory;
 
