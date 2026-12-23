@@ -20,6 +20,9 @@
 - Рабочая машина владельца — Windows с OpenHands Agent Canvas. Локально **нет**
   Rust/Cargo, Android SDK/NDK, Gradle, ADB, Docker. Не рассчитывать на них и не
   просить пользователя что-то вручную устанавливать.
+- Работа возможна и из Linux-сандбокса OpenHands (Rust/NDK там тоже нет, APK собирает
+  CI). `scripts/qa_launch.py` переносим: Agent Server, ключ и LLM-доступ он определяет
+  сам (см. `docs/QA_PROCESS.md`, раздел «Разные окружения»).
 - Локально доступен **Git**: `C:\Program Files\Git\cmd\git.exe` (использовать его
   приоритетно вместо API-вызовов; remote `origin` настроен на публичный репозиторий).
 - Исходники и документация публикуются в GitHub (`aprilspace/neurogruzchik`, ветка `main`),

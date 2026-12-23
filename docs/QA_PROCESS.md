@@ -24,12 +24,41 @@
    python scripts/qa_launch.py --sha <full-sha> --title "QA: <этап>" --prompt-file <файл-промпта>
    ```
 
-   Скрипт берёт зашифрованные настройки из локального Agent Server
+   Скрипт сам находит Agent Server и ключ, берёт зашифрованные настройки
    (`GET /api/settings`, `X-Expose-Secrets: encrypted`), создаёт разговор с
    `worktree=true`, `worktree_options={base:"ref", ref:<sha>, branch_prefix:"qa-"}`,
-   рабочей папкой `neurogruzchik/` и инструментами `terminal`, `file_editor`,
+   рабочей папкой репозитория и инструментами `terminal`, `file_editor`,
    `task_tracker`. Секреты не печатаются и не хранятся в скрипте.
    Результат — `id` разговора, путь worktree и ссылка на UI.
+
+### Разные окружения (запуск переносим)
+
+Скрипт работает и на машине владельца (Agent Canvas), и в сандбоксе, поэтому
+ничего не захардкожено:
+
+- **Agent Server** — `--base-url`, иначе `OPENHANDS_API_URL`, иначе автопоиск
+  `localhost:18000` → `127.0.0.1:60000` → `localhost:8001` (побеждает первый,
+  кто ответил на `/api/settings`).
+- **Ключ сессии** — `--api-key-env <имя>`, иначе первый найденный из
+  `OPENHANDS_AUTOMATION_API_KEY`, `SESSION_API_KEY`, `OH_SESSION_API_KEYS_0`,
+  `LOCAL_BACKEND_API_KEY`, иначе `~/.openhands/agent-canvas/api-key.txt`.
+- **LLM для QA** — обычно берётся из `/api/settings`. Если там ключа нет (часть
+  сандбоксов выдаёт его только самому разговору), скрипт наследует блок `llm`
+  из состояния последнего рабочего разговора Agent Server
+  (`OH_CONVERSATIONS_PATH`, `OH_PERSISTENCE_DIR/conversations` или
+  `~/.openhands/conversations`). Явно: `--llm-from-conversation <id>`,
+  `--conversations-dir <path>`; отключить: `--no-inherit-llm`.
+  Ключ остаётся на машине и передаётся только локальному серверу.
+- **Проверка запуска** — `--verify-seconds` (по умолчанию 45): скрипт смотрит
+  события нового разговора и завершается с кодом 3, если тот упал сразу
+  (например `LLMAuthenticationError`), вместо тихого создания мёртвого QA.
+  `0` — не проверять.
+
+Полезно после запуска: `server`, `key_source`, `llm_from`, `api_url`
+и `startup_error` в выводе скрипта показывают, куда именно он подключился.
+Путь worktree печатается в `workspace.working_dir` — он разный в разных
+окружениях (`C:\tmp\conversation-worktrees\...` на Windows,
+`/tmp/conversation-worktrees/...` в сандбоксе).
 
 ### Важно: fallback `launch_child_conversation`
 
