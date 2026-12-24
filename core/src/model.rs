@@ -412,8 +412,6 @@ pub struct HistoryEntry {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn move_container_position_rounds_and_rejects_invalid() {
         let mut t = crate::territory::seed_territory();

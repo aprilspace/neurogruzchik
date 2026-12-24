@@ -127,9 +127,6 @@ fn strip_label_prefix(text: &str) -> String {
     words[i..].join(" ")
 }
 
-fn has_digit(s: &str) -> bool {
-    s.chars().any(|c| c.is_ascii_digit())
-}
 
 /// Первое положительное число в строке (поддерживает запятую как разделитель).
 pub fn parse_first_number(s: &str) -> Option<f64> {

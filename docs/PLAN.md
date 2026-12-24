@@ -144,8 +144,9 @@
       «Повернуть»/`scan_rotate`), `image_ops` — повороты 0/90/180/270, обратимость
       90+270, альфа и уменьшение превью; `skew_estimate_finds_line_tilt` (12°/−18°/30°),
       `skew_estimate_ignores_blank_frame`, `skew_retry_is_rate_limited`,
-      `skew_retry_backs_off_after_failures`, `rotation_switch_needs_margin`.
-      Итого 20 тестов приложения + 51 ядра; тесты `app` теперь идут и в CI.
+      `skew_retry_backs_off_after_failures`, `rotation_switch_needs_margin`,
+      `rotation_cache_is_updated_by_camera_only`, `processors_pass_their_own_source`.
+      Итого 22 теста приложения + 51 ядра; тесты `app` теперь идут и в CI.
 - [x] Обновлены `docs/CONTEXT.md` (§0, OCR), README, AGENTS.md.
 
 Критерии приёмки: на экране сканера нет ни одной кнопки/подсказки про поворот кадра;

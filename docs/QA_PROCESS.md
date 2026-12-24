@@ -108,6 +108,28 @@ git worktree list                       # отдельная строка для
 4. Этап принят после READY (нет Critical/Major, принципы продукта не нарушены). Ожидание QA не блокирует разработку
    следующего этапа; перед релизом обязательна финальная проверка релизного коммита.
 
+## Как дождаться отчёта QA (грабли 24.12.2026)
+
+Итоговый отчёт QA-сессия кладёт **внутрь вызова инструмента `finish`**, а не отдельным
+сообщением. Признак завершения — событие `ConversationStateUpdateEvent` с
+`key=execution_status` (`finished`, `error`, `stuck`, `cancelled`). Ожидание
+`MessageEvent` приводит к простою на уже завершённой сессии.
+
+Правильный способ — один скрипт, который и запускает, и дожидается:
+
+```
+python3 scripts/qa_cloud.py --title "QA: vX.Y.Z раунд N" \
+    --prompt-file .agent_tmp/qa_prompt.md --out docs/qa/vX.Y.Z-qa-N.md
+```
+
+Он опрашивает события (постранично, по 100), ловит `execution_status`, достаёт отчёт из
+`finish` (запасной вариант — самое длинное сообщение), проверяет `reviewed_sha` и
+вердикт, сохраняет файл и возвращает код 0 только при READY. Подключиться к уже
+запущенной сессии: `--conversation-id <id>` или `--start-task-id <id>`.
+
+Вручную: `GET /api/v1/conversation/<id>/events/search?limit=100&sort_order=TIMESTAMP_DESC`
+→ событие с `tool_name=finish` → текст в `observation.content[].text`.
+
 ## Запрет на «самопроверочный» QA (жёсткое правило)
 
 Developer **не проводит приёмочный QA и не пишет `docs/qa/*`** — ни в основной папке,

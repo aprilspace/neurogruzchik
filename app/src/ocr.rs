@@ -420,7 +420,21 @@ fn estimate_skew_deg(img: &DynamicImage) -> Option<f64> {
 /// Чтение этикетки при любом угле съёмки: сначала текущая ориентация (и, если она
 /// уже работала, сразу она), затем повороты 90/180/270 — берём лучший результат.
 pub fn read_label(engine: &OcrEngine, img: &DynamicImage) -> Result<LabelParse, String> {
-    read_label_inner(engine, img, true)
+    read_label_for(engine, img, ScanSource::Camera)
+}
+
+/// Кэш ориентации превью обновляет только камера: снимок из галереи не должен
+/// разворачивать превью камеры, у неё своя ориентация.
+fn remembers_rotation(source: &ScanSource) -> bool {
+    matches!(source, ScanSource::Camera)
+}
+
+fn read_label_for(
+    engine: &OcrEngine,
+    img: &DynamicImage,
+    source: ScanSource,
+) -> Result<LabelParse, String> {
+    read_label_inner(engine, img, remembers_rotation(&source))
 }
 
 /// `remember_rot` = false для фото из галереи: их поворот не должен разворачивать
@@ -512,7 +526,7 @@ fn process_camera(engine: &OcrEngine, rgb: Vec<u8>, width: u32, height: u32) -> 
         let img = RgbImage::from_raw(width, height, rgb)
             .ok_or_else(|| "Буфер кадра неверного размера".to_string())?;
         let dynimg = DynamicImage::ImageRgb8(img);
-        read_label_inner(engine, &dynimg, false)
+        read_label_for(engine, &dynimg, ScanSource::Camera)
     })();
     ScanUpdate {
         source: ScanSource::Camera,
@@ -582,7 +596,7 @@ fn process_photo(engine: &OcrEngine, path: &PathBuf) -> ScanUpdate {
         let img = RgbImage::from_raw(w, h, rgb)
             .ok_or_else(|| "Буфер фото неверного размера".to_string())?;
         let dynimg = DynamicImage::ImageRgb8(img);
-        read_label(engine, &dynimg)
+        read_label_for(engine, &dynimg, ScanSource::Photo)
     })();
     ScanUpdate {
         source: ScanSource::Photo,
@@ -755,8 +769,39 @@ mod tests {
     }
 
     #[test]
+    fn rotation_cache_is_updated_by_camera_only() {
+        assert!(remembers_rotation(&ScanSource::Camera));
+        assert!(!remembers_rotation(&ScanSource::Photo));
+    }
+
+    /// Страховка от перепутанных аргументов на месте вызова: процессоры обязаны
+    /// передавать свой источник, иначе превью камеры перестаёт разворачиваться.
+    #[test]
+    fn processors_pass_their_own_source() {
+        let src = include_str!("ocr.rs");
+        let camera = src
+            .split("fn process_camera")
+            .nth(1)
+            .and_then(|s| s.split("fn ").next())
+            .unwrap_or("");
+        let photo = src
+            .split("fn process_photo")
+            .nth(1)
+            .and_then(|s| s.split("fn ").next())
+            .unwrap_or("");
+        assert!(
+            camera.contains("read_label_for(engine, &dynimg, ScanSource::Camera)"),
+            "камера должна обновлять кэш ориентации"
+        );
+        assert!(
+            photo.contains("read_label_for(engine, &dynimg, ScanSource::Photo)"),
+            "фото из галереи не должно менять кэш ориентации камеры"
+        );
+    }
+
+    #[test]
     fn rotation_switch_needs_margin() {
-        assert!(should_switch_rotation(0, 0, 3, Some(3)), "тот же поворот — не дёргаем");
+        assert!(should_switch_rotation(0, 0, 3, Some(3)), "тот же поворот — запись безвредна");
         assert!(should_switch_rotation(90, 0, 7, Some(6)), "полный набор — переключаемся");
         assert!(should_switch_rotation(90, 0, 6, None), "кэш ничего не дал — переключаемся");
         assert!(!should_switch_rotation(90, 0, 6, Some(6)), "равный счёт — не прыгаем");

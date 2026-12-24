@@ -84,10 +84,42 @@ def is_same_or_ancestor(sha: str, commit: str) -> bool:
         return False
 
 
-def report_matches(text: str, commit: str) -> bool:
-    if not commit:
+PROTECTED_PATHS = ['app', 'core', 'proto', '.github']
+
+
+def product_code_unchanged(reviewed: str, commit: str) -> bool:
+    """После проверки QA код продукта меняться не должен: отчёт для старого кода
+    не подтверждает новый. Документация и скрипты процесса — можно."""
+    if commit.startswith(reviewed) or reviewed.startswith(commit):
         return True
-    return any(is_same_or_ancestor(sha, commit) for sha in declared_shas(text))
+    try:
+        out = subprocess.run(
+            ['git', 'diff', '--name-only', reviewed, commit, '--', *PROTECTED_PATHS],
+            capture_output=True, text=True, check=True,
+        )
+    except Exception:
+        return False
+    return out.stdout.strip() == ''
+
+
+def check_report(text: str, commit: str):
+    """(подходит ли отчёт, причина отказа)."""
+    if not commit:
+        return True, ''
+    shas = declared_shas(text)
+    if not shas:
+        return False, 'SHA не указан'
+    for sha in shas:
+        if not is_same_or_ancestor(sha, commit):
+            continue
+        if product_code_unchanged(sha, commit):
+            return True, ''
+        return False, f'код менялся после QA ({sha[:7]})'
+    return False, 'reviewed_sha не относится к этому коммиту'
+
+
+def report_matches(text: str, commit: str) -> bool:
+    return check_report(text, commit)[0]
 
 
 def main() -> int:
@@ -112,7 +144,10 @@ def main() -> int:
             text = open(path, encoding='utf-8').read()
         except OSError:
             continue
-        if not report_matches(text, sha):
+        ok, why = check_report(text, sha)
+        if not ok:
+            if declared_shas(text):
+                not_ready.append((path, why))
             continue
         found.append(path)
         v = verdict(text)
