@@ -1,6 +1,6 @@
 [package]
 name = "neurogruzchik"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2021"
 publish = false
 description = "Нейрогрузчик — пеший сборщик рулонов ткани (Rust + Slint, без Kotlin/Java-кода приложения)"

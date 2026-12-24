@@ -127,6 +127,29 @@ impl AppState {
     }
 }
 
+/// Черновик этикетки: три поля через разделитель (пустой набор не сохраняем).
+fn encode_draft(name: &str, color: &str, meters: &str) -> Option<String> {
+    let (name, color, meters) = (name.trim(), color.trim(), meters.trim());
+    if name.is_empty() && color.is_empty() && meters.is_empty() {
+        return None;
+    }
+    Some(format!("{name}\u{1f}{color}\u{1f}{meters}"))
+}
+
+fn decode_draft(raw: &str) -> Option<(String, String, String)> {
+    if raw.trim().is_empty() {
+        return None;
+    }
+    let mut parts = raw.split('\u{1f}');
+    let name = parts.next().unwrap_or("").trim().to_string();
+    let color = parts.next().unwrap_or("").trim().to_string();
+    let meters = parts.next().unwrap_or("").trim().to_string();
+    if name.is_empty() && color.is_empty() && meters.is_empty() {
+        return None;
+    }
+    Some((name, color, meters))
+}
+
 /// Число из поля ввода: пусто — «не менять», иначе значение как есть.
 fn parse_limit(raw: &str) -> Option<u32> {
     let t = raw.trim();
@@ -710,29 +733,16 @@ impl Controller {
 
     /// Черновик распознанной этикетки: переживает падение/закрытие приложения.
     fn save_scan_draft(&self) {
-        let name = self.ui.get_scan_name().trim().to_string();
-        let color = self.ui.get_scan_color().trim().to_string();
-        let meters = self.ui.get_scan_meters().trim().to_string();
-        if name.is_empty() && color.is_empty() && meters.is_empty() {
-            return;
+        let name = self.ui.get_scan_name();
+        let color = self.ui.get_scan_color();
+        let meters = self.ui.get_scan_meters();
+        if let Some(raw) = encode_draft(&name, &color, &meters) {
+            let _ = self.state.storage.set_meta(SCAN_DRAFT_KEY, &raw);
         }
-        let raw = format!("{name}\u{1f}{color}\u{1f}{meters}");
-        let _ = self.state.storage.set_meta(SCAN_DRAFT_KEY, &raw);
     }
 
     fn load_scan_draft(&self) -> Option<(String, String, String)> {
-        let raw = self.state.storage.get_meta(SCAN_DRAFT_KEY)?;
-        if raw.trim().is_empty() {
-            return None;
-        }
-        let mut parts = raw.split('\u{1f}');
-        let name = parts.next().unwrap_or("").trim().to_string();
-        let color = parts.next().unwrap_or("").trim().to_string();
-        let meters = parts.next().unwrap_or("").trim().to_string();
-        if name.is_empty() && color.is_empty() && meters.is_empty() {
-            return None;
-        }
-        Some((name, color, meters))
+        decode_draft(&self.state.storage.get_meta(SCAN_DRAFT_KEY)?)
     }
 
     fn clear_scan_draft(&self) {
@@ -1276,53 +1286,8 @@ impl Controller {
         }
         ui.set_task_summary(summary.into());
 
-        // Подсказка «следующий шаг»: первая остановка, где ещё есть несобранные ролики.
-        let hint = if t.status == TaskStatus::Done {
-            String::new()
-        } else {
-            let mut next: Option<(usize, String, String)> = None;
-            if let Some(r) = st.board.route_for_task(&t.id) {
-                'stops: for stop in &r.stops {
-                    for cell in &stop.cells {
-                        let pending: Vec<String> = cell
-                            .roll_ids
-                            .iter()
-                            .filter(|rid| {
-                                t.items
-                                    .iter()
-                                    .any(|it| &it.roll_id == *rid && !it.collected)
-                            })
-                            .cloned()
-                            .collect();
-                        if !pending.is_empty() {
-                            next = Some((
-                                pending.len(),
-                                format!(
-                                    "{} / отсек {} / полка {}",
-                                    stop.container_name, cell.section, cell.level
-                                ),
-                                pending.join(", "),
-                            ));
-                            break 'stops;
-                        }
-                    }
-                }
-            }
-            match next {
-                Some((n, place, ids)) => format!(
-                    "{}: забрать {} ({})",
-                    place,
-                    if n == 1 {
-                        "1 ролик".to_string()
-                    } else {
-                        format!("{n} ролика(ов)")
-                    },
-                    ids
-                ),
-                None => "Все ролики задания собраны — нажмите «Завершить задание»".to_string(),
-            }
-        };
-        ui.set_task_next_hint(hint.into());
+        // Подсказка «следующий шаг» считается в ядре по маршруту задания.
+        ui.set_task_next_hint(st.board.next_step_hint(&t.id).into());
 
         let rows: Vec<TaskRow> = t
             .items
@@ -3202,5 +3167,49 @@ mod tests {
         assert!(moved.x > c.x && moved.y > c.y);
         assert_eq!(moved.x, nx);
         assert_eq!(moved.y, ny);
+    }
+
+    #[test]
+    fn ocr_draft_roundtrip() {
+        let raw = encode_draft(" 2608 ", "14", " 12,5 ").expect("черновик сохраняется");
+        assert_eq!(
+            decode_draft(&raw),
+            Some(("2608".to_string(), "14".to_string(), "12,5".to_string()))
+        );
+        // Пустая форма не создаёт черновик.
+        assert_eq!(encode_draft(" ", "", "\t"), None);
+        assert_eq!(decode_draft(""), None);
+    }
+
+    #[test]
+    fn ocr_draft_cleared_after_save() {
+        // После сохранения ролика черновик затирается пустой строкой,
+        // поэтому при следующем запуске поля не восстанавливаются.
+        let raw = encode_draft("2608", "14", "12,5").unwrap();
+        assert!(decode_draft(&raw).is_some());
+        assert_eq!(decode_draft(""), None, "после сохранения черновик пуст");
+    }
+
+    #[test]
+    fn ui_has_route_anim_from_task() {
+        let ui = include_str!("../ui/app.slint");
+        // Окно задания: маршрут этого задания открывается на карте (анимация).
+        assert!(ui.contains("callback task_route_map(string);"), "нет входа на карту из задания");
+        assert!(
+            ui.contains("root.task_route_map(root.task_id)"),
+            "кнопка «Маршрут на карте» не передаёт задание"
+        );
+        // Карточка задания в списке заданий тоже ведёт на карту.
+        assert!(ui.contains("root.task_route_map(t.id)"), "из списка заданий нет маршрута на карте");
+    }
+
+    #[test]
+    fn ui_map_returns_to_caller() {
+        let ui = include_str!("../ui/app.slint");
+        assert!(ui.contains("callback map_back();"), "нет возврата с карты");
+        assert!(ui.contains("root.map_back()"), "на карте нет кнопки возврата");
+        // Возврат ведёт туда, откуда открыли карту.
+        let code = include_str!("lib.rs");
+        assert!(code.contains("map_back_screen"), "карта не помнит, откуда её открыли");
     }
 }

@@ -443,6 +443,52 @@ impl Board {
         Some(build_route(&self.territory, &pairs))
     }
 
+    /// Подсказка «следующий шаг»: первая остановка маршрута задания, где остались
+    /// несобранные ролики. Пустая строка — задание закрыто или всё уже собрано.
+    pub fn next_step_hint(&self, task_id: &str) -> String {
+        let t = match self.task(task_id) {
+            Some(t) => t,
+            None => return String::new(),
+        };
+        if t.status == TaskStatus::Done {
+            return String::new();
+        }
+        let pending = |rid: &String| {
+            t.items
+                .iter()
+                .any(|it| &it.roll_id == rid && !it.collected)
+        };
+        if let Some(r) = self.route_for_task(task_id) {
+            for stop in &r.stops {
+                for cell in &stop.cells {
+                    let ids: Vec<String> = cell
+                        .roll_ids
+                        .iter()
+                        .filter(|rid| pending(rid))
+                        .cloned()
+                        .collect();
+                    if ids.is_empty() {
+                        continue;
+                    }
+                    let what = if ids.len() == 1 {
+                        "1 ролик".to_string()
+                    } else {
+                        format!("{} ролика(ов)", ids.len())
+                    };
+                    return format!(
+                        "{} / отсек {} / полка {}: забрать {} ({})",
+                        stop.container_name,
+                        cell.section,
+                        cell.level,
+                        what,
+                        ids.join(", ")
+                    );
+                }
+            }
+        }
+        "Все ролики задания собраны — нажмите «Завершить задание»".to_string()
+    }
+
     /// Маршрут по произвольному списку роликов.
     pub fn route_for_rolls(&self, ids: &[String]) -> Route {
         let pairs: Vec<(String, Location)> = ids
@@ -849,6 +895,33 @@ mod tests {
         assert_eq!(b2.rolls.len(), b.rolls.len());
         assert_eq!(b2.tasks.len(), 1);
         assert!(Board::import_json("{\"foo\":1}").is_err());
+    }
+
+    #[test]
+    fn next_step_points_to_first_unpicked_stop() {
+        let mut b = fresh_board();
+        let tid = b.create_task("Шаг", &["Р-001".into(), "Р-002".into()], 10);
+        let hint = b.next_step_hint(&tid);
+        assert!(hint.contains("забрать"), "подсказка о шаге: {hint}");
+        assert!(hint.contains("отсек"), "место названо: {hint}");
+        assert!(hint.contains("Р-001") || hint.contains("Р-002"), "ролики названы: {hint}");
+
+        // Собранный ролик из подсказки исчезает.
+        let first = if hint.contains("Р-001") { "Р-001" } else { "Р-002" };
+        assert!(b.mark_collected(&tid, first, true, 20));
+        let hint2 = b.next_step_hint(&tid);
+        assert!(!hint2.contains(first), "собранный ролик не предлагается: {hint2}");
+    }
+
+    #[test]
+    fn next_step_empty_when_done() {
+        let mut b = fresh_board();
+        let tid = b.create_task("Шаг", &["Р-001".into()], 10);
+        assert!(!b.next_step_hint(&tid).is_empty());
+        assert!(b.mark_collected(&tid, "Р-001", true, 20));
+        assert!(b.finish_task(&tid, 30));
+        assert!(b.next_step_hint(&tid).is_empty(), "закрытое задание без подсказки");
+        assert!(b.next_step_hint("нет-задания").is_empty());
     }
 
     #[test]

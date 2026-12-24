@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
-use image::{DynamicImage, RgbImage};
+use image::imageops::FilterType;
+use image::{DynamicImage, GrayImage, RgbImage};
 use neurocore::label::{parse_label, LabelLine, LabelParse};
 use pure_onnx_ocr::{DetLimitType, OcrEngine, OcrEngineBuilder, OcrResult};
 
@@ -434,7 +435,79 @@ fn read_label_for(
     img: &DynamicImage,
     source: ScanSource,
 ) -> Result<LabelParse, String> {
-    read_label_inner(engine, img, remembers_rotation(&source))
+    let from_camera = matches!(source, ScanSource::Camera);
+    read_label_inner(engine, img, remembers_rotation(&source), from_camera)
+}
+
+/// Дешёвая (без модели) оценка пригодности кадра: тёмно, пересвет, нет контраста,
+/// смаз. Нужна, чтобы не гонять ONNX на кадрах, где текста заведомо не прочитать.
+/// Возвращает подсказку оператору либо `None`, если кадр стоит распознавать.
+pub fn frame_hint(img: &DynamicImage) -> Option<&'static str> {
+    const WIDTH: u32 = 200;
+    const MIN_CONTRAST: f32 = 6.0;
+    const MIN_SHARPNESS: f32 = 8.0;
+    const MIN_MEAN: f32 = 12.0;
+    const MAX_MEAN: f32 = 248.0;
+
+    let (w0, h0) = (img.width(), img.height());
+    if w0 == 0 || h0 == 0 {
+        return Some("Кадр пустой");
+    }
+    let k = (WIDTH as f32 / w0 as f32).min(1.0);
+    let (w, h) = (
+        ((w0 as f32 * k).round() as u32).max(1),
+        ((h0 as f32 * k).round() as u32).max(1),
+    );
+    let gray: GrayImage = if (w, h) == (w0, h0) {
+        img.to_luma8()
+    } else {
+        img.resize_exact(w, h, FilterType::Triangle).to_luma8()
+    };
+    let (w, h) = gray.dimensions();
+    if w < 3 || h < 3 {
+        return Some("Кадр слишком мал");
+    }
+
+    let mut sum = 0f64;
+    let mut sum_sq = 0f64;
+    let mut lap_sum = 0f64;
+    let mut lap_sq = 0f64;
+    let mut lap_n = 0u64;
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let c = f64::from(gray.get_pixel(x, y)[0]);
+            sum += c;
+            sum_sq += c * c;
+            let up = f64::from(gray.get_pixel(x, y - 1)[0]);
+            let down = f64::from(gray.get_pixel(x, y + 1)[0]);
+            let left = f64::from(gray.get_pixel(x - 1, y)[0]);
+            let right = f64::from(gray.get_pixel(x + 1, y)[0]);
+            let lap = 4.0 * c - up - down - left - right;
+            lap_sum += lap;
+            lap_sq += lap * lap;
+            lap_n += 1;
+        }
+    }
+    let n = f64::from((w - 2) * (h - 2));
+    if n < 1.0 || lap_n == 0 {
+        return None;
+    }
+    let mean = sum / n;
+    let contrast = (sum_sq / n - mean * mean).max(0.0).sqrt();
+    let lap_mean = lap_sum / lap_n as f64;
+    let sharpness = (lap_sq / lap_n as f64 - lap_mean * lap_mean).max(0.0);
+
+    if mean < f64::from(MIN_MEAN) {
+        Some("Слишком темно — включите свет")
+    } else if mean > f64::from(MAX_MEAN) {
+        Some("Пересвет — уберите блик")
+    } else if contrast < f64::from(MIN_CONTRAST) {
+        Some("Мало контраста — наведите на этикетку")
+    } else if sharpness < f64::from(MIN_SHARPNESS) {
+        Some("Кадр смазан — держите телефон ровно")
+    } else {
+        None
+    }
 }
 
 /// `remember_rot` = false для фото из галереи: их поворот не должен разворачивать
@@ -443,7 +516,14 @@ fn read_label_inner(
     engine: &OcrEngine,
     img: &DynamicImage,
     remember_rot: bool,
+    precheck: bool,
 ) -> Result<LabelParse, String> {
+    // Кадр камеры проверяем до запуска модели: это экономит заряд на слабых телефонах.
+    if precheck {
+        if let Some(hint) = frame_hint(img) {
+            return Err(hint.to_string());
+        }
+    }
     let cached = preferred_rotation();
     let base = prepare(img);
     let mut best: Option<(u32, LabelParse, u32)> = None;
@@ -866,5 +946,52 @@ mod tests {
         let p = parse_label(&lines);
         assert_eq!(p.name, "2608");
         assert_eq!(p.color, "14");
+    }
+
+    fn solid(w: u32, h: u32, v: u8) -> DynamicImage {
+        DynamicImage::ImageLuma8(GrayImage::from_pixel(w, h, image::Luma([v])))
+    }
+
+    /// Шахматка «текстоподобная»: резкие перепады яркости по всему кадру.
+    fn checker(w: u32, h: u32, cell: u32) -> DynamicImage {
+        let mut img = GrayImage::from_pixel(w, h, image::Luma([250]));
+        for y in 0..h {
+            for x in 0..w {
+                if ((x / cell) + (y / cell)) % 2 == 0 {
+                    img.put_pixel(x, y, image::Luma([20]));
+                }
+            }
+        }
+        DynamicImage::ImageLuma8(img)
+    }
+
+    #[test]
+    fn frame_hint_rejects_dark_and_flat_frames() {
+        assert!(frame_hint(&solid(320, 240, 0)).is_some());
+        assert!(frame_hint(&solid(320, 240, 128)).is_some(), "ровный серый — без контраста");
+        assert!(frame_hint(&solid(320, 240, 255)).is_some());
+    }
+
+    #[test]
+    fn frame_hint_accepts_sharp_frame_and_rejects_blurred() {
+        let sharp = checker(400, 300, 8);
+        assert_eq!(frame_hint(&sharp), None);
+
+        let blurred = DynamicImage::ImageLuma8(image::imageops::blur(&sharp.to_luma8(), 12.0));
+        assert!(frame_hint(&blurred).is_some(), "сильный смаз должен отсекаться");
+    }
+
+    #[test]
+    fn frame_hint_tolerates_real_looking_label() {
+        // Светлый фон с редкими тёмными штрихами: как этикетка в кадре.
+        let mut img = GrayImage::from_pixel(640, 480, image::Luma([235]));
+        for i in 0..12 {
+            for y in 60..400 {
+                let x = 40 + i * 45;
+                img.put_pixel(x, y, image::Luma([30]));
+                img.put_pixel(x + 1, y, image::Luma([30]));
+            }
+        }
+        assert_eq!(frame_hint(&DynamicImage::ImageLuma8(img)), None);
     }
 }
