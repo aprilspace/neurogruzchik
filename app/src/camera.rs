@@ -13,70 +13,12 @@ use camera::{
     RgbConverter, SubscriptionOptions,
 };
 
+use crate::image_ops::{downscale_rgba, rotate_rgb, rotate_rgba};
+
 pub struct CameraCallbacks {
     pub on_preview: Box<dyn Fn(Vec<u8>, u32, u32) + Send>,
     pub on_ocr_frame: Box<dyn Fn(Vec<u8>, u32, u32) + Send>,
     pub on_status: Box<dyn Fn(String) + Send>,
-}
-
-/// Поворот RGB-буфера по часовой стрелке на 0/90/180/270 градусов.
-pub fn rotate_rgb(rgb: &[u8], w: u32, h: u32, deg: u32) -> (Vec<u8>, u32, u32) {
-    let deg = deg % 360;
-    let (wu, hu) = (w as usize, h as usize);
-    match deg {
-        90 | 270 => {
-            let (nw, nh) = (h, w);
-            let mut out = vec![0u8; nw as usize * nh as usize * 3];
-            for ny in 0..nh as usize {
-                for nx in 0..nw as usize {
-                    let (sx, sy) = if deg == 90 {
-                        (ny, hu - 1 - nx)
-                    } else {
-                        (wu - 1 - ny, nx)
-                    };
-                    let si = (sy * wu + sx) * 3;
-                    let di = (ny * nw as usize + nx) * 3;
-                    out[di..di + 3].copy_from_slice(&rgb[si..si + 3]);
-                }
-            }
-            (out, nw, nh)
-        }
-        180 => {
-            let mut out = vec![0u8; rgb.len()];
-            for ny in 0..hu {
-                for nx in 0..wu {
-                    let sx = wu - 1 - nx;
-                    let sy = hu - 1 - ny;
-                    let si = (sy * wu + sx) * 3;
-                    let di = (ny * wu + nx) * 3;
-                    out[di..di + 3].copy_from_slice(&rgb[si..si + 3]);
-                }
-            }
-            (out, w, h)
-        }
-        _ => (rgb.to_vec(), w, h),
-    }
-}
-
-/// Уменьшить RGB до ширины не больше max_w и упаковать в RGBA для Slint.
-pub fn downscale_rgba(rgb: &[u8], w: u32, h: u32, max_w: u32) -> (Vec<u8>, u32, u32) {
-    let step = ((w + max_w - 1) / max_w).max(1);
-    let ow = (w / step).max(1);
-    let oh = (h / step).max(1);
-    let mut out = vec![0u8; (ow * oh * 4) as usize];
-    for y in 0..oh {
-        let sy = (y * step).min(h - 1) as usize;
-        for x in 0..ow {
-            let sx = (x * step).min(w - 1) as usize;
-            let si = (sy * w as usize + sx) * 3;
-            let di = ((y * ow + x) * 4) as usize;
-            out[di] = rgb[si];
-            out[di + 1] = rgb[si + 1];
-            out[di + 2] = rgb[si + 2];
-            out[di + 3] = 255;
-        }
-    }
-    (out, ow, oh)
 }
 
 fn friendly_err(e: &camera::CameraError) -> String {
@@ -183,7 +125,14 @@ fn run_camera(
         let (rot_rgb, rw, rh) = rotate_rgb(&rgb_buf, w, h, rot);
         if need_preview {
             last_preview = now;
+            // Человеку показываем кадр так, как его видит OCR: ориентацию выбирает программа.
+            let upright = crate::ocr::preferred_rotation() % 360;
             let (rgba, pw, ph) = downscale_rgba(&rot_rgb, rw, rh, 480);
+            let (rgba, pw, ph) = if upright == 0 {
+                (rgba, pw, ph)
+            } else {
+                rotate_rgba(&rgba, pw, ph, upright)
+            };
             (cb.on_preview)(rgba, pw, ph);
         }
         if need_ocr {

@@ -15,8 +15,12 @@ use crate::{MainWindow, TextRow};
 struct CamState {
     stop: Option<Arc<AtomicBool>>,
     running: Option<Arc<AtomicBool>>,
+    /// Базовая ориентация сенсора (не меняется пользователем: кадр разворачивает OCR).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     rotation: Arc<AtomicU32>,
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     failed: bool,
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     last_spawn: Option<Instant>,
 }
 
@@ -308,32 +312,6 @@ impl ScannerHub {
                 stop.store(true, Ordering::SeqCst);
             }
         }
-    }
-
-    /// Циклически повернуть камеру: 90 -> 180 -> 270 -> 0.
-    pub fn rotate(&self) {
-        let deg = {
-            let cam = match self.cam.lock() {
-                Ok(c) => c,
-                Err(_) => return,
-            };
-            let cur = cam.rotation.load(Ordering::SeqCst);
-            let next = (cur + 90) % 360;
-            cam.rotation.store(next, Ordering::SeqCst);
-            next
-        };
-        if self.photo_mode.load(Ordering::SeqCst) {
-            self.set_status("Поворот применён к камере. Нажмите «Камера», чтобы вернуться к скану".into());
-        } else {
-            self.set_status(&format!("Поворот камеры: {}°", deg));
-        }
-    }
-
-    pub fn rotation_degrees(&self) -> u32 {
-        self.cam
-            .lock()
-            .map(|c| c.rotation.load(Ordering::SeqCst))
-            .unwrap_or(0)
     }
 
     pub fn open_photo_picker(&self) {

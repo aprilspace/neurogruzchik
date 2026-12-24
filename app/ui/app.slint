@@ -528,7 +528,6 @@ export component MainWindow inherits Window {
     callback scan_photo_refresh();
     callback scan_confirm();
     callback scan_reset();
-    callback scan_rotate();
     callback scan_edit_changed();
     callback confirm_tick();
 
@@ -1284,7 +1283,6 @@ export component MainWindow inherits Window {
                             spacing: 8px;
                             MiniBtn { label: "<"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.scan_close(); } }
                             Text { text: "Сканер этикетки"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                            MiniBtn { label: "Повернуть"; kind: 1; bw: 100px; bh: 48px; fs: 13px; clicked => { root.scan_rotate(); } }
                         }
                         Rectangle {
                             height: 250px;
@@ -1346,7 +1344,7 @@ export component MainWindow inherits Window {
                             clicked => { root.scan_confirm(); }
                         }
                         Text {
-                            text: "Скан идёт непрерывно, пока открыт этот экран. Метраж берётся наименьший из двух (Gross/Net). Правка полей останавливает автообновление; «Камера заново» продолжает скан. Если картинка боком - нажмите «Повернуть».";
+                            text: "Скан идёт непрерывно, пока открыт этот экран. Метраж берётся наименьший из двух (Gross/Net). Правка полей останавливает автообновление; «Камера заново» продолжает скан. Кадр разворачивается сам: держите телефон как удобно, под любым углом.";
                             color: #8FA6BC;
                             font-size: 11px;
                             wrap: word-wrap;

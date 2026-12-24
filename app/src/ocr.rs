@@ -150,8 +150,26 @@ const MIN_SHORT_SIDE: u32 = 700;
 const MAX_DESKEW_DEG: f64 = 80.0;
 /// Наклон меньше этого не исправляем: выигрыш меньше ошибки интерполяции.
 const MIN_DESKEW_DEG: f64 = 4.0;
+/// Полный набор полей этикетки: ткань + цвет + метраж.
+const FULL_SCORE: u32 = 7;
 /// Какое значение при повороте кадра оказалось рабочим (кэш между кадрами).
 static PREFERRED_ROT: AtomicU32 = AtomicU32::new(0);
+
+/// Поворот, который делает кадр читаемым (для превью: человек видит его так же, как OCR).
+pub fn preferred_rotation() -> u32 {
+    PREFERRED_ROT.load(Ordering::Relaxed) % 360
+}
+
+/// Порядок проверки ориентаций: сначала та, что уже работала, затем остальной круг.
+/// Полный круг обязателен — иначе текст, повёрнутый на 90/180/270°, не прочитается.
+fn rotation_order(cached: u32) -> [u32; 4] {
+    match cached % 360 {
+        90 => [90, 0, 180, 270],
+        180 => [180, 0, 90, 270],
+        270 => [270, 0, 90, 180],
+        _ => [0, 90, 180, 270],
+    }
+}
 
 /// Насколько результат похож на этикетку. Метраж весит больше: он и есть главное поле.
 fn parse_score(f: &LabelParse) -> u32 {
@@ -283,7 +301,8 @@ fn run_ocr(engine: &OcrEngine, img: &DynamicImage) -> Result<(LabelParse, f64), 
 fn attempt(engine: &OcrEngine, img: &DynamicImage) -> Option<(u32, LabelParse)> {
     let (parsed, angle) = run_ocr(engine, img).ok()?;
     let mut best = (parse_score(&parsed), parsed);
-    if angle.abs() >= MIN_DESKEW_DEG && angle.abs() <= MAX_DESKEW_DEG {
+    // Полный набор уже прочитан — второй проход по наклону не нужен.
+    if best.0 < FULL_SCORE && angle.abs() >= MIN_DESKEW_DEG && angle.abs() <= MAX_DESKEW_DEG {
         let straight = rotate_arbitrary(img, -angle);
         if let Ok((p2, _)) = run_ocr(engine, &straight) {
             let s2 = parse_score(&p2);
@@ -303,23 +322,16 @@ fn attempt(engine: &OcrEngine, img: &DynamicImage) -> Option<(u32, LabelParse)> 
 /// уже работала, сразу она), затем повороты 90/180/270 — берём лучший результат.
 pub fn read_label(engine: &OcrEngine, img: &DynamicImage) -> Result<LabelParse, String> {
     let base = prepare(img);
-    let cached = PREFERRED_ROT.load(Ordering::Relaxed);
-    let mut order: Vec<u32> = Vec::new();
-    for r in [cached, 0, 90, 180, 270] {
-        if !order.contains(&r) {
-            order.push(r);
-        }
-    }
     let mut best: Option<(u32, LabelParse, u32)> = None;
-    for r in order {
+    for r in rotation_order(preferred_rotation()) {
         let cand = rotate_step(&base, r);
         if let Some((score, parsed)) = attempt(engine, &cand) {
             let better = best.as_ref().map(|(s, _, _)| score > *s).unwrap_or(true);
             if better {
                 best = Some((score, parsed, r));
             }
-            // Полный набор полей — дальше крутить кадр незачем.
-            if best.as_ref().map(|(s, _, _)| *s >= 7).unwrap_or(false) {
+            // Полный набор полей — дальше крутить кадр незачем (экономия CPU на слабых телефонах).
+            if best.as_ref().map(|(s, _, _)| *s >= FULL_SCORE).unwrap_or(false) {
                 break;
             }
         }
@@ -486,7 +498,6 @@ mod tests {
 
     #[test]
     fn baseline_angle_detects_slope() {
-        use pure_onnx_ocr::{Point, Polygon};
         fn boxed(cx: f64, cy: f64, deg: f64) -> OcrResult {
             let a = deg.to_radians();
             let (c, s) = (a.cos(), a.sin());
@@ -501,6 +512,21 @@ mod tests {
         assert!((a - 12.0).abs() < 0.5, "угол {a}");
         let flat = vec![boxed(100.0, 100.0, 0.0)];
         assert!(baseline_angle(&flat).abs() < 0.5);
+    }
+
+    #[test]
+    fn rotation_order_covers_full_circle() {
+        for cached in [0, 90, 180, 270, 360, 45, 7] {
+            let order = rotation_order(cached);
+            let mut sorted = order;
+            sorted.sort_unstable();
+            assert_eq!(sorted, [0, 90, 180, 270], "круг ориентаций для {cached}: {order:?}");
+            if matches!(cached % 360, 90 | 180 | 270) {
+                assert_eq!(order[0], cached % 360, "рабочий поворот пробуем первым: {order:?}");
+            } else {
+                assert_eq!(order[0], 0, "неизвестный кэш не должен ломать порядок: {order:?}");
+            }
+        }
     }
 
     #[test]

@@ -6,6 +6,7 @@ slint::include_modules!();
 mod android_glue;
 #[cfg(target_os = "android")]
 mod camera;
+mod image_ops;
 mod ocr;
 mod photo;
 mod scanner;
@@ -1682,13 +1683,6 @@ impl Controller {
         }
         {
             let cc = c.clone();
-            ui.on_scan_rotate(move || {
-                let s = cc.borrow();
-                s.scanner.rotate();
-            });
-        }
-        {
-            let cc = c.clone();
             ui.on_scan_edit_changed(move || {
                 let s = cc.borrow();
                 if !s.ui.get_scan_user_edited() {
@@ -2793,6 +2787,15 @@ mod tests {
         let my = mv.fy(c.y) as f64;
         assert!(mv.world_x(mx + 0.1) > c.x + 10.0);
         assert!(mv.world_y(my + 0.1) > c.y + 10.0);
+    }
+
+    /// Принцип 1: программа разворачивает кадр сама, кнопки ручного поворота быть не должно.
+    #[test]
+    fn ui_has_no_manual_rotate() {
+        let ui = include_str!("../ui/app.slint");
+        for bad in ["Повернуть", "scan_rotate", "scan-rotate"] {
+            assert!(!ui.contains(bad), "в интерфейсе осталось ручное управление поворотом: {bad}");
+        }
     }
 
     #[test]
