@@ -60,6 +60,28 @@ SHA256 `e0e8355e…`).
 аварийного закрытия распознанные поля и черновик на месте; в окне задания видно,
 что делать дальше.
 
+### Статус поставки v0.7.0 (на 2026-12-24)
+
+- APK собран локально: `~/build/dist/neurogruzchik-arm64-v8a.apk`, 20 538 308 байт,
+  SHA256 `32fadc0718bf0c7f0486fab62c622760af9697cc493d503cfd85529a0bee2604`,
+  подпись проверена `apksigner` (CN=NeuroGruzchik Local), `aapt2 badging`: package
+  `com.aprilspace.neurogruzchik`, versionName `0.7.0`, targetSdk 35, arm64-v8a.
+- Хостовые тесты: ядро 57, приложение 29 — все прошли.
+- **Блокер 1:** у токена в песочнице нет прав на запись в `aprilspace/neurogruzchik`
+  (`git push` → 403 `Permission ... denied`, API → `Resource not accessible by
+  integration`). Коммиты `ce56ad5`, `10b5c99`, `96dfd49` лежат локально в `main`.
+  Как только доступ появится: `git push origin main`, затем
+  `gh workflow run android-app.yml -f publish_release=true -f release_tag=v0.7.0`
+  (понадобится QA-отчёт `READY` — см. блокер 2).
+- **Блокер 2:** независимый QA-разговор не запускается из этой песочницы
+  (`scripts/qa_launch.py` → нет ключа Agent Server, `OPENHANDS_API_KEY` даёт 401).
+  Промпт для QA готов: `.agent_tmp/qa_prompt_v0.7.0.md`; запуск:
+  `python3 scripts/qa_launch.py --sha 96dfd49 --title "QA v0.7.0 №1" --prompt-file .agent_tmp/qa_prompt_v0.7.0.md`
+  с доступным ключом Agent Server.
+- Подпись: локальный APK подписан локальным ключом, CI — постоянным ключом из секретов.
+  Перед установкой локального APK поверх версии из CI приложение нужно удалить
+  (данные экспортируются в JSON заранее — «Ещё» → «Экспорт базы»).
+
 ## v0.2 — переработка интерфейса под повседневную работу (ВЫПОЛНЕНО, v0.2.0)
 
 Цель: простое приложение в одну руку для комплектовщика + отдельный «режим эксперта»

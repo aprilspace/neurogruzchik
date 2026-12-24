@@ -306,3 +306,15 @@ APK собирается `cargo-apk2`.
   это экономит десятки гигабайт; релизный профиль не затронут.
 - Если место кончилось: `rm -rf "$CARGO_TARGET_DIR"` и повторить сборку — кэш реестра
   и исходники не страдают. Никогда не удалять рабочую копию ради места.
+
+## Доставка APK без GitHub Actions
+
+- `scripts/local_apk.sh` собирает релизный `arm64-v8a` APK локально (JDK 17, SDK/NDK 35,
+  `cargo apk2`) и кладёт результат в `~/build/dist` с `SHA256SUMS.txt`; среда ставится
+  один раз `scripts/android_env.sh` (~3 ГБ на overlay, не на /workspace).
+- Порядок проверки собранного APK: `aapt2 dump badging` (package, versionName,
+  `native-code: 'arm64-v8a'`), `apksigner verify --print-certs`, наличие `lib/*.so`,
+  строки интерфейса внутри `.so` (`grep -a "Отсеки и полки"`).
+- Релиз в GitHub (`publish_release=true` + тег) требует: доступ на запись в репозиторий,
+  секреты `ANDROID_KEYSTORE_BASE64`/`ANDROID_KEYSTORE_PASSWORD` и QA-отчёт `READY`
+  в `docs/qa/` по тому же SHA (проверяет `scripts/release_guard.py`).
