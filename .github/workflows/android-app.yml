@@ -192,6 +192,12 @@ jobs:
           fi
           echo "Release tag: $RELEASE_TAG, signing key: permanent"
 
+      - name: Require independent QA report (READY) for this commit
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+        run: |
+          set -euo pipefail
+          python3 scripts/release_guard.py --tag "${RELEASE_TAG}" --sha "${GITHUB_SHA}"
+
       - name: Create release tag on built commit
         if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
         run: |

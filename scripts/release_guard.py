@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Защита релиза: релиз публикуется только при наличии независимого QA-отчёта.
+
+Правило процесса (AGENTS.md): QA выполняет отдельная сессия в изолированном
+worktree, отчёт лежит в docs/qa/. Разработчик не имеет права писать QA-отчёт за
+неё и не может обойти эту проверку: она стоит и в CI, и локально.
+
+Использование:
+  python3 scripts/release_guard.py --tag v0.6.1          # SHA = git rev-parse HEAD
+  python3 scripts/release_guard.py --tag v0.6.1 --sha 8bbdadd
+  python3 scripts/release_guard.py --tag v0.6.1 --report docs/qa/v0.6.1-qa-1.md
+
+Код возврата 0 — отчёт найден и начинается с READY; иначе 1 с объяснением.
+"""
+
+import argparse
+import glob
+import os
+import re
+import subprocess
+import sys
+
+READY_RE = re.compile(r'\bREADY\b')
+NOT_READY_RE = re.compile(r'\bNOT\s+READY\b', re.IGNORECASE)
+
+
+def git_head() -> str:
+    try:
+        out = subprocess.run(
+            ['git', 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True
+        )
+        return out.stdout.strip()
+    except Exception:
+        return ''
+
+
+def first_lines(text: str, count: int = 25) -> list:
+    return [line.strip() for line in text.splitlines()[:count]]
+
+
+def verdict(text: str) -> str:
+    """READY / NOT READY / пусто — по шапке отчёта (первые 20 непустых строк).
+
+    «NOT READY» важнее: если отчёт где-то в шапке говорит NOT READY, он не READY.
+    """
+    head = [line for line in first_lines(text, 40) if line][:20]
+    for line in head:
+        if NOT_READY_RE.search(line):
+            return 'NOT READY'
+    for line in head:
+        if READY_RE.search(line):
+            return 'READY'
+    return ''
+
+
+def report_matches(text: str, sha: str) -> bool:
+    if not sha:
+        return True
+    short = sha[:7]
+    return sha in text or short in text
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description='Проверить QA-отчёт перед релизом')
+    parser.add_argument('--tag', default='', help='релизный тег, например v0.6.1')
+    parser.add_argument('--sha', default='', help='коммит релиза (по умолчанию HEAD)')
+    parser.add_argument('--report', default='', help='конкретный файл отчёта')
+    parser.add_argument('--dir', default='docs/qa', help='папка с отчётами QA')
+    args = parser.parse_args()
+
+    sha = args.sha or git_head()
+    paths = [args.report] if args.report else sorted(glob.glob(os.path.join(args.dir, '*.md')))
+    if not paths:
+        print(f'ОТКАЗ: нет ни одного QA-отчёта в {args.dir}/', file=sys.stderr)
+        print('QA делает отдельная сессия: python3 scripts/qa_launch.py --sha '
+              f'{sha} --prompt-file <промпт>.', file=sys.stderr)
+        return 1
+
+    ready, found, not_ready = [], [], []
+    for path in paths:
+        try:
+            text = open(path, encoding='utf-8').read()
+        except OSError:
+            continue
+        if not report_matches(text, sha):
+            continue
+        found.append(path)
+        v = verdict(text)
+        (ready if v == 'READY' else not_ready).append((path, v or 'вердикт не найден'))
+
+    if ready:
+        print(f'OK: независимый QA подтвердил READY для {sha[:7]} — {ready[-1][0]}')
+        return 0
+
+    print(f'ОТКАЗ: для коммита {sha[:7]} нет QA-отчёта с вердиктом READY.', file=sys.stderr)
+    if not_ready:
+        for path, v in not_ready:
+            print(f'  {path}: {v}', file=sys.stderr)
+    elif found:
+        for path in found:
+            print(f'  {path}: SHA упомянут, но вердикт не распознан', file=sys.stderr)
+    else:
+        print(f'  в {args.dir}/ нет отчёта, где упомянут {sha[:7]}', file=sys.stderr)
+    if args.tag:
+        print(f'  релиз {args.tag} публиковать нельзя до READY от независимого QA.',
+              file=sys.stderr)
+    print('  Запуск QA: python3 scripts/qa_launch.py --sha '
+          f'{sha} --prompt-file <промпт>.', file=sys.stderr)
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

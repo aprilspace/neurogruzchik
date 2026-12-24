@@ -2,7 +2,7 @@
 //! распознаватель) на чистом Rust (tract). Работает в отдельном потоке.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
@@ -152,6 +152,22 @@ const MAX_DESKEW_DEG: f64 = 80.0;
 const MIN_DESKEW_DEG: f64 = 4.0;
 /// Полный набор полей этикетки: ткань + цвет + метраж.
 const FULL_SCORE: u32 = 7;
+
+/// Страховка по наклону пробуется не чаще раза в 1.5 с: кадр без этикетки не должен
+/// гонять лишние прогоны OCR на каждом проходе (принцип 2 — экономия CPU).
+const SKEW_RETRY_MS: u64 = 1500;
+static LAST_SKEW_TRY_MS: AtomicU64 = AtomicU64::new(0);
+
+fn skew_retry_due(now_ms: u64, last_ms: u64) -> bool {
+    last_ms == 0 || now_ms.saturating_sub(last_ms) >= SKEW_RETRY_MS
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
 /// Какое значение при повороте кадра оказалось рабочим (кэш между кадрами).
 static PREFERRED_ROT: AtomicU32 = AtomicU32::new(0);
 
@@ -416,18 +432,25 @@ pub fn read_label(engine: &OcrEngine, img: &DynamicImage) -> Result<LabelParse, 
     // Детектор не нашёл ни слова ни в одной ориентации: вероятно, строки сильно
     // наклонены. Оцениваем наклон по профилю проекции и пробуем ещё раз.
     if best.is_none() {
-        for r in rotation_order(0) {
-            let cand = rotate_step(&base, r);
-            let Some(skew) = estimate_skew_deg(&cand) else {
-                continue;
-            };
-            if skew.abs() < MIN_DESKEW_DEG {
-                continue;
-            }
-            let straight = rotate_arbitrary(&cand, -skew);
-            if let Some((score, parsed)) = attempt(engine, &straight) {
-                if best.as_ref().map(|(s, _, _)| score > *s).unwrap_or(true) {
-                    best = Some((score, parsed, r));
+        let now = now_ms();
+        if skew_retry_due(now, LAST_SKEW_TRY_MS.load(Ordering::Relaxed)) {
+            LAST_SKEW_TRY_MS.store(now, Ordering::Relaxed);
+            for r in rotation_order(0) {
+                let cand = rotate_step(&base, r);
+                let Some(skew) = estimate_skew_deg(&cand) else {
+                    continue;
+                };
+                if skew.abs() < MIN_DESKEW_DEG {
+                    continue;
+                }
+                let straight = rotate_arbitrary(&cand, -skew);
+                if let Some((score, parsed)) = attempt(engine, &straight) {
+                    if best.as_ref().map(|(s, _, _)| score > *s).unwrap_or(true) {
+                        best = Some((score, parsed, r));
+                    }
+                }
+                if best.as_ref().map(|(s, _, _)| *s >= FULL_SCORE).unwrap_or(false) {
+                    break;
                 }
             }
         }
@@ -669,6 +692,14 @@ mod tests {
                 "наклон {deg}° оценён как {est}° (знак и величина важны)"
             );
         }
+    }
+
+    #[test]
+    fn skew_retry_is_rate_limited() {
+        assert!(skew_retry_due(1_000, 0), "первый раз пробуем сразу");
+        assert!(!skew_retry_due(1_000 + SKEW_RETRY_MS - 1, 1_000), "слишком часто");
+        assert!(skew_retry_due(1_000 + SKEW_RETRY_MS, 1_000), "через 1.5 с снова можно");
+        assert!(!skew_retry_due(900, 1_000), "время назад не должно ломать проверку");
     }
 
     #[test]
