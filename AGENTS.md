@@ -73,7 +73,7 @@ APK собирается `cargo-apk2`.
   3. для запуска тестов приложения (`cargo test`) нужны заглушки библиотек
      (`gcc -shared -fPIC -o /tmp/fakelib/libfontconfig.so stub.c`, так же `libfoo.so`),
      затем `RUSTFLAGS="-L /tmp/fakelib" LD_LIBRARY_PATH=/tmp/fakelib cargo test`.
-  Этим проверены 51 тест ядра (+1 интеграционный) и 15 тестов приложения; реальная ссылка с Slint/шрифтами
+  Этим проверены 51 тест ядра (+1 интеграционный) и 17 тестов приложения; реальная ссылка с Slint/шрифтами
   на Linux не нужна, потому что окно в тестах не создаётся.
 
 ## Сборка и релиз
@@ -148,7 +148,8 @@ APK собирается `cargo-apk2`.
 - Ручной поворот удалён: в `app/ui/app.slint` нет кнопки «Повернуть» и callback
   `scan_rotate`; в `app/src/scanner.rs` нет `rotate`/`rotation_degrees`.
 - `app/src/ocr.rs`: `rotation_order(cached)` (рабочий поворот первым, дальше полный круг),
-  `preferred_rotation()` для превью, `FULL_SCORE = 7` — ранние выходы ради CPU.
+  `preferred_rotation()` для превью, `FULL_SCORE = 7` — ранние выходы ради CPU,
+  `estimate_skew_deg` — оценка наклона по профилю проекции, когда детектор не нашёл слов.
 - `app/src/image_ops.rs`: `rotate_rgb`, `rotate_rgba`, `downscale_rgba` (перенесены из
   `camera.rs`, чтобы математика поворотов тестировалась на обычной машине).
 - `app/src/camera.rs`: превью разворачивается по `ocr::preferred_rotation()`.
