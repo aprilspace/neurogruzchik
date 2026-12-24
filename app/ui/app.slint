@@ -14,6 +14,7 @@ export struct HistRow { title: string, subtitle: string, }
 export struct MapLine { cmds: string, kind: int, }
 export struct MapBox { id: string, mx: float, my: float, mw: float, mh: float, label: string, kind: int, hi: bool, }
 export struct MapDot { mx: float, my: float, label: string, }
+export struct ContainerParamRow { id: string, title: string, sub: string, bays: int, shelves: int, selected: bool, }
 
 component BigBtn inherits Rectangle {
     in property <string> label;
@@ -454,6 +455,15 @@ export component MainWindow inherits Window {
     in-out property <[TextRow]> photo_rows;
     in-out property <string> photos_info: "";
 
+    // Эксперт: отсеки и полки контейнеров
+    in-out property <[ContainerParamRow]> container_params;
+    in-out property <string> bulk_bays: "3";
+    in-out property <string> bulk_shelves: "3";
+    in-out property <string> params_note: "";
+
+    // Задание: подсказка «следующий шаг»
+    in-out property <string> task_next_hint: "";
+
     // Эксперт: настройки и данные
     in-out property <string> settings_speed: "";
     in-out property <string> settings_climb_penalty: "";
@@ -515,6 +525,18 @@ export component MainWindow inherits Window {
     callback route_back();
     callback edge_step(string, float);
     callback edge_toggle_closed(string);
+    callback params_open();
+    callback params_back();
+    callback params_bays_step(string, int);
+    callback params_shelves_step(string, int);
+    callback params_toggle(string);
+    callback params_select_all();
+    callback params_select_clear();
+    callback params_bulk_edit(string, string);
+    callback params_apply_all();
+    callback params_apply_selected();
+    callback task_route_map(string);
+    callback map_back();
     callback settings_save();
     callback export_json();
     callback import_json();
@@ -828,7 +850,11 @@ export component MainWindow inherits Window {
                                 spacing: 6px;
                                 Text { text: t.title; color: #FFFFFF; font-size: 16px; font-weight: 700; wrap: word-wrap; }
                                 Text { text: t.subtitle; color: #A9C0D8; font-size: 13px; wrap: word-wrap; }
-                                BigBtn { label: "Открыть"; kind: 0; bh: 50px; clicked => { root.task_open(t.id); } }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    BigBtn { label: "Открыть"; kind: 0; bh: 50px; horizontal-stretch: 1; clicked => { root.task_open(t.id); } }
+                                    MiniBtn { label: "Маршрут"; kind: 1; bw: 104px; bh: 50px; fs: 14px; clicked => { root.task_route_map(t.id); } }
+                                }
                             }
                         }
                     }
@@ -849,7 +875,23 @@ export component MainWindow inherits Window {
                             bh: 62px;
                             clicked => { root.task_pick_open(); }
                         }
-                        BigBtn { label: "Построить маршрут"; kind: 0; bh: 58px; clicked => { root.task_route(); } }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            BigBtn { label: "Список остановок"; kind: 1; bh: 58px; horizontal-stretch: 1; clicked => { root.task_route(); } }
+                            BigBtn { label: "Маршрут на карте"; sub: "анимация по этажам"; kind: 0; bh: 58px; horizontal-stretch: 1; clicked => { root.task_route_map(root.task_id); } }
+                        }
+                        if (root.task_next_hint != "") : Rectangle {
+                            background: #16344F;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: #F2C14E;
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 4px;
+                                Text { text: "Следующий шаг"; color: #F2C14E; font-size: 13px; font-weight: 700; }
+                                Text { text: root.task_next_hint; color: #FFFFFF; font-size: 17px; font-weight: 700; wrap: word-wrap; }
+                            }
+                        }
                         Rectangle {
                             background: #16344F;
                             border-radius: 14px;
@@ -918,7 +960,7 @@ export component MainWindow inherits Window {
                         spacing: 10px;
                         HorizontalLayout {
                             spacing: 8px;
-                            MiniBtn { label: "<"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.nav(0); } }
+                            MiniBtn { label: "<"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.map_back(); } }
                             Text { text: "Карта склада"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
                         }
                         HorizontalLayout {
@@ -1000,6 +1042,13 @@ export component MainWindow inherits Window {
                             FieldBox { label: "Время спуска по лестнице"; unit: "сек"; placeholder: "Обычно 12"; hint: "Сколько секунд занимает спуск со 2-го на 1-й этаж."; ih: 48px; text <=> root.settings_descent_seconds; }
                             BigBtn { label: "Сохранить настройки"; kind: 0; bh: 52px; clicked => { root.settings_save(); } }
                             BigBtn { label: "Редактор расстояний и проходов"; kind: 1; bh: 52px; clicked => { root.nav(8); } }
+                            BigBtn {
+                                label: "Отсеки и полки контейнеров";
+                                sub: "по одному контейнеру или сразу на все / на выбранные";
+                                kind: 1;
+                                bh: 60px;
+                                clicked => { root.params_open(); }
+                            }
                             Text { text: "Резервное копирование"; color: #A9C0D8; font-size: 13px; font-weight: 700; }
                             BigBtn { label: "Экспорт данных (JSON)"; kind: 1; bh: 52px; clicked => { root.export_json(); } }
                             BigBtn { label: "Импорт из поля ниже"; kind: 1; bh: 52px; clicked => { root.import_json(); } }
@@ -1377,6 +1426,98 @@ export component MainWindow inherits Window {
                             }
                             TouchArea { clicked => { root.scan_photo_open(p.id); } }
                         }
+                    }
+
+                    // ================= ОТСЕКИ И ПОЛКИ КОНТЕЙНЕРОВ =================
+                    if (root.screen == 15) : VerticalLayout {
+                        spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            MiniBtn { label: "<"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.params_back(); } }
+                            Text { text: "Отсеки и полки"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                        }
+                        Text {
+                            text: "У каждого контейнера два параметра: отсеки (сколько секций вдоль) и полки (сколько ярусов по высоте). Оба общие на весь контейнер.";
+                            color: #A9C0D8;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        Rectangle {
+                            background: #16344F;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: #24486A;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 8px;
+                                Text { text: "Сразу несколько контейнеров"; color: #F2C14E; font-size: 14px; font-weight: 700; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text { text: "Отсеки"; color: #FFFFFF; font-size: 14px; vertical-alignment: center; width: 64px; }
+                                    LineEdit {
+                                        text: root.bulk_bays;
+                                        height: 46px;
+                                        font-size: 15px;
+                                        horizontal-stretch: 1;
+                                        edited(t) => { root.params_bulk_edit("bays", t); }
+                                    }
+                                    Text { text: "Полки"; color: #FFFFFF; font-size: 14px; vertical-alignment: center; width: 56px; }
+                                    LineEdit {
+                                        text: root.bulk_shelves;
+                                        height: 46px;
+                                        font-size: 15px;
+                                        horizontal-stretch: 1;
+                                        edited(t) => { root.params_bulk_edit("shelves", t); }
+                                    }
+                                }
+                                Text { text: "Пустое поле — параметр не меняется."; color: #8FA6BC; font-size: 11px; wrap: word-wrap; }
+                                BigBtn { label: "Применить ко всем контейнерам"; kind: 0; bh: 54px; clicked => { root.params_apply_all(); } }
+                                BigBtn { label: "Применить к выбранным"; kind: 1; bh: 54px; clicked => { root.params_apply_selected(); } }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    MiniBtn { label: "Выбрать все"; kind: 1; bw: 120px; bh: 46px; fs: 13px; clicked => { root.params_select_all(); } }
+                                    MiniBtn { label: "Снять выбор"; kind: 2; bw: 124px; bh: 46px; fs: 13px; clicked => { root.params_select_clear(); } }
+                                }
+                                Text { text: root.params_note; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                            }
+                        }
+                        for r in root.container_params : Rectangle {
+                            background: r.selected ? #1D4A6B : #16344F;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: r.selected ? #F2C14E : #24486A;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 6px;
+                                Text { text: r.title; color: #FFFFFF; font-size: 16px; font-weight: 700; }
+                                Text { text: r.sub; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    Text { text: "Отсеки"; color: #FFFFFF; font-size: 13px; vertical-alignment: center; width: 58px; }
+                                    MiniBtn { label: "-"; kind: 1; bw: 46px; bh: 46px; fs: 18px; clicked => { root.params_bays_step(r.id, -1); } }
+                                    Text { text: r.bays; color: #F2C14E; font-size: 16px; font-weight: 700; vertical-alignment: center; horizontal-alignment: center; width: 40px; }
+                                    MiniBtn { label: "+"; kind: 1; bw: 46px; bh: 46px; fs: 18px; clicked => { root.params_bays_step(r.id, 1); } }
+                                    MiniBtn { label: "полка -"; kind: 1; bw: 84px; bh: 46px; fs: 12px; clicked => { root.params_shelves_step(r.id, -1); } }
+                                    Text { text: r.shelves; color: #F2C14E; font-size: 16px; font-weight: 700; vertical-alignment: center; horizontal-alignment: center; width: 32px; }
+                                    MiniBtn { label: "полка +"; kind: 1; bw: 84px; bh: 46px; fs: 12px; clicked => { root.params_shelves_step(r.id, 1); } }
+                                }
+                                MiniBtn {
+                                    label: r.selected ? "Выбран" : "Выбрать";
+                                    kind: r.selected ? 2 : 3;
+                                    bw: 120px;
+                                    bh: 44px;
+                                    fs: 13px;
+                                    clicked => { root.params_toggle(r.id); }
+                                }
+                            }
+                        }
+                        Text {
+                            text: "Меньше полок — меньше ярусов на схеме. Ролики, уже стоящие на верхних полках, остаются на месте: их место не переписывается, но новое место выше предела поставить нельзя.";
+                            color: #8FA6BC;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                        BigBtn { label: "Назад"; kind: 1; bh: 50px; clicked => { root.params_back(); } }
                     }
             }
         }

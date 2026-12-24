@@ -147,8 +147,12 @@ pub struct Container {
     #[serde(default = "default_level")]
     pub level: u8,
     pub entrance_node: String,
+    /// Число отсеков (секций) вдоль контейнера; общее для всего контейнера.
     #[serde(default)]
     pub sections: u32,
+    /// Число полок по высоте (1 — только нижняя); общее для всего контейнера.
+    #[serde(default = "default_shelves")]
+    pub shelves: u32,
     #[serde(default = "default_first_section")]
     pub first_section_m: f64,
     #[serde(default = "default_section_step")]
@@ -168,6 +172,13 @@ pub struct Container {
 fn default_level() -> u8 {
     1
 }
+fn default_shelves() -> u32 {
+    3
+}
+
+/// Пределы, которые понимает схема: больше не влезает на экран телефона.
+pub const MAX_BAYS: u32 = 99;
+pub const MAX_SHELVES: u32 = 9;
 fn default_first_section() -> f64 {
     1.0
 }
@@ -176,6 +187,14 @@ fn default_section_step() -> f64 {
 }
 
 impl Container {
+    pub fn bays(&self) -> u32 {
+        self.sections.max(1)
+    }
+
+    pub fn shelf_count(&self) -> u32 {
+        self.shelves.clamp(1, MAX_SHELVES)
+    }
+
     pub fn section_depth_m(&self, section: u32) -> f64 {
         if !self.kind.has_racks() || section == 0 {
             return 0.0;

@@ -544,6 +544,42 @@ pub struct TakeUndo {
     pub task_ids: Vec<String>,
 }
 
+impl Board {
+    /// Массовая настройка отсеков и полок: `ids` пуст — все контейнеры.
+    /// `None` — параметр не меняется, `Some` — новое значение.
+    pub fn set_container_params(
+        &mut self,
+        ids: &[String],
+        bays: Option<u32>,
+        shelves: Option<u32>,
+    ) -> Result<usize, String> {
+        if let Some(b) = bays {
+            if b == 0 || b > MAX_BAYS {
+                return Err(format!("Отсеков может быть от 1 до {}", MAX_BAYS));
+            }
+        }
+        if let Some(s) = shelves {
+            if s == 0 || s > MAX_SHELVES {
+                return Err(format!("Полок может быть от 1 до {}", MAX_SHELVES));
+            }
+        }
+        let mut changed = 0;
+        for c in self.territory.containers.iter_mut() {
+            if !ids.is_empty() && !ids.iter().any(|i| i == &c.id) {
+                continue;
+            }
+            if let Some(b) = bays {
+                c.sections = b;
+            }
+            if let Some(s) = shelves {
+                c.shelves = s;
+            }
+            changed += 1;
+        }
+        Ok(changed)
+    }
+}
+
 /// Проверка корректности места хранения для текущей схемы территории.
 pub fn validate_location(t: &Territory, loc: &Location) -> Result<(), String> {
     let c = t.container(&loc.container).ok_or_else(|| format!("Контейнер «{}» не найден на схеме", loc.container))?;
@@ -564,8 +600,12 @@ pub fn validate_location(t: &Territory, loc: &Location) -> Result<(), String> {
             if loc.section == 0 || loc.section > sections {
                 return Err(format!("{}: секция должна быть от 1 до {}", c.name, sections));
             }
-            if loc.level == 0 || loc.level > 3 {
-                return Err("Уровень должен быть от 1 до 3 (1 — низ, 2 — средний, 3 — верх)".to_string());
+            let shelves = c.shelf_count();
+            if loc.level == 0 || loc.level as u32 > shelves {
+                return Err(format!(
+                    "{}: полка должна быть от 1 до {}",
+                    c.name, shelves
+                ));
             }
         }
     }
@@ -809,5 +849,58 @@ mod tests {
         assert_eq!(b2.rolls.len(), b.rolls.len());
         assert_eq!(b2.tasks.len(), 1);
         assert!(Board::import_json("{\"foo\":1}").is_err());
+    }
+
+    #[test]
+    fn container_params_apply_to_all_and_to_selected() {
+        let mut b = fresh_board();
+        let total = b.territory.containers.len();
+        assert_eq!(b.set_container_params(&[], Some(7), Some(2)).unwrap(), total);
+        assert!(b.territory.containers.iter().all(|c| c.sections == 7 && c.shelves == 2));
+
+        let ids = vec!["К01".to_string(), "К05".to_string()];
+        assert_eq!(b.set_container_params(&ids, Some(3), None).unwrap(), 2);
+        assert_eq!(b.territory.container("К01").unwrap().sections, 3);
+        assert_eq!(b.territory.container("К05").unwrap().sections, 3);
+        assert_eq!(b.territory.container("К02").unwrap().sections, 7, "остальные не тронуты");
+        assert_eq!(b.territory.container("К01").unwrap().shelves, 2, "полки не сбрасываются");
+
+        assert_eq!(b.set_container_params(&ids, None, Some(4)).unwrap(), 2);
+        assert_eq!(b.territory.container("К05").unwrap().shelves, 4);
+    }
+
+    #[test]
+    fn container_params_reject_bad_values() {
+        let mut b = fresh_board();
+        assert!(b.set_container_params(&[], Some(0), None).is_err());
+        assert!(b.set_container_params(&[], Some(MAX_BAYS + 1), None).is_err());
+        assert!(b.set_container_params(&[], None, Some(0)).is_err());
+        assert!(b.set_container_params(&[], None, Some(MAX_SHELVES + 1)).is_err());
+        assert_eq!(b.territory.container("К01").unwrap().shelves, 3, "отказ ничего не меняет");
+    }
+
+    #[test]
+    fn location_level_is_checked_against_container_shelves() {
+        let mut b = fresh_board();
+        b.set_container_params(&["К01".to_string()], None, Some(2)).unwrap();
+        let two = Location { container: "К01".into(), storage: StorageKind::Rack, section: 1, level: 2, note: String::new() };
+        assert!(validate_location(&b.territory, &two).is_ok());
+        let three = Location { container: "К01".into(), storage: StorageKind::Rack, section: 1, level: 3, note: String::new() };
+        let err = validate_location(&b.territory, &three).unwrap_err();
+        assert!(err.contains("от 1 до 2"), "сообщение объясняет предел: {err}");
+
+        b.set_container_params(&["К01".to_string()], None, Some(5)).unwrap();
+        assert!(validate_location(&b.territory, &three).is_ok(), "пятая полка разрешает уровень 3");
+    }
+
+    #[test]
+    fn old_territory_json_getsthree_shelves_by_default() {
+        let mut t = seed_territory();
+        let mut v: Value = serde_json::to_value(&t).unwrap();
+        for c in v["containers"].as_array_mut().unwrap() {
+            c.as_object_mut().unwrap().remove("shelves");
+        }
+        t = serde_json::from_value(v).unwrap();
+        assert!(t.containers.iter().all(|c| c.shelves == 3), "старый JSON читается как 3 полки");
     }
 }

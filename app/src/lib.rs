@@ -20,6 +20,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+/// Ключ черновика распознанной этикетки в базе (восстановление после сбоя).
+const SCAN_DRAFT_KEY: &str = "scan_draft";
+
 /// Откуда построен текущий маршрут: нужен, чтобы пересобрать его после
 /// перетаскивания контейнера и правки расстояний.
 #[derive(Clone)]
@@ -64,6 +67,10 @@ struct AppState {
     confirm_schema_until: Option<i64>,
     task_pick_filter: String,
     undos: HashMap<String, TakeUndo>,
+    params_selected: BTreeSet<String>,
+    bulk_bays: String,
+    bulk_shelves: String,
+    map_back_screen: i32,
 }
 
 impl AppState {
@@ -108,11 +115,25 @@ impl AppState {
             confirm_schema_until: None,
             task_pick_filter: String::new(),
             undos: HashMap::new(),
+            params_selected: BTreeSet::new(),
+            bulk_bays: "3".to_string(),
+            bulk_shelves: "3".to_string(),
+            map_back_screen: 0,
         }
     }
 
     fn persist(&mut self) {
         let _ = self.storage.save_board(&self.board);
+    }
+}
+
+/// Число из поля ввода: пусто — «не менять», иначе значение как есть.
+fn parse_limit(raw: &str) -> Option<u32> {
+    let t = raw.trim();
+    if t.is_empty() {
+        None
+    } else {
+        t.parse::<u32>().ok()
     }
 }
 
@@ -537,12 +558,13 @@ impl Controller {
         ui.set_container_title(c.name.clone().into());
         ui.set_rack_is_rack(c.kind.has_racks());
         if c.kind.has_racks() {
-            let secs = c.sections.max(1);
+            let secs = c.bays();
+            let shelves = c.shelf_count();
             let sel_sec = section.clamp(1, secs);
-            let sel_lvl = level.clamp(1, 3);
+            let sel_lvl = (level as u32).clamp(1, shelves) as u8;
             ui.set_rack_cols(secs as i32);
             let mut cells: Vec<RackCell> = Vec::new();
-            for lv in (1..=3u8).rev() {
+            for lv in (1..=shelves).rev().map(|l| l as u8) {
                 for sec in 1..=secs {
                     let count = board
                         .rolls
@@ -595,6 +617,128 @@ impl Controller {
         }
     }
 
+    /// Применяет отсеки/полки к контейнерам (`ids` пуст — все) и сохраняет схему.
+    fn apply_container_params(
+        &mut self,
+        ids: &[String],
+        bays: Option<u32>,
+        shelves: Option<u32>,
+    ) -> bool {
+        match self.state.board.set_container_params(ids, bays, shelves) {
+            Ok(0) => {
+                self.toast("Не выбран ни один контейнер");
+                false
+            }
+            Ok(n) => {
+                self.state.persist();
+                let mut what = Vec::new();
+                if let Some(b) = bays {
+                    what.push(format!("отсеков {b}"));
+                }
+                if let Some(s) = shelves {
+                    what.push(format!("полок {s}"));
+                }
+                let rebuilt = self.rebuild_route();
+                if rebuilt && self.state.route.is_some() {
+                    self.refresh_route();
+                }
+                self.refresh_params();
+                self.refresh_map();
+                if !self.state.browse_container_id.is_empty() {
+                    self.refresh_container_view();
+                }
+                if !self.state.picker_container_id.is_empty() {
+                    self.refresh_picker();
+                }
+                self.toast(&format!(
+                    "{} контейнер(ов): {}",
+                    n,
+                    what.join(", ")
+                ));
+                true
+            }
+            Err(e) => {
+                self.toast(&e);
+                false
+            }
+        }
+    }
+
+    /// Заполняет экран «Отсеки и полки».
+    fn refresh_params(&self) {
+        let ui = &self.ui;
+        let st = &self.state;
+        let rows: Vec<ContainerParamRow> = st
+            .board
+            .territory
+            .containers
+            .iter()
+            .map(|c| ContainerParamRow {
+                id: c.id.clone().into(),
+                title: c.name.clone().into(),
+                sub: if c.kind.has_racks() {
+                    format!(
+                        "отсеков {} · полок {} · роликов {}",
+                        c.bays(),
+                        c.shelf_count(),
+                        st.board
+                            .rolls
+                            .iter()
+                            .filter(|r| r.location.container == c.id)
+                            .count()
+                    )
+                } else {
+                    "общая куча: отсеки и полки не используются".to_string()
+                }
+                .into(),
+                bays: c.bays() as i32,
+                shelves: c.shelf_count() as i32,
+                selected: st.params_selected.contains(&c.id),
+            })
+            .collect();
+        ui.set_container_params(ModelRc::new(VecModel::from(rows)));
+        ui.set_bulk_bays(st.bulk_bays.clone().into());
+        ui.set_bulk_shelves(st.bulk_shelves.clone().into());
+        ui.set_params_note(
+            format!(
+                "Выбрано контейнеров: {}. «Применить ко всем» меняет все контейнеры, «к выбранным» — только отмеченные.",
+                st.params_selected.len()
+            )
+            .into(),
+        );
+    }
+
+    /// Черновик распознанной этикетки: переживает падение/закрытие приложения.
+    fn save_scan_draft(&self) {
+        let name = self.ui.get_scan_name().trim().to_string();
+        let color = self.ui.get_scan_color().trim().to_string();
+        let meters = self.ui.get_scan_meters().trim().to_string();
+        if name.is_empty() && color.is_empty() && meters.is_empty() {
+            return;
+        }
+        let raw = format!("{name}\u{1f}{color}\u{1f}{meters}");
+        let _ = self.state.storage.set_meta(SCAN_DRAFT_KEY, &raw);
+    }
+
+    fn load_scan_draft(&self) -> Option<(String, String, String)> {
+        let raw = self.state.storage.get_meta(SCAN_DRAFT_KEY)?;
+        if raw.trim().is_empty() {
+            return None;
+        }
+        let mut parts = raw.split('\u{1f}');
+        let name = parts.next().unwrap_or("").trim().to_string();
+        let color = parts.next().unwrap_or("").trim().to_string();
+        let meters = parts.next().unwrap_or("").trim().to_string();
+        if name.is_empty() && color.is_empty() && meters.is_empty() {
+            return None;
+        }
+        Some((name, color, meters))
+    }
+
+    fn clear_scan_draft(&self) {
+        let _ = self.state.storage.set_meta(SCAN_DRAFT_KEY, "");
+    }
+
     fn refresh_picker(&self) {
         let ui = &self.ui;
         let st = &self.state;
@@ -645,7 +789,12 @@ impl Controller {
             .map(|c| {
                 let cnt = st.board.rolls.iter().filter(|r| r.location.container == c.id).count();
                 let info = if c.kind.has_racks() {
-                    format!("роликов: {} | секций: {}", cnt, c.sections.max(1))
+                    format!(
+                        "роликов: {} | отсеков {} | полок {}",
+                        cnt,
+                        c.bays(),
+                        c.shelf_count()
+                    )
                 } else {
                     format!("роликов: {} | общая куча", cnt)
                 };
@@ -662,13 +811,15 @@ impl Controller {
             self.fill_container_ui(&st.picker_container_id, st.picker_section, st.picker_level);
             if let Some(c) = st.board.territory.container(&st.picker_container_id) {
                 if c.kind.has_racks() {
-                    let secs = c.sections.max(1);
+                    let secs = c.bays();
                     ui.set_picker_place_summary(
                         format!(
-                            "Куда: {} | секция {} | уровень {}",
+                            "Куда: {} | отсек {} из {} | полка {} из {}",
                             c.name,
                             st.picker_section.clamp(1, secs),
-                            st.picker_level.clamp(1, 3)
+                            secs,
+                            (st.picker_level as u32).clamp(1, c.shelf_count()),
+                            c.shelf_count()
                         )
                         .into(),
                     );
@@ -1124,6 +1275,55 @@ impl Controller {
             }
         }
         ui.set_task_summary(summary.into());
+
+        // Подсказка «следующий шаг»: первая остановка, где ещё есть несобранные ролики.
+        let hint = if t.status == TaskStatus::Done {
+            String::new()
+        } else {
+            let mut next: Option<(usize, String, String)> = None;
+            if let Some(r) = st.board.route_for_task(&t.id) {
+                'stops: for stop in &r.stops {
+                    for cell in &stop.cells {
+                        let pending: Vec<String> = cell
+                            .roll_ids
+                            .iter()
+                            .filter(|rid| {
+                                t.items
+                                    .iter()
+                                    .any(|it| &it.roll_id == *rid && !it.collected)
+                            })
+                            .cloned()
+                            .collect();
+                        if !pending.is_empty() {
+                            next = Some((
+                                pending.len(),
+                                format!(
+                                    "{} / отсек {} / полка {}",
+                                    stop.container_name, cell.section, cell.level
+                                ),
+                                pending.join(", "),
+                            ));
+                            break 'stops;
+                        }
+                    }
+                }
+            }
+            match next {
+                Some((n, place, ids)) => format!(
+                    "{}: забрать {} ({})",
+                    place,
+                    if n == 1 {
+                        "1 ролик".to_string()
+                    } else {
+                        format!("{n} ролика(ов)")
+                    },
+                    ids
+                ),
+                None => "Все ролики задания собраны — нажмите «Завершить задание»".to_string(),
+            }
+        };
+        ui.set_task_next_hint(hint.into());
+
         let rows: Vec<TaskRow> = t
             .items
             .iter()
@@ -1346,8 +1546,8 @@ impl Controller {
             Some(Location {
                 container: c.id.clone(),
                 storage: StorageKind::Rack,
-                section: self.state.picker_section.clamp(1, c.sections.max(1)),
-                level: self.state.picker_level.clamp(1, 3),
+                section: self.state.picker_section.clamp(1, c.bays()),
+                level: (self.state.picker_level as u32).clamp(1, c.shelf_count()) as u8,
                 note: String::new(),
             })
         } else {
@@ -1503,7 +1703,11 @@ impl Controller {
                 s.refresh_confirm_labels();
                 s.ui.set_screen(screen);
                 if screen == 6 {
+                    s.state.map_back_screen = 0;
                     s.refresh_map();
+                }
+                if screen == 15 {
+                    s.refresh_params();
                 }
                 if screen == 0 || screen == 1 || screen == 7 {
                     s.refresh_all();
@@ -1600,7 +1804,21 @@ impl Controller {
                 let s = cc.borrow();
                 s.ui.set_screen(12);
                 s.scanner.enter();
-                s.toast("");
+                match s.load_scan_draft() {
+                    Some((name, color, meters)) => {
+                        s.ui.set_scan_name(name.into());
+                        s.ui.set_scan_color(color.into());
+                        s.ui.set_scan_meters(meters.into());
+                        s.ui.set_scan_has_result(true);
+                        s.ui.set_scan_frozen(true);
+                        s.ui.set_scan_user_edited(true);
+                        s.ui.set_scan_status(
+                            "Восстановлено после сбоя — проверьте поля и подтвердите".into(),
+                        );
+                        s.toast("Поля восстановлены после сбоя");
+                    }
+                    None => s.toast(""),
+                }
             });
         }
         {
@@ -1617,6 +1835,7 @@ impl Controller {
             ui.on_scan_tick(move || {
                 let s = cc.borrow();
                 s.scanner.tick();
+                s.save_scan_draft();
             });
         }
         {
@@ -1666,6 +1885,7 @@ impl Controller {
                 }
                 let color = s.ui.get_scan_color().trim().to_string();
                 let meters = s.ui.get_scan_meters().trim().to_string();
+                s.clear_scan_draft();
                 s.scanner.leave();
                 s.open_picker(0);
                 s.ui.set_picker_field_name(name.into());
@@ -1678,6 +1898,7 @@ impl Controller {
             let cc = c.clone();
             ui.on_scan_reset(move || {
                 let s = cc.borrow();
+                s.clear_scan_draft();
                 s.scanner.enter();
             });
         }
@@ -1696,6 +1917,164 @@ impl Controller {
                     if has {
                         s.ui.set_scan_has_result(true);
                     }
+                }
+            });
+        }
+
+        // ============ Эксперт: отсеки и полки контейнеров ============
+        {
+            let cc = c.clone();
+            ui.on_params_open(move || {
+                let s = cc.borrow();
+                s.ui.set_screen(15);
+                s.refresh_params();
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_params_back(move || {
+                let s = cc.borrow();
+                s.ui.set_screen(7);
+                s.toast("");
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_params_toggle(move |id| {
+                let mut s = cc.borrow_mut();
+                let id = id.to_string();
+                if !s.state.params_selected.remove(&id) {
+                    s.state.params_selected.insert(id);
+                }
+                s.refresh_params();
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_params_select_all(move || {
+                let mut s = cc.borrow_mut();
+                s.state.params_selected = s
+                    .state
+                    .board
+                    .territory
+                    .containers
+                    .iter()
+                    .map(|c| c.id.clone())
+                    .collect();
+                s.refresh_params();
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_params_select_clear(move || {
+                let mut s = cc.borrow_mut();
+                s.state.params_selected.clear();
+                s.refresh_params();
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_params_bays_step(move |id, delta| {
+                let mut s = cc.borrow_mut();
+                let cur = match s.state.board.territory.container(&id) {
+                    Some(c) => c.bays(),
+                    None => return,
+                };
+                let next = (cur as i64 + delta as i64).clamp(1, MAX_BAYS as i64) as u32;
+                s.apply_container_params(&[id.to_string()], Some(next), None);
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_params_shelves_step(move |id, delta| {
+                let mut s = cc.borrow_mut();
+                let cur = match s.state.board.territory.container(&id) {
+                    Some(c) => c.shelf_count(),
+                    None => return,
+                };
+                let next = (cur as i64 + delta as i64).clamp(1, MAX_SHELVES as i64) as u32;
+                s.apply_container_params(&[id.to_string()], None, Some(next));
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_params_bulk_edit(move |field, value| {
+                let mut s = cc.borrow_mut();
+                if field.as_str() == "bays" {
+                    s.state.bulk_bays = value.to_string();
+                } else {
+                    s.state.bulk_shelves = value.to_string();
+                }
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_params_apply_all(move || {
+                let mut s = cc.borrow_mut();
+                let bays = parse_limit(&s.state.bulk_bays);
+                let shelves = parse_limit(&s.state.bulk_shelves);
+                if bays.is_none() && shelves.is_none() {
+                    s.toast("Введите число отсеков и/или полок (1…99 и 1…9)");
+                    return;
+                }
+                s.apply_container_params(&[], bays, shelves);
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_params_apply_selected(move || {
+                let mut s = cc.borrow_mut();
+                let bays = parse_limit(&s.state.bulk_bays);
+                let shelves = parse_limit(&s.state.bulk_shelves);
+                if bays.is_none() && shelves.is_none() {
+                    s.toast("Введите число отсеков и/или полок (1…99 и 1…9)");
+                    return;
+                }
+                let ids: Vec<String> = s.state.params_selected.iter().cloned().collect();
+                if ids.is_empty() {
+                    s.toast("Отметьте контейнеры кнопкой «Выбрать»");
+                    return;
+                }
+                s.apply_container_params(&ids, bays, shelves);
+            });
+        }
+
+        // ============ Маршрут задания сразу на карте ============
+        {
+            let cc = c.clone();
+            ui.on_task_route_map(move |tid| {
+                let mut s = cc.borrow_mut();
+                let tid = tid.to_string();
+                let cur = s.ui.get_screen();
+                match s.state.board.route_for_task(&tid) {
+                    Some(r) => {
+                        s.state.route = Some(r);
+                        s.state.route_src = RouteSrc::Task(tid.clone());
+                        s.state.anim_t = 0.0;
+                        let back = if cur == 4 { 4 } else { 3 };
+                        s.state.map_back_screen = back;
+                        s.state.route_back_screen = back;
+                        s.ui.set_route_title(format!("Маршрут задания {}: карта", tid).into());
+                        s.ui.set_anim_on(true);
+                        s.refresh_route();
+                        s.refresh_map();
+                        s.ui.set_screen(6);
+                        s.toast("Маршрут задания на карте: анимация включена, «<» вернёт назад");
+                    }
+                    None => s.toast("Задание не найдено"),
+                }
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_map_back(move || {
+                let mut s = cc.borrow_mut();
+                let back = s.state.map_back_screen;
+                s.state.map_back_screen = 0;
+                s.ui.set_screen(back);
+                match back {
+                    4 => s.refresh_task(),
+                    _ => s.refresh_all(),
                 }
             });
         }
@@ -1805,12 +2184,12 @@ impl Controller {
             ui.on_picker_cell(move |sec, lvl| {
                 let mut s = cc.borrow_mut();
                 let cid = s.state.picker_container_id.clone();
-                let maxs = match s.state.board.territory.container(&cid) {
-                    Some(c) => c.sections.max(1),
+                let (maxs, maxl) = match s.state.board.territory.container(&cid) {
+                    Some(c) => (c.bays(), c.shelf_count()),
                     None => return,
                 };
                 s.state.picker_section = (sec as u32).clamp(1, maxs);
-                s.state.picker_level = (lvl as u8).clamp(1, 3);
+                s.state.picker_level = (lvl as u32).clamp(1, maxl) as u8;
                 s.refresh_picker();
             });
         }
@@ -2016,12 +2395,12 @@ impl Controller {
             ui.on_cell_click(move |sec, lvl| {
                 let mut s = cc.borrow_mut();
                 let cid = s.state.browse_container_id.clone();
-                let maxs = match s.state.board.territory.container(&cid) {
-                    Some(c) => c.sections.max(1),
+                let (maxs, maxl) = match s.state.board.territory.container(&cid) {
+                    Some(c) => (c.bays(), c.shelf_count()),
                     None => return,
                 };
                 s.state.browse_section = (sec as u32).clamp(1, maxs);
-                s.state.browse_level = (lvl as u8).clamp(1, 3);
+                s.state.browse_level = (lvl as u32).clamp(1, maxl) as u8;
                 s.refresh_container_view();
             });
         }
