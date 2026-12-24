@@ -248,18 +248,23 @@ Workflow `.github/workflows/android-app.yml` запускается на push в
    собранный коммит. Если тег уже существует, правило GitHub «immutable releases»
    может потребовать повторить публикацию без пересоздания тега.
 
-### Локально
+### Локально (без GitHub Actions)
 
 ```bash
-rustup target add aarch64-linux-android
-cargo install cargo-apk2 --locked
-# нужны Android NDK и SDK; пример переменных:
-# ANDROID_HOME=... ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370
-cd core && cargo test
-cd ../app && cargo apk2 build --target aarch64-linux-android --lib --release
+. scripts/dev_env.sh          # карго и артефакты вне рабочей копии + disk_guard
+scripts/local_apk.sh          # ставит JDK/SDK/NDK при первом запуске и собирает APK
 ```
 
-Для быстрой проверки интерфейса без Android: `cd app && cargo check` (компилирует Slint).
+`scripts/local_apk.sh` собирает `arm64-v8a` тем же `cargo apk2`, что и CI, и кладёт
+готовый подписанный APK в `~/build/dist/neurogruzchik-arm64-v8a.apk` вместе с
+`SHA256SUMS.txt`. Первый запуск скачивает JDK 17, Android SDK/NDK (≈3 ГБ) в
+`~/build/android` — вне 25-гигабайтного `/workspace`, поэтому место разработки не
+расходуется (см. `docs/CONTEXT.md` §0.3).
+
+Ключ подписи: релизный CI подписывает постоянным ключом из секретов GitHub. Локальная
+сборка использует свой постоянный ключ `~/build/android/release.keystore`; APK из CI и
+локальный APK обновляют друг друга только внутри своей цепочки (разные сертификаты —
+перед установкой другой сборки приложение нужно удалить).
 
 ## Структура репозитория
 

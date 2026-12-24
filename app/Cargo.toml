@@ -14,15 +14,15 @@ crate-type = ["cdylib"]
 # На хосте (тесты, проверка типов) бэкенд не нужен: без него не требуются
 # fontconfig/X11 и сборка идёт на любой машине. Android-бэкенд — только под target.
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-18", "image-default-formats", "renderer-software"] }
-
-# Генератор UI всегда ссылается на загрузчик встроенных картинок, он включается
-# фичей `image-decoders` у внутреннего крейта. На хосте (тесты) добавляем её явно,
-# на Android полный набор фич и так приходит с бэкендом.
-[target.'cfg(not(target_os = "android"))'.dependencies]
-i-slint-core = { version = "1.19.1", default-features = false, features = ["std", "image-decoders", "image-default-formats"] }
 neurocore = { path = "../core" }
 pure-onnx-ocr = "0.3.2"
 image = "0.25"
+
+# Генератор UI всегда ссылается на загрузчик встроенных картинок, он включается
+# фичей `image-decoders` у внутреннего крейта. На хосте (тесты) добавляем её явно,
+# на Android она приходит вместе с бэкендом.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+i-slint-core = { version = "1.19.1", default-features = false, features = ["std", "image-decoders", "image-default-formats"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 slint = { version = "1.19.1", features = ["backend-android-activity-06"] }

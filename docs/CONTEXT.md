@@ -68,6 +68,14 @@
 - `scripts/dev_bootstrap.sh` — ставит тулчейн после перезапуска контейнера.
 - `scripts/dev_test.sh` — тесты ядра и приложения с логами.
 - `scripts/dev_host_deps.sh` — локальный shim `pkg-config` + fontconfig без root.
+- `scripts/android_env.sh` — JDK 17 + Android SDK/NDK + ключ подписи в `~/build/android`
+  (без root, вне рабочей копии; ставится один раз, ~3 ГБ).
+- `scripts/local_apk.sh` — релизный APK `arm64-v8a` локально тем же `cargo apk2`, что в
+  CI; результат в `~/build/dist` с `SHA256SUMS.txt`. Нужен, когда GitHub Actions
+  недоступны (нет доступа на запись в репозиторий, лимиты, офлайн).
+- Зависимости приложения `neurocore`, `image`, `pure-onnx-ocr` объявлены **без** условия
+  по target: Android-сборка их тоже видит. Условным остаётся только `i-slint-core`
+  (`image-decoders` нужен лишь на хосте) и android-бэкенд `slint`/`camera-rs`/`jni`.
 
 ## 1. Назначение и стек
 

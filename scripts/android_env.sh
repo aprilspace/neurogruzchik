@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Локальная Android-среда без root: JDK 17, SDK/NDK, keystore для подписи.
+# Ставится в ~/build/android (том overlay, не в рабочую копию).
+set -uo pipefail
+
+ROOT="${ANDROID_LOCAL_ROOT:-$HOME/build/android}"
+SDK="$ROOT/sdk"
+NDK_VERSION="${ANDROID_NDK_VERSION:-30.0.16248370}"
+
+mkdir -p "$ROOT"
+
+if [ ! -x "$ROOT/jdk/bin/java" ]; then
+  echo "== JDK 17"
+  curl -sSL -o "$ROOT/jdk.tar.gz" \
+    "https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse" || exit 1
+  mkdir -p "$ROOT/jdk"
+  tar xzf "$ROOT/jdk.tar.gz" -C "$ROOT/jdk" --strip-components=1 || exit 1
+  rm -f "$ROOT/jdk.tar.gz"
+fi
+
+if [ ! -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
+  echo "== Android command-line tools"
+  curl -sSL -o "$ROOT/cmdline.zip" \
+    "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" || exit 1
+  python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
+    "$ROOT/cmdline.zip" "$ROOT/sdk-tmp" || exit 1
+  mkdir -p "$SDK/cmdline-tools"
+  mv "$ROOT/sdk-tmp/cmdline-tools" "$SDK/cmdline-tools/latest"
+  rm -rf "$ROOT/sdk-tmp" "$ROOT/cmdline.zip"
+  chmod +x "$SDK"/cmdline-tools/latest/bin/*
+fi
+
+export JAVA_HOME="$ROOT/jdk"
+export ANDROID_HOME="$SDK"
+export ANDROID_SDK_ROOT="$SDK"
+export ANDROID_NDK_HOME="$SDK/ndk/$NDK_VERSION"
+export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+export NDK_HOME="$ANDROID_NDK_HOME"
+export PATH="$JAVA_HOME/bin:$SDK/platform-tools:$PATH"
+
+if [ ! -d "$ANDROID_NDK_HOME" ] || [ ! -d "$SDK/platforms/android-35" ]; then
+  echo "== SDK packages (platform 35, build-tools 35, NDK $NDK_VERSION)"
+  yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" --licenses >/dev/null 2>&1
+  "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" \
+    "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;$NDK_VERSION" || exit 1
+fi
+
+# Ключ подписи. Постоянный ключ CI лежит в секретах GitHub; локально используется
+# стабильный ключ из ~/build/android, чтобы локальные сборки обновляли друг друга.
+if [ ! -f "$ROOT/release.keystore" ]; then
+  echo "== release keystore"
+  "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$ROOT/release.keystore" \
+    -alias neurogruzchik -keyalg RSA -keysize 2048 -validity 3650 \
+    -storepass neuropass -keypass neuropass \
+    -dname "CN=NeuroGruzchik Local, OU=Dev, O=NeuroGruzchik, L=Moscow, C=RU" || exit 1
+fi
+
+export CARGO_APK_RELEASE_KEYSTORE="$ROOT/release.keystore"
+export CARGO_APK_RELEASE_KEYSTORE_PASSWORD=neuropass
+echo "Android env ready: JAVA_HOME=$JAVA_HOME ANDROID_HOME=$ANDROID_HOME NDK=$NDK_VERSION"

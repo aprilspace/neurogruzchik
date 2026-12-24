@@ -3399,7 +3399,7 @@ dependencies = [
 
 [[package]]
 name = "neurocore"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "rusqlite",
  "serde",
@@ -3408,7 +3408,7 @@ dependencies = [
 
 [[package]]
 name = "neurogruzchik"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "camera-rs",
  "i-slint-core",
