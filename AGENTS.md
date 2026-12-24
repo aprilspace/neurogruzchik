@@ -67,14 +67,17 @@ APK собирается `cargo-apk2`.
   без root, ядро тестируется обычно (`cd core && cargo test`). Для `app` сборка падает
   на `yeslogic-fontconfig-sys` (нет `pkg-config`/`libfontconfig-dev`), а APK всё равно
   собирает CI. Обход для локальной проверки кода и `.slint`:
-  1. положить в `~/bin` заглушку `pkg-config` (отвечает `2.13.0` на `--modversion`
-     и пустые `--libs`/`--cflags`), поставить `PATH=$HOME/bin:$PATH`;
+  1. положить в `~/bin` заглушку `pkg-config` (отвечает `2.13.0` на `--modversion`,
+     `-lfontconfig` на `--libs`/`--cflags`, код 0 на остальное — с пустым `--libs`
+     build-скрипт `yeslogic-fontconfig-sys` падает), поставить `PATH=$HOME/bin:$PATH`;
   2. `cd app && PATH=$HOME/bin:$PATH cargo check` — 1–2 минуты, ловит и ошибки Slint;
   3. для запуска тестов приложения (`cargo test`) нужны заглушки библиотек
      (`gcc -shared -fPIC -o /tmp/fakelib/libfontconfig.so stub.c`, так же `libfoo.so`),
      затем `RUSTFLAGS="-L /tmp/fakelib" LD_LIBRARY_PATH=/tmp/fakelib cargo test`.
-  Этим проверены 51 тест ядра (+1 интеграционный) и 17 тестов приложения; реальная ссылка с Slint/шрифтами
-  на Linux не нужна, потому что окно в тестах не создаётся.
+  Этим проверены 51 тест ядра (+1 интеграционный) и 17 тестов приложения; реальная
+  ссылка с Slint/шрифтами на Linux не нужна, потому что окно в тестах не создаётся.
+  Заглушки и `~/bin` живут в домашней папке сандбокса и могут исчезнуть после
+  перезапуска — тогда создать их заново.
 
 ## Сборка и релиз
 
