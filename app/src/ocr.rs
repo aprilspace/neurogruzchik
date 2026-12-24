@@ -318,6 +318,83 @@ fn attempt(engine: &OcrEngine, img: &DynamicImage) -> Option<(u32, LabelParse)> 
     }
 }
 
+/// Грубая оценка наклона строк по профилю проекции — без OCR-детекции.
+/// Нужна, когда детектор не нашёл ни одного слова (сильный наклон, смаз):
+/// тёмные пиксели проецируются на ось, перпендикулярную строкам, и берётся
+/// угол с самым «пиковым» профилем. Работает на уменьшенной копии кадра.
+fn estimate_skew_deg(img: &DynamicImage) -> Option<f64> {
+    const WIDTH: u32 = 320;
+    const BIN: f32 = 2.0;
+    const MIN_DARK: usize = 64;
+    let rgb = img.to_rgb8();
+    let (w0, h0) = rgb.dimensions();
+    if w0 == 0 || h0 == 0 {
+        return None;
+    }
+    let k = (WIDTH as f32 / w0 as f32).min(1.0);
+    let (w, h) = (
+        ((w0 as f32 * k).round() as u32).max(1),
+        ((h0 as f32 * k).round() as u32).max(1),
+    );
+    let small = if (w, h) == (w0, h0) {
+        rgb
+    } else {
+        image::imageops::resize(&rgb, w, h, image::imageops::FilterType::Triangle)
+    };
+    let luma: Vec<f32> = small
+        .pixels()
+        .map(|p| 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32)
+        .collect();
+    let mean = luma.iter().sum::<f32>() / luma.len().max(1) as f32;
+    let mut dark: Vec<(f32, f32)> = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            if luma[(y * w + x) as usize] < mean - 12.0 {
+                dark.push((x as f32, y as f32));
+            }
+        }
+    }
+    if dark.len() < MIN_DARK {
+        return None;
+    }
+    // Ограничиваем работу на слабых телефонах: не больше ~4000 точек.
+    let stride = (dark.len() / 4000).max(1);
+    let dark: Vec<(f32, f32)> = dark.into_iter().step_by(stride).collect();
+    let max_t = h as f32 + w as f32;
+    let bins = ((max_t / BIN) as usize).max(2);
+    let mut best = (0.0f64, f64::MIN);
+    let mut hist = vec![0f32; bins];
+    let mut deg = -45i32;
+    while deg <= 45 {
+        let a = (deg as f64).to_radians();
+        let (s, c) = (a.sin() as f32, a.cos() as f32);
+        for v in hist.iter_mut() {
+            *v = 0.0;
+        }
+        for &(x, y) in &dark {
+            // Инвариант вдоль строки с наклоном θ (y вниз): y·cosθ − x·sinθ.
+            let t = -x * s + y * c + (w as f32 * 0.5);
+            let i = (t / BIN) as usize;
+            if i < bins {
+                hist[i] += 1.0;
+            }
+        }
+        // Пиковый профиль = высокая дисперсия по полосам.
+        let n = hist.iter().filter(|v| **v > 0.0).count().max(1) as f32;
+        let m = hist.iter().sum::<f32>() / n;
+        let var = hist.iter().map(|v| (v - m) * (v - m)).sum::<f32>() / n;
+        if (var as f64) > best.1 {
+            best = (deg as f64, var as f64);
+        }
+        deg += 3;
+    }
+    if best.1 <= 0.0 {
+        None
+    } else {
+        Some(best.0)
+    }
+}
+
 /// Чтение этикетки при любом угле съёмки: сначала текущая ориентация (и, если она
 /// уже работала, сразу она), затем повороты 90/180/270 — берём лучший результат.
 pub fn read_label(engine: &OcrEngine, img: &DynamicImage) -> Result<LabelParse, String> {
@@ -333,6 +410,25 @@ pub fn read_label(engine: &OcrEngine, img: &DynamicImage) -> Result<LabelParse, 
             // Полный набор полей — дальше крутить кадр незачем (экономия CPU на слабых телефонах).
             if best.as_ref().map(|(s, _, _)| *s >= FULL_SCORE).unwrap_or(false) {
                 break;
+            }
+        }
+    }
+    // Детектор не нашёл ни слова ни в одной ориентации: вероятно, строки сильно
+    // наклонены. Оцениваем наклон по профилю проекции и пробуем ещё раз.
+    if best.is_none() {
+        for r in rotation_order(0) {
+            let cand = rotate_step(&base, r);
+            let Some(skew) = estimate_skew_deg(&cand) else {
+                continue;
+            };
+            if skew.abs() < MIN_DESKEW_DEG {
+                continue;
+            }
+            let straight = rotate_arbitrary(&cand, -skew);
+            if let Some((score, parsed)) = attempt(engine, &straight) {
+                if best.as_ref().map(|(s, _, _)| score > *s).unwrap_or(true) {
+                    best = Some((score, parsed, r));
+                }
             }
         }
     }
@@ -542,6 +638,44 @@ mod tests {
         assert_eq!(parse_score(&empty), 0);
         assert!(parse_score(&partial) > parse_score(&empty));
         assert!(parse_score(&full) > parse_score(&partial));
+    }
+
+    #[test]
+    fn skew_estimate_finds_line_tilt() {
+        use image::{Rgb, RgbImage};
+        fn stripes(deg: f64) -> DynamicImage {
+            let mut img = RgbImage::from_pixel(240, 240, Rgb([255, 255, 255]));
+            for i in 0..6u32 {
+                let y0 = 30 + i * 30;
+                for y in y0..(y0 + 7) {
+                    for x in 10..230 {
+                        img.put_pixel(x, y, Rgb([0, 0, 0]));
+                    }
+                }
+            }
+            let src = DynamicImage::ImageRgb8(img);
+            if deg == 0.0 {
+                src
+            } else {
+                rotate_arbitrary(&src, deg)
+            }
+        }
+        let flat = estimate_skew_deg(&stripes(0.0)).expect("ровные строки видны");
+        assert!(flat.abs() <= 3.0, "ровные строки дали наклон {flat}°");
+        for deg in [12.0, -18.0, 30.0] {
+            let est = estimate_skew_deg(&stripes(deg)).expect("наклонённые строки видны");
+            assert!(
+                (est - deg).abs() <= 5.0,
+                "наклон {deg}° оценён как {est}° (знак и величина важны)"
+            );
+        }
+    }
+
+    #[test]
+    fn skew_estimate_ignores_blank_frame() {
+        use image::{Rgb, RgbImage};
+        let blank = DynamicImage::ImageRgb8(RgbImage::from_pixel(120, 120, Rgb([255, 255, 255])));
+        assert!(estimate_skew_deg(&blank).is_none(), "пустой кадр не даёт наклона");
     }
 
     #[test]
