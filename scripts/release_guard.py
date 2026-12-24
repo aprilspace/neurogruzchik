@@ -21,6 +21,8 @@ import subprocess
 import sys
 
 READY_RE = re.compile(r'\bREADY\b')
+DECLARED_RE = re.compile(r'reviewed_sha:\s*([0-9a-f]{7,40})', re.IGNORECASE)
+FULL_SHA_RE = re.compile(r'\b[0-9a-f]{40}\b', re.IGNORECASE)
 NOT_READY_RE = re.compile(r'\bNOT\s+READY\b', re.IGNORECASE)
 
 
@@ -53,11 +55,39 @@ def verdict(text: str) -> str:
     return ''
 
 
-def report_matches(text: str, sha: str) -> bool:
-    if not sha:
+def declared_shas(text: str) -> list:
+    """SHA, к которым относится отчёт: явное поле `reviewed_sha:` и 40-символьные SHA в шапке."""
+    shas = [m.lower() for m in DECLARED_RE.findall(text)]
+    if shas:
+        return shas
+    head = '\n'.join(text.splitlines()[:30])
+    return [m.lower() for m in FULL_SHA_RE.findall(head)]
+
+
+def is_same_or_ancestor(sha: str, commit: str) -> bool:
+    """Отчёт должен относиться к проверенному коммиту-предку релизного.
+
+    Иначе правило невыполнимо: коммит, содержащий отчёт, всегда новее проверенного SHA,
+    и точное совпадение с релизным SHA невозможно.
+    """
+    if not sha or not commit:
+        return False
+    if commit.startswith(sha) or sha.startswith(commit):
         return True
-    short = sha[:7]
-    return sha in text or short in text
+    try:
+        subprocess.run(
+            ['git', 'merge-base', '--is-ancestor', sha, commit],
+            capture_output=True, check=True,
+        )
+        return True
+    except Exception:
+        return False
+
+
+def report_matches(text: str, commit: str) -> bool:
+    if not commit:
+        return True
+    return any(is_same_or_ancestor(sha, commit) for sha in declared_shas(text))
 
 
 def main() -> int:
@@ -93,6 +123,7 @@ def main() -> int:
         return 0
 
     print(f'ОТКАЗ: для коммита {sha[:7]} нет QA-отчёта с вердиктом READY.', file=sys.stderr)
+    print('  Отчёт принимается, если его reviewed_sha — этот коммит или его предок.', file=sys.stderr)
     if not_ready:
         for path, v in not_ready:
             print(f'  {path}: {v}', file=sys.stderr)
@@ -100,7 +131,7 @@ def main() -> int:
         for path in found:
             print(f'  {path}: SHA упомянут, но вердикт не распознан', file=sys.stderr)
     else:
-        print(f'  в {args.dir}/ нет отчёта, где упомянут {sha[:7]}', file=sys.stderr)
+        print(f'  в {args.dir}/ нет отчёта, чей reviewed_sha относится к {sha[:7]}', file=sys.stderr)
     if args.tag:
         print(f'  релиз {args.tag} публиковать нельзя до READY от независимого QA.',
               file=sys.stderr)

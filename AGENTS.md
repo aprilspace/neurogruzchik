@@ -96,7 +96,8 @@ APK собирается `cargo-apk2`.
   3. для запуска тестов приложения (`cargo test`) нужны заглушки библиотек
      (`gcc -shared -fPIC -o /tmp/fakelib/libfontconfig.so stub.c`, так же `libfoo.so`),
      затем `RUSTFLAGS="-L /tmp/fakelib" LD_LIBRARY_PATH=/tmp/fakelib cargo test`.
-  Этим проверены 51 тест ядра (+1 интеграционный) и 18 тестов приложения; реальная
+  Этим проверены 51 тест ядра (+1 интеграционный) и 20 тестов приложения (теперь и в CI,
+  шаг «Run app unit tests (host)»); реальная
   ссылка с Slint/шрифтами на Linux не нужна, потому что окно в тестах не создаётся.
   Заглушки и `~/bin` живут в домашней папке сандбокса и могут исчезнуть после
   перезапуска — тогда создать их заново.
@@ -180,7 +181,8 @@ APK собирается `cargo-apk2`.
 - `app/src/ocr.rs`: `rotation_order(cached)` (рабочий поворот первым, дальше полный круг),
   `preferred_rotation()` для превью, `FULL_SCORE = 7` — ранние выходы ради CPU,
   `estimate_skew_deg` — оценка наклона по профилю проекции, когда детектор не нашёл слов;
-  `SKEW_RETRY_MS` — не чаще раза в 1.5 с (экономия CPU на кадрах без этикетки).
+  `SKEW_RETRY_MS`/`skew_retry_delay_ms` — не чаще раза в 1.5 с, после неудач до 12 с;
+  `should_switch_rotation` — смена ориентации превью только при явном выигрыше.
 - `app/src/image_ops.rs`: `rotate_rgb`, `rotate_rgba`, `downscale_rgba` (перенесены из
   `camera.rs`, чтобы математика поворотов тестировалась на обычной машине).
 - `app/src/camera.rs`: превью разворачивается по `ocr::preferred_rotation()`.

@@ -214,9 +214,10 @@ Workflow `.github/workflows/android-app.yml` запускается на push в
 1. JDK 17, Android SDK (platform 35, build-tools 35.0.0, NDK 30.0.16248370);
 2. Rust stable + цель `aarch64-linux-android`, `cargo-apk2`;
 3. подготовка постоянного ключа подписи из секретов;
-4. `cargo test --release` в `core` (32 юнит-теста + 1 интеграционный тест
-   `core/tests/app_integration.rs`, повторяющий сценарий «как в приложении»;
-   локально также проходят 4 теста `app`: подтверждения, drag, карта и OCR);
+4. `cargo test --release` в `core` (51 юнит-тест + 1 интеграционный тест
+   `core/tests/app_integration.rs`, повторяющий сценарий «как в приложении»)
+   и `cargo test` в `app` (20 тестов: повороты и превью, геометрия и наклон OCR,
+   подтверждения, drag, карта);
 5. проверка связности: `app/Cargo.toml` зависит от `neurocore`, `app/src/lib.rs`
    использует `neurocore::*`, `slint::include_modules!`, `android_main`, без
    остатков прототипа;

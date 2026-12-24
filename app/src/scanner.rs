@@ -416,9 +416,10 @@ fn apply_update(ui: &MainWindow, u: ScanUpdate, acc: &Arc<Mutex<ScanAccumulator>
         }
     } else {
         format!(
-            "{}Накоплено ({} кадров): {} — дополните пустые поля или нажмите «Зафиксировать»",
+            "{}Накоплено ({} кадров, {} мс): {} — дополните пустые поля или нажмите «Зафиксировать»",
             prefix,
             frames,
+            u.elapsed_ms,
             summary(&best)
         )
     };

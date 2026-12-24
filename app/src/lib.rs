@@ -2793,7 +2793,18 @@ mod tests {
     #[test]
     fn ui_has_no_manual_rotate() {
         let ui = include_str!("../ui/app.slint");
-        for bad in ["Повернуть", "scan_rotate", "scan-rotate"] {
+        for bad in [
+            "Повернуть",
+            "повернуть",
+            "Поверните",
+            "поверните",
+            "Поправьте",
+            "поправьте",
+            "выберите угол",
+            "Выберите угол",
+            "scan_rotate",
+            "scan-rotate",
+        ] {
             assert!(!ui.contains(bad), "в интерфейсе осталось ручное управление поворотом: {bad}");
         }
     }

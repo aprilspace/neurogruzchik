@@ -153,13 +153,19 @@ const MIN_DESKEW_DEG: f64 = 4.0;
 /// Полный набор полей этикетки: ткань + цвет + метраж.
 const FULL_SCORE: u32 = 7;
 
-/// Страховка по наклону пробуется не чаще раза в 1.5 с: кадр без этикетки не должен
-/// гонять лишние прогоны OCR на каждом проходе (принцип 2 — экономия CPU).
+/// Страховка по наклону пробуется не чаще раза в 1.5 с, а после серии неудач пауза
+/// растёт до 12 с: кадр без этикетки не должен гонять лишние прогоны OCR (принцип 2).
 const SKEW_RETRY_MS: u64 = 1500;
+const SKEW_MAX_RETRY_MS: u64 = 12_000;
 static LAST_SKEW_TRY_MS: AtomicU64 = AtomicU64::new(0);
+static SKEW_FAILS: AtomicU32 = AtomicU32::new(0);
 
-fn skew_retry_due(now_ms: u64, last_ms: u64) -> bool {
-    last_ms == 0 || now_ms.saturating_sub(last_ms) >= SKEW_RETRY_MS
+fn skew_retry_delay_ms(fails: u32) -> u64 {
+    (SKEW_RETRY_MS << fails.min(4)).min(SKEW_MAX_RETRY_MS)
+}
+
+fn skew_retry_due(now_ms: u64, last_ms: u64, fails: u32) -> bool {
+    last_ms == 0 || now_ms.saturating_sub(last_ms) >= skew_retry_delay_ms(fails)
 }
 
 fn now_ms() -> u64 {
@@ -414,11 +420,26 @@ fn estimate_skew_deg(img: &DynamicImage) -> Option<f64> {
 /// Чтение этикетки при любом угле съёмки: сначала текущая ориентация (и, если она
 /// уже работала, сразу она), затем повороты 90/180/270 — берём лучший результат.
 pub fn read_label(engine: &OcrEngine, img: &DynamicImage) -> Result<LabelParse, String> {
+    read_label_inner(engine, img, true)
+}
+
+/// `remember_rot` = false для фото из галереи: их поворот не должен разворачивать
+/// превью камеры (у камеры своя ориентация, она выбирается по кадрам камеры).
+fn read_label_inner(
+    engine: &OcrEngine,
+    img: &DynamicImage,
+    remember_rot: bool,
+) -> Result<LabelParse, String> {
+    let cached = preferred_rotation();
     let base = prepare(img);
     let mut best: Option<(u32, LabelParse, u32)> = None;
-    for r in rotation_order(preferred_rotation()) {
+    let mut cached_score: Option<u32> = None;
+    for r in rotation_order(cached) {
         let cand = rotate_step(&base, r);
         if let Some((score, parsed)) = attempt(engine, &cand) {
+            if r == cached {
+                cached_score = Some(score);
+            }
             let better = best.as_ref().map(|(s, _, _)| score > *s).unwrap_or(true);
             if better {
                 best = Some((score, parsed, r));
@@ -433,7 +454,8 @@ pub fn read_label(engine: &OcrEngine, img: &DynamicImage) -> Result<LabelParse, 
     // наклонены. Оцениваем наклон по профилю проекции и пробуем ещё раз.
     if best.is_none() {
         let now = now_ms();
-        if skew_retry_due(now, LAST_SKEW_TRY_MS.load(Ordering::Relaxed)) {
+        let fails = SKEW_FAILS.load(Ordering::Relaxed);
+        if skew_retry_due(now, LAST_SKEW_TRY_MS.load(Ordering::Relaxed), fails) {
             LAST_SKEW_TRY_MS.store(now, Ordering::Relaxed);
             for r in rotation_order(0) {
                 let cand = rotate_step(&base, r);
@@ -456,12 +478,32 @@ pub fn read_label(engine: &OcrEngine, img: &DynamicImage) -> Result<LabelParse, 
         }
     }
     match best {
-        Some((_, parsed, rot)) => {
-            PREFERRED_ROT.store(rot, Ordering::Relaxed);
+        Some((score, parsed, rot)) => {
+            if remember_rot && should_switch_rotation(rot, cached, score, cached_score) {
+                PREFERRED_ROT.store(rot, Ordering::Relaxed);
+            }
+            SKEW_FAILS.store(0, Ordering::Relaxed);
             Ok(parsed)
         }
-        None => Err("На кадре не найден текст этикетки".to_string()),
+        None => {
+            let fails = SKEW_FAILS.load(Ordering::Relaxed);
+            SKEW_FAILS.store(fails.saturating_add(1).min(8), Ordering::Relaxed);
+            Err("На кадре не найден текст этикетки".to_string())
+        }
     }
+}
+
+/// Менять ориентацию превью только при явном выигрыше: иначе на шумных кадрах
+/// картинка «прыгает» между равными вариантами (0° ↔ 90°).
+fn should_switch_rotation(
+    chosen: u32,
+    cached: u32,
+    chosen_score: u32,
+    cached_score: Option<u32>,
+) -> bool {
+    chosen == cached
+        || chosen_score >= FULL_SCORE
+        || cached_score.map(|cs| chosen_score > cs + 1).unwrap_or(true)
 }
 
 fn process_camera(engine: &OcrEngine, rgb: Vec<u8>, width: u32, height: u32) -> ScanUpdate {
@@ -470,7 +512,7 @@ fn process_camera(engine: &OcrEngine, rgb: Vec<u8>, width: u32, height: u32) -> 
         let img = RgbImage::from_raw(width, height, rgb)
             .ok_or_else(|| "Буфер кадра неверного размера".to_string())?;
         let dynimg = DynamicImage::ImageRgb8(img);
-        read_label(engine, &dynimg)
+        read_label_inner(engine, &dynimg, false)
     })();
     ScanUpdate {
         source: ScanSource::Camera,
@@ -696,10 +738,30 @@ mod tests {
 
     #[test]
     fn skew_retry_is_rate_limited() {
-        assert!(skew_retry_due(1_000, 0), "первый раз пробуем сразу");
-        assert!(!skew_retry_due(1_000 + SKEW_RETRY_MS - 1, 1_000), "слишком часто");
-        assert!(skew_retry_due(1_000 + SKEW_RETRY_MS, 1_000), "через 1.5 с снова можно");
-        assert!(!skew_retry_due(900, 1_000), "время назад не должно ломать проверку");
+        assert!(skew_retry_due(1_000, 0, 0), "первый раз пробуем сразу");
+        assert!(!skew_retry_due(1_000 + SKEW_RETRY_MS - 1, 1_000, 0), "слишком часто");
+        assert!(skew_retry_due(1_000 + SKEW_RETRY_MS, 1_000, 0), "через 1.5 с снова можно");
+        assert!(!skew_retry_due(900, 1_000, 0), "время назад не должно ломать проверку");
+    }
+
+    #[test]
+    fn skew_retry_backs_off_after_failures() {
+        assert_eq!(skew_retry_delay_ms(0), SKEW_RETRY_MS);
+        assert_eq!(skew_retry_delay_ms(1), 2 * SKEW_RETRY_MS);
+        assert_eq!(skew_retry_delay_ms(2), 4 * SKEW_RETRY_MS);
+        assert_eq!(skew_retry_delay_ms(9), SKEW_MAX_RETRY_MS, "пауза не растёт бесконечно");
+        assert!(!skew_retry_due(1_000 + SKEW_RETRY_MS, 1_000, 2), "после неудач ждём дольше");
+        assert!(skew_retry_due(1_000 + 4 * SKEW_RETRY_MS, 1_000, 2));
+    }
+
+    #[test]
+    fn rotation_switch_needs_margin() {
+        assert!(should_switch_rotation(0, 0, 3, Some(3)), "тот же поворот — не дёргаем");
+        assert!(should_switch_rotation(90, 0, 7, Some(6)), "полный набор — переключаемся");
+        assert!(should_switch_rotation(90, 0, 6, None), "кэш ничего не дал — переключаемся");
+        assert!(!should_switch_rotation(90, 0, 6, Some(6)), "равный счёт — не прыгаем");
+        assert!(!should_switch_rotation(90, 0, 6, Some(5)), "выигрыш 1 — ждём уверенности");
+        assert!(should_switch_rotation(90, 0, 6, Some(3)), "явный выигрыш — переключаемся");
     }
 
     #[test]
