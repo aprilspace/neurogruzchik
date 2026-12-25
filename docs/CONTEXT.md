@@ -110,12 +110,25 @@ minSdk 26 (Android 8.0), targetSdk 35, ABI `arm64-v8a`, метка «Нейро�
   Локально нет Rust/Cargo, Android SDK/NDK, Gradle, ADB, Docker — APK собирается только в CI.
   Работа возможна и из Linux-сандбокса OpenHands (там есть git, gh, python, node; Rust и NDK —
   нет, APK тоже только в CI).
-- `GITHUB_TOKEN` (токен установленного GitHub App) даёт **только чтение**: clone, релизы,
-  логи CI. Для записи (push, ветки, релизы) нужен отдельный PAT с правом Contents: write,
-  который лежит в секрете окружения `OpenHandsCloudFreeDeepSeek`. Глобальный
-  `credential.helper` OpenHands перекрывает PAT, поэтому push делается со сбросом цепочки:
+- **Права на запись (проверять до начала работы, см. `AGENTS.md` §0.2).**
+  `GITHUB_TOKEN` и токен git-credential-helper — один и тот же токен установленного
+  GitHub App, он даёт **только чтение**: clone, релизы, логи CI; попытка записи отвечает
+  `403 Resource not accessible by integration` с `x-accepted-github-permissions:
+  contents=write`. Обмен токена идёт через `app.all-hands.dev/api/v1/webhooks/secrets`
+  (или `$OH_WEBHOOKS_0_BASE_URL`), и оба адреса выдают один и тот же read-only токен.
+  Публичный репозиторий читается и без прав, поэтому успешный `git ls-remote` **не**
+  доказывает право записи.
+  Для записи (push, ветки, теги, релизы) есть PAT с правом Contents: write в секрете
+  окружения `OpenHandsCloudFreeDeepSeek`. Глобальный `credential.helper` OpenHands
+  перекрывает PAT, поэтому push делается со сбросом цепочки:
   `git -c credential.helper= -c credential.helper='!f() { echo "username=aprilspace";
   echo "password=$OpenHandsCloudFreeDeepSeek"; }; f' push origin main`.
+  Безопасная проверка права записи — та же команда с `push --dry-run`.
+- **Разбор ошибки 25.12.2026 (не повторять).** Агент трижды заявил владельцу, что доступа
+  на запись нет, потому что проверял только `$GITHUB_TOKEN` и helper, и не прочитал этот
+  раздел. Фактически PAT был на месте. Правило: до любых выводов о правах читать
+  `AGENTS.md` §0.2 и этот раздел и проверять **все** способы, включая
+  `$OpenHandsCloudFreeDeepSeek` и `push --dry-run`.
 - Независимый QA запускается `scripts/qa_launch.py` (изолированный git worktree на точном
   SHA). Скрипт сам находит Agent Server и ключ, при необходимости наследует LLM-доступ из
   локального состояния сервера — подробности в `docs/QA_PROCESS.md`.

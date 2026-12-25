@@ -60,23 +60,23 @@ SHA256 `e0e8355e…`).
 аварийного закрытия распознанные поля и черновик на месте; в окне задания видно,
 что делать дальше.
 
-### Статус поставки v0.7.0 (на 2026-12-24)
+### Статус поставки v0.7.0 (на 2026-12-25)
 
+- Код опубликован в `main`: `1680467` (фикс зависимостей + локальная сборка) и `543e80c`
+  (документация о правах и QA). Push — PAT из секрета `$OpenHandsCloudFreeDeepSeek`
+  со сбросом цепочки credential-helper (`AGENTS.md` §0.2).
 - APK собран локально: `~/build/dist/neurogruzchik-arm64-v8a.apk`, 20 538 308 байт,
   SHA256 `32fadc0718bf0c7f0486fab62c622760af9697cc493d503cfd85529a0bee2604`,
   подпись проверена `apksigner` (CN=NeuroGruzchik Local), `aapt2 badging`: package
   `com.aprilspace.neurogruzchik`, versionName `0.7.0`, targetSdk 35, arm64-v8a.
-- Хостовые тесты: ядро 57, приложение 29 — все прошли.
-- **Права на запись.** `$GITHUB_TOKEN` и токен git-credential-helper — один и тот же
-  токен установленного GitHub App с доступом только на чтение (`contents=write`
-  отклоняется: `403 Resource not accessible by integration`). Запись идёт через PAT из
-  секрета `$OpenHandsCloudFreeDeepSeek` (см. `docs/CONTEXT.md` §0.3) со сбросом цепочки
-  credential-helper:
-  `git -c credential.helper= -c credential.helper='!f() { echo "username=aprilspace"; echo "password=$OpenHandsCloudFreeDeepSeek"; }; f' push origin main`.
-  Так залит `1680467` (v0.7.0).
-- **QA.** Независимый разговор запускается только в облаке:
-  `python3 scripts/qa_cloud.py --prompt-file .agent_tmp/qa_prompt_v070_r1.md --title "QA v0.7.0 №1 (1680467)" --out docs/qa/v0.7.0-qa-1.md`.
-  Локальный Agent Server (`127.0.0.1:60000`) из песочницы недоступен (401 на все ключи).
+- Хостовые тесты: ядро 57, приложение 29 — все прошли. CI на push собирает APK заново
+  постоянным ключом.
+- Независимый QA раунда 1 запущен в облаке:
+  `python3 scripts/qa_cloud.py --prompt-file .agent_tmp/qa_prompt_v070_r1.md
+  --title "QA v0.7.0 №1 (1680467)" --out docs/qa/v0.7.0-qa-1.md`.
+  Релиз `v0.7.0` публикуется только после отчёта READY (гейт `scripts/release_guard.py`
+  и шаг CI). Локальный Agent Server (`127.0.0.1:60000`) из песочницы отвечает 401,
+  поэтому QA идёт облачной сессией.
 - Подпись: локальный APK подписан локальным ключом, CI — постоянным ключом из секретов.
   Перед установкой локального APK поверх версии из CI приложение нужно удалить
   (данные экспортируются в JSON заранее — «Ещё» → «Экспорт базы»).
