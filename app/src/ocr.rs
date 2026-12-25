@@ -418,12 +418,6 @@ fn estimate_skew_deg(img: &DynamicImage) -> Option<f64> {
     }
 }
 
-/// Чтение этикетки при любом угле съёмки: сначала текущая ориентация (и, если она
-/// уже работала, сразу она), затем повороты 90/180/270 — берём лучший результат.
-pub fn read_label(engine: &OcrEngine, img: &DynamicImage) -> Result<LabelParse, String> {
-    read_label_for(engine, img, ScanSource::Camera)
-}
-
 /// Кэш ориентации превью обновляет только камера: снимок из галереи не должен
 /// разворачивать превью камеры, у неё своя ориентация.
 fn remembers_rotation(source: &ScanSource) -> bool {

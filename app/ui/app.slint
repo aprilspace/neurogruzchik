@@ -441,6 +441,8 @@ export component MainWindow inherits Window {
     in-out property <string> cell_title: "";
     in-out property <[RollRow]> cell_rolls;
     in-out property <[RollRow]> pile_rolls;
+    in-out property <string> out_of_range_title: "";
+    in-out property <[RollRow]> out_of_range_rolls;
 
     // Сканер этикетки (камера / фото)
     in-out property <image> scan_preview;
@@ -937,6 +939,7 @@ export component MainWindow inherits Window {
                         spacing: 10px;
                         Text { text: root.route_title; color: #F2C14E; font-size: 18px; font-weight: 700; wrap: word-wrap; }
                         Text { text: root.route_summary; color: #DCE7F3; font-size: 14px; wrap: word-wrap; }
+                        if (root.task_id != "") : BigBtn { label: "Маршрут на карте"; sub: "анимация по этажам, возврат сюда"; kind: 0; bh: 56px; clicked => { root.task_route_map(root.task_id); } }
                         for s in root.stops : Rectangle {
                             background: #16344F;
                             border-radius: 14px;
@@ -1179,6 +1182,7 @@ export component MainWindow inherits Window {
                                     Text { text: r.title; color: r.taken ? #9BE29F : #FFFFFF; font-size: 14px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
                                     MiniBtn { label: r.taken ? "Отмена" : "Забрал"; kind: r.taken ? 4 : 2; bw: 84px; bh: 50px; fs: 14px; clicked => { root.roll_take_toggle(r.id); } }
                                 }
+                                if (root.out_of_range_title != "") : Text { text: root.out_of_range_title; color: #F2C14E; font-size: 12px; wrap: word-wrap; }
                             }
                             if (!root.rack_is_rack) : VerticalLayout {
                                 spacing: 8px;
@@ -1242,6 +1246,25 @@ export component MainWindow inherits Window {
                                 }
                                 MiniBtn { label: r.taken ? "Отмена" : "Забрал"; kind: r.taken ? 4 : 2; bw: 84px; bh: 56px; fs: 15px; clicked => { root.roll_take_toggle(r.id); } }
                             }
+                            if (root.out_of_range_title != "") : VerticalLayout {
+                                spacing: 6px;
+                                Rectangle {
+                                    background: #3E2C10;
+                                    border-radius: 12px;
+                                    border-width: 1px;
+                                    border-color: #F2C14E;
+                                    VerticalLayout {
+                                        padding: 10px;
+                                        Text { text: root.out_of_range_title; color: #F2C14E; font-size: 13px; font-weight: 700; wrap: word-wrap; }
+                                    }
+                                }
+                                for r in root.out_of_range_rolls : HorizontalLayout {
+                                    spacing: 6px;
+                                    height: 58px;
+                                    Text { text: r.subtitle; color: #FFFFFF; font-size: 14px; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; }
+                                    MiniBtn { label: r.taken ? "Отмена" : "Забрал"; kind: r.taken ? 4 : 2; bw: 84px; bh: 52px; fs: 14px; clicked => { root.roll_take_toggle(r.id); } }
+                                }
+                            }
                         }
                         if (!root.rack_is_rack) : VerticalLayout {
                             spacing: 8px;
@@ -1289,6 +1312,7 @@ export component MainWindow inherits Window {
                             Text { text: "Ролики для задания"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
                         }
                         Text { text: root.task_pick_info; color: #DCE7F3; font-size: 13px; wrap: word-wrap; }
+                        if (root.task_id != "") : BigBtn { label: "Маршрут на карте"; sub: "анимация по этажам, возврат сюда"; kind: 0; bh: 56px; clicked => { root.task_route_map(root.task_id); } }
                         HorizontalLayout {
                             spacing: 6px;
                             Text { text: "Поиск"; color: #A9C0D8; font-size: 12px; font-weight: 700; vertical-alignment: center; }

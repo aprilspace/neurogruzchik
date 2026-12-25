@@ -150,14 +150,15 @@ fn decode_draft(raw: &str) -> Option<(String, String, String)> {
     Some((name, color, meters))
 }
 
-/// Число из поля ввода: пусто — «не менять», иначе значение как есть.
-fn parse_limit(raw: &str) -> Option<u32> {
+/// Число из поля ввода: пусто — «не менять», нечисловой текст — ошибка для пользователя.
+fn parse_limit(raw: &str) -> Result<Option<u32>, String> {
     let t = raw.trim();
     if t.is_empty() {
-        None
-    } else {
-        t.parse::<u32>().ok()
+        return Ok(None);
     }
+    t.parse::<u32>()
+        .map(Some)
+        .map_err(|_| format!("«{t}» — не число. Введите отсеки 1…99 и полки 1…9"))
 }
 
 fn place_compact(t: &Territory, loc: &Location) -> String {
@@ -575,6 +576,8 @@ impl Controller {
                 ui.set_cell_title("".into());
                 ui.set_cell_rolls(ModelRc::new(VecModel::from(Vec::<RollRow>::new())));
                 ui.set_pile_rolls(ModelRc::new(VecModel::from(Vec::<RollRow>::new())));
+                ui.set_out_of_range_title("".into());
+                ui.set_out_of_range_rolls(ModelRc::new(VecModel::from(Vec::<RollRow>::new())));
                 return;
             }
         };
@@ -625,6 +628,7 @@ impl Controller {
                 .collect();
             ui.set_cell_rolls(ModelRc::new(VecModel::from(rows)));
             ui.set_pile_rolls(ModelRc::new(VecModel::from(Vec::<RollRow>::new())));
+            self.refresh_out_of_range(&c.id);
         } else {
             ui.set_rack_cols(1);
             ui.set_rack_cells(ModelRc::new(VecModel::from(Vec::<RackCell>::new())));
@@ -637,7 +641,33 @@ impl Controller {
                 .map(|r| self.pile_roll_row(r))
                 .collect();
             ui.set_pile_rolls(ModelRc::new(VecModel::from(rows)));
+            self.refresh_out_of_range(&c.id);
         }
+    }
+
+    /// Ролики контейнера, чьи отсек/полка вне настроенных параметров: сетка их не
+    /// рисует, поэтому показываем отдельным блоком, иначе они «исчезают» со схемы.
+    fn refresh_out_of_range(&self, container_id: &str) {
+        let ui = &self.ui;
+        let outside = self.state.board.rolls_outside_params(container_id);
+        if outside.is_empty() {
+            ui.set_out_of_range_title("".into());
+            ui.set_out_of_range_rolls(ModelRc::new(VecModel::from(Vec::<RollRow>::new())));
+            return;
+        }
+        let rows: Vec<RollRow> = outside
+            .iter()
+            .filter_map(|o| self.state.board.roll(&o.roll_id))
+            .map(|r| self.cell_roll_row(r))
+            .collect();
+        ui.set_out_of_range_title(
+            format!(
+                "Вне настроенных отсеков/полок: {}. Ролики на месте, но в сетку не попадают — увеличьте параметры контейнера или перенесите их.",
+                outside.len()
+            )
+            .into(),
+        );
+        ui.set_out_of_range_rolls(ModelRc::new(VecModel::from(rows)));
     }
 
     /// Применяет отсеки/полки к контейнерам (`ids` пуст — все) и сохраняет схему.
@@ -1976,8 +2006,16 @@ impl Controller {
             let cc = c.clone();
             ui.on_params_apply_all(move || {
                 let mut s = cc.borrow_mut();
-                let bays = parse_limit(&s.state.bulk_bays);
-                let shelves = parse_limit(&s.state.bulk_shelves);
+                let (bays, shelves) = match (
+                    parse_limit(&s.state.bulk_bays),
+                    parse_limit(&s.state.bulk_shelves),
+                ) {
+                    (Ok(b), Ok(sh)) => (b, sh),
+                    (Err(e), _) | (_, Err(e)) => {
+                        s.toast(&e);
+                        return;
+                    }
+                };
                 if bays.is_none() && shelves.is_none() {
                     s.toast("Введите число отсеков и/или полок (1…99 и 1…9)");
                     return;
@@ -1989,8 +2027,16 @@ impl Controller {
             let cc = c.clone();
             ui.on_params_apply_selected(move || {
                 let mut s = cc.borrow_mut();
-                let bays = parse_limit(&s.state.bulk_bays);
-                let shelves = parse_limit(&s.state.bulk_shelves);
+                let (bays, shelves) = match (
+                    parse_limit(&s.state.bulk_bays),
+                    parse_limit(&s.state.bulk_shelves),
+                ) {
+                    (Ok(b), Ok(sh)) => (b, sh),
+                    (Err(e), _) | (_, Err(e)) => {
+                        s.toast(&e);
+                        return;
+                    }
+                };
                 if bays.is_none() && shelves.is_none() {
                     s.toast("Введите число отсеков и/или полок (1…99 и 1…9)");
                     return;
@@ -2016,7 +2062,7 @@ impl Controller {
                         s.state.route = Some(r);
                         s.state.route_src = RouteSrc::Task(tid.clone());
                         s.state.anim_t = 0.0;
-                        let back = if cur == 4 { 4 } else { 3 };
+                        let back = if matches!(cur, 3 | 4 | 5 | 11) { cur } else { 3 };
                         s.state.map_back_screen = back;
                         s.state.route_back_screen = back;
                         s.ui.set_route_title(format!("Маршрут задания {}: карта", tid).into());
@@ -2039,6 +2085,7 @@ impl Controller {
                 s.ui.set_screen(back);
                 match back {
                     4 => s.refresh_task(),
+                    11 => s.refresh_picker(),
                     _ => s.refresh_all(),
                 }
             });
@@ -2269,7 +2316,7 @@ impl Controller {
         {
             let cc = c.clone();
             ui.on_container_back(move || {
-                let mut s = cc.borrow_mut();
+                let s = cc.borrow_mut();
                 let back = s.state.container_back_screen;
                 s.ui.set_screen(back);
                 if back == 5 {
@@ -2892,7 +2939,7 @@ impl Controller {
         {
             let cc = c.clone();
             ui.on_route_back(move || {
-                let mut s = cc.borrow_mut();
+                let s = cc.borrow_mut();
                 let back = s.state.route_back_screen;
                 s.ui.set_screen(back);
                 if back == 0 {
@@ -3201,6 +3248,21 @@ mod tests {
         );
         // Карточка задания в списке заданий тоже ведёт на карту.
         assert!(ui.contains("root.task_route_map(t.id)"), "из списка заданий нет маршрута на карте");
+        // Принцип 5: вход есть из всех окон с заданием — 3, 4, 5 и 11.
+        assert_eq!(
+            ui.matches("root.task_route_map(root.task_id)").count(),
+            3,
+            "кнопка маршрута нужна в окне задания (4), в «Маршруте» (5) и в «Роликах для задания» (11)"
+        );
+    }
+
+    #[test]
+    fn ui_map_back_knows_all_task_screens() {
+        let code = include_str!("lib.rs");
+        assert!(
+            code.contains("matches!(cur, 3 | 4 | 5 | 11)"),
+            "возврат с карты должен вести в окно, откуда её открыли (3/4/5/11)"
+        );
     }
 
     #[test]

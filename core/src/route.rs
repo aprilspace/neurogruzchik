@@ -287,7 +287,21 @@ fn cells_for(
                     format!("{} / Общая куча ({})", cname, note)
                 }
             }
-            _ => format!("{} / С{:02} / У{:02}", cname, section, level),
+            _ => {
+                let mut code = format!("{} / С{:02} / У{:02}", cname, section, level);
+                let outside = cont
+                    .map(|c| {
+                        section == 0
+                            || section > c.bays()
+                            || level == 0
+                            || level as u32 > c.shelf_count()
+                    })
+                    .unwrap_or(false);
+                if outside {
+                    code.push_str(" (вне настроенных отсеков/полок)");
+                }
+                code
+            }
         };
         cells.push(StopCell {
             section,

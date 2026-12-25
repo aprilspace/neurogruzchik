@@ -475,14 +475,7 @@ impl Board {
                     } else {
                         format!("{} ролика(ов)", ids.len())
                     };
-                    return format!(
-                        "{} / отсек {} / полка {}: забрать {} ({})",
-                        stop.container_name,
-                        cell.section,
-                        cell.level,
-                        what,
-                        ids.join(", ")
-                    );
+                    return format!("{}: забрать {} ({})", cell.code, what, ids.join(", "));
                 }
             }
         }
@@ -557,7 +550,11 @@ impl Board {
             if !r.length_m.is_finite() || r.length_m < 0.0 {
                 r.length_m = 0.0;
             }
-            validate_location(&self.territory, &r.location).map_err(|e| format!("Ролик {}: {}", r.id, e))?;
+            if r.location.note.chars().count() > 60 {
+                r.location.note = r.location.note.chars().take(60).collect();
+            }
+            validate_location_for_import(&self.territory, &r.location)
+                .map_err(|e| format!("Ролик {}: {}", r.id, e))?;
         }
         for t in self.tasks.iter_mut() {
             let mut seen_items = std::collections::HashSet::new();
@@ -579,6 +576,39 @@ impl Board {
         }
         m
     }
+}
+
+/// Проверка места при импорте: программа не должна отвергать данные, которые сама
+/// экспортировала. Контейнер и вид хранения проверяются, а отсек/полка вне текущих
+/// параметров контейнера допускаются — такие ролики видны на схеме отдельным блоком.
+pub fn validate_location_for_import(t: &Territory, loc: &Location) -> Result<(), String> {
+    let c = t
+        .container(&loc.container)
+        .ok_or_else(|| format!("Контейнер «{}» не найден на схеме", loc.container))?;
+    match c.kind {
+        ContainerKind::Small => {
+            if loc.storage != StorageKind::Pile {
+                return Err(format!(
+                    "{}: ролики лежат общей кучей, выберите «общая куча»",
+                    c.name
+                ));
+            }
+        }
+        _ => {
+            if loc.storage != StorageKind::Rack {
+                return Err(format!("{}: у контейнера есть стеллажи, выберите «стеллаж»", c.name));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Ролик, чьё место выходит за настроенные отсеки/полки контейнера.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RollOutside {
+    pub roll_id: String,
+    pub section: u32,
+    pub level: u8,
 }
 
 /// Данные для отмены отметки «Забрал».
@@ -623,6 +653,35 @@ impl Board {
             changed += 1;
         }
         Ok(changed)
+    }
+
+    /// Ролики контейнера, чьи отсек или полка выходят за настроенные параметры.
+    /// Сетка схемы такие ячейки не рисует, поэтому их нужно показывать отдельно.
+    pub fn rolls_outside_params(&self, container_id: &str) -> Vec<RollOutside> {
+        let c = match self.territory.container(container_id) {
+            Some(c) => c,
+            None => return Vec::new(),
+        };
+        if !c.kind.has_racks() {
+            return Vec::new();
+        }
+        let bays = c.bays();
+        let shelves = c.shelf_count();
+        self.rolls
+            .iter()
+            .filter(|r| r.location.container == c.id && r.location.storage == StorageKind::Rack)
+            .filter(|r| {
+                r.location.section == 0
+                    || r.location.section > bays
+                    || r.location.level == 0
+                    || r.location.level as u32 > shelves
+            })
+            .map(|r| RollOutside {
+                roll_id: r.id.clone(),
+                section: r.location.section,
+                level: r.location.level,
+            })
+            .collect()
     }
 }
 
@@ -903,7 +962,7 @@ mod tests {
         let tid = b.create_task("Шаг", &["Р-001".into(), "Р-002".into()], 10);
         let hint = b.next_step_hint(&tid);
         assert!(hint.contains("забрать"), "подсказка о шаге: {hint}");
-        assert!(hint.contains("отсек"), "место названо: {hint}");
+        assert!(hint.contains(" / С"), "место названо кодом ячейки: {hint}");
         assert!(hint.contains("Р-001") || hint.contains("Р-002"), "ролики названы: {hint}");
 
         // Собранный ролик из подсказки исчезает.
@@ -911,6 +970,54 @@ mod tests {
         assert!(b.mark_collected(&tid, first, true, 20));
         let hint2 = b.next_step_hint(&tid);
         assert!(!hint2.contains(first), "собранный ролик не предлагается: {hint2}");
+    }
+
+    #[test]
+    fn next_step_hint_pile_uses_pile_code() {
+        let mut b = fresh_board();
+        let pile_roll = b
+            .rolls
+            .iter()
+            .find(|r| r.location.storage == StorageKind::Pile)
+            .map(|r| r.id.clone())
+            .expect("в демо есть ролик в куче");
+        let tid = b.create_task("Куча", &[pile_roll.clone()], 10);
+        let hint = b.next_step_hint(&tid);
+        assert!(hint.contains("Общая куча"), "куча названа кучей: {hint}");
+        assert!(!hint.contains("отсек 1"), "нет выдуманного отсека: {hint}");
+        assert!(hint.contains(&pile_roll), "ролик назван: {hint}");
+    }
+
+    #[test]
+    fn import_accepts_own_export_after_params_reduced() {
+        let mut b = fresh_board();
+        let ids: Vec<String> = b.territory.containers.iter().map(|c| c.id.clone()).collect();
+        assert!(b.set_container_params(&ids, Some(1), Some(1)).is_ok());
+        let json = b.export_json();
+        let b2 = Board::import_json(&json).expect("свой экспорт обязан импортироваться");
+        assert_eq!(b2.rolls.len(), b.rolls.len(), "ролики не потеряны при импорте");
+    }
+
+    #[test]
+    fn rolls_outside_params_lists_rolls_beyond_limits() {
+        let mut b = fresh_board();
+        let cid = b
+            .territory
+            .containers
+            .iter()
+            .find(|c| c.kind.has_racks())
+            .map(|c| c.id.clone())
+            .expect("есть контейнер со стеллажами");
+        let ids = vec![cid.clone()];
+        assert!(b.set_container_params(&ids, Some(1), Some(1)).is_ok());
+        let outside = b.rolls_outside_params(&cid);
+        assert!(!outside.is_empty(), "ролики вне пределов найдены");
+        assert!(outside.iter().all(|r| r.section > 1 || r.level > 1));
+        assert!(b.set_container_params(&ids, Some(99), Some(9)).is_ok());
+        assert!(
+            b.rolls_outside_params(&cid).is_empty(),
+            "после возврата пределов блок пуст"
+        );
     }
 
     #[test]
