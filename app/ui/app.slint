@@ -396,6 +396,7 @@ export component MainWindow inherits Window {
     in-out property <[StopRow]> stops;
     in-out property <[TextRow]> unreachable;
     in-out property <string> route_title: "";
+    in-out property <string> route_task_id: "";
 
     // Карта
     in-out property <[EdgeRow]> edges;
@@ -939,7 +940,7 @@ export component MainWindow inherits Window {
                         spacing: 10px;
                         Text { text: root.route_title; color: #F2C14E; font-size: 18px; font-weight: 700; wrap: word-wrap; }
                         Text { text: root.route_summary; color: #DCE7F3; font-size: 14px; wrap: word-wrap; }
-                        if (root.task_id != "") : BigBtn { label: "Маршрут на карте"; sub: "анимация по этажам, возврат сюда"; kind: 0; bh: 56px; clicked => { root.task_route_map(root.task_id); } }
+                        if (root.route_task_id != "") : BigBtn { label: "Маршрут на карте"; sub: "анимация по этажам, возврат сюда"; kind: 0; bh: 56px; clicked => { root.task_route_map(root.route_task_id); } }
                         for s in root.stops : Rectangle {
                             background: #16344F;
                             border-radius: 14px;

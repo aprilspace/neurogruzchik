@@ -550,6 +550,10 @@ impl Board {
             if !r.length_m.is_finite() || r.length_m < 0.0 {
                 r.length_m = 0.0;
             }
+            if r.location.storage == StorageKind::Rack {
+                r.location.section = r.location.section.max(1);
+                r.location.level = r.location.level.max(1);
+            }
             if r.location.note.chars().count() > 60 {
                 r.location.note = r.location.note.chars().take(60).collect();
             }

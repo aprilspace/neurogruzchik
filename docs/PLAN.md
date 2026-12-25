@@ -236,7 +236,7 @@ SHA256 `e0e8355e…`).
       `skew_estimate_ignores_blank_frame`, `skew_retry_is_rate_limited`,
       `skew_retry_backs_off_after_failures`, `rotation_switch_needs_margin`,
       `rotation_cache_is_updated_by_camera_only`, `processors_pass_their_own_source`.
-      Итого 30 тестов приложения + 60 ядра; тесты `app` теперь идут и в CI.
+      Итого 33 теста приложения + 60 ядра; тесты `app` теперь идут и в CI.
 - [x] Обновлены `docs/CONTEXT.md` (§0, OCR), README, AGENTS.md.
 
 Критерии приёмки: на экране сканера нет ни одной кнопки/подсказки про поворот кадра;

@@ -1445,6 +1445,13 @@ impl Controller {
             })
             .collect();
         ui.set_stops(ModelRc::new(VecModel::from(stops)));
+        // Задание текущего маршрута: кнопка «Маршрут на карте» в окне 5 не должна
+        // брать `task_id` последнего открытого задания.
+        let route_task = match &st.route_src {
+            RouteSrc::Task(t) => t.clone(),
+            _ => String::new(),
+        };
+        ui.set_route_task_id(route_task.into());
         let unreachable: Vec<TextRow> = r
             .unreachable
             .iter()
@@ -2064,7 +2071,8 @@ impl Controller {
                         s.state.anim_t = 0.0;
                         let back = if matches!(cur, 3 | 4 | 5 | 11) { cur } else { 3 };
                         s.state.map_back_screen = back;
-                        s.state.route_back_screen = back;
+                        // `route_back_screen` принадлежит окну 5 и здесь не меняется:
+                        // иначе «Назад» в окне 5 ведёт само в себя (тупик).
                         s.ui.set_route_title(format!("Маршрут задания {}: карта", tid).into());
                         s.ui.set_anim_on(true);
                         s.refresh_route();
@@ -2085,7 +2093,7 @@ impl Controller {
                 s.ui.set_screen(back);
                 match back {
                     4 => s.refresh_task(),
-                    11 => s.refresh_picker(),
+                    11 => s.refresh_task_pick(),
                     _ => s.refresh_all(),
                 }
             });
@@ -3249,10 +3257,47 @@ mod tests {
         // Карточка задания в списке заданий тоже ведёт на карту.
         assert!(ui.contains("root.task_route_map(t.id)"), "из списка заданий нет маршрута на карте");
         // Принцип 5: вход есть из всех окон с заданием — 3, 4, 5 и 11.
+        // Окна 4 и 11 передают `task_id`, окно 5 — `route_task_id` показанного маршрута.
         assert_eq!(
             ui.matches("root.task_route_map(root.task_id)").count(),
-            3,
-            "кнопка маршрута нужна в окне задания (4), в «Маршруте» (5) и в «Роликах для задания» (11)"
+            2,
+            "кнопка маршрута нужна в окне задания (4) и в «Роликах для задания» (11)"
+        );
+        assert_eq!(
+            ui.matches("root.task_route_map(root.route_task_id)").count(),
+            1,
+            "в окне 5 маршрут открывается для показанного задания"
+        );
+    }
+
+    #[test]
+    fn parse_limit_reports_non_numeric() {
+        assert_eq!(parse_limit(""), Ok(None));
+        assert_eq!(parse_limit("  "), Ok(None));
+        assert_eq!(parse_limit(" 3 "), Ok(Some(3)));
+        assert!(parse_limit("abc").is_err(), "нечисловой текст — ошибка для пользователя");
+    }
+
+    #[test]
+    fn ui_route_screen_uses_its_own_task() {
+        let ui = include_str!("../ui/app.slint");
+        assert!(
+            ui.contains("root.task_route_map(root.route_task_id)"),
+            "окно 5 должно открывать маршрут показанного задания"
+        );
+    }
+
+    #[test]
+    fn map_from_route_screen_keeps_route_back() {
+        let code = include_str!("lib.rs");
+        let start = code.find("ui.on_task_route_map").expect("обработчик маршрута на карте");
+        let end = code[start..]
+            .find("ui.on_map_back")
+            .map(|i| start + i)
+            .expect("обработчик возврата с карты");
+        assert!(
+            !code[start..end].contains("route_back_screen ="),
+            "открытие карты не должно затирать возврат окна 5 — иначе тупик"
         );
     }
 
