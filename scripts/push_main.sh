@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Публикация этапа: push в main через PAT и проверка, что удалённый SHA совпал.
+# Секрет берётся из OpenHandsCloudFreeDeepSeek и никуда не печатается.
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+
+if [ -z "${OpenHandsCloudFreeDeepSeek:-}" ]; then
+  echo "ОТКАЗ: нет секрета OpenHandsCloudFreeDeepSeek — push невозможен."
+  echo "Проверить все способы: scripts/check_access.sh (AGENTS.md §0.2)."
+  exit 1
+fi
+
+local_sha=$(git rev-parse HEAD)
+if ! git -c credential.helper= \
+        -c credential.helper='!f() { echo "username=aprilspace"; echo "password=$OpenHandsCloudFreeDeepSeek"; }; f' \
+        push origin main; then
+  echo "ОТКАЗ: push не прошёл. Диагностика: scripts/check_access.sh"
+  exit 1
+fi
+
+remote_sha=$(git ls-remote origin main | awk '{print $1}')
+if [ "$remote_sha" = "$local_sha" ]; then
+  echo "OK: origin/main = $remote_sha (совпадает с локальным HEAD)"
+  exit 0
+fi
+echo "РАСХОЖДЕНИЕ: локально $local_sha, на GitHub $remote_sha — этап не опубликован."
+exit 1

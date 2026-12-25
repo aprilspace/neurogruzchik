@@ -15,6 +15,11 @@
 
 ### 0.2 Проверка доступа до разработки
 
+Одной командой: `scripts/check_access.sh` (проверяет все способы и печатает вердикт).
+Публикация этапа: `scripts/push_main.sh` (push через PAT + сверка удалённого SHA).
+Обычный `git push` тоже работает: в `.git/config` этой копии цепочка helper сброшена на
+`scripts/git_credential_pat.sh`.
+
 ```bash
 git rev-parse --show-toplevel; git remote -v; git status -sb
 git ls-remote origin main                                  # GitHub доступен на чтение
