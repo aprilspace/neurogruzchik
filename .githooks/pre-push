@@ -1,0 +1,33 @@
+#!/bin/sh
+# Отказ от push в основную ветку, если он пойдёт не через PAT на запись.
+# Причина: глобальный credential.helper OpenHands отдаёт read-only токен и
+# перехватывает запрос, если цепочка не сброшена (см. AGENTS.md §0.2).
+# Обход намеренно не предусмотрен: публикация идёт scripts/push_main.sh.
+#
+# Ограничение: pre-push вызывается ПОСЛЕ авторизации на сервере, поэтому 403 из-за
+# чужого read-only токена здесь уже не перехватить. Основная защита — helper
+# scripts/git_credential_pat.sh (он не отдаёт read-only токен молча), а этот хук
+# ловит второй случай: учётные данные взялись из кэша, а цепочка helper потеряна.
+url="${2:-}"
+case "$url" in
+  *github.com*neurogruzchik*) ;;
+  *) exit 0 ;;
+esac
+
+helpers="$(git config --local --get-all credential.https://github.com.helper 2>/dev/null | tr '\n' ' ')"
+case "$helpers" in
+  *git_credential_pat.sh*) ;;
+  *)
+    echo "pre-push: цепочка helper не настроена на PAT." >&2
+    echo "  Выполните: . scripts/dev_env.sh  (или scripts/push_main.sh)" >&2
+    exit 1
+    ;;
+esac
+
+if [ -z "${OpenHandsCloudFreeDeepSeek:-}" ]; then
+  echo "pre-push: нет секрета OpenHandsCloudFreeDeepSeek — запись невозможна." >&2
+  echo "  Диагностика всех способов: scripts/check_access.sh" >&2
+  exit 1
+fi
+
+exit 0

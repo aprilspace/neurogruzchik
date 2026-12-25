@@ -39,3 +39,12 @@ if [ -n "${OpenHandsCloudFreeDeepSeek:-}" ] && [ -x "$_dev_dir/git_credential_pa
       "!$_dev_dir/git_credential_pat.sh" 2>/dev/null || true
   fi
 fi
+
+# Без интерактивных запросов пароля: при отсутствии учётных данных git должен
+# падать сразу с понятной ошибкой, а не ждать ввода (сессия агента неинтерактивна).
+export GIT_TERMINAL_PROMPT=0
+
+# Хуки репозитория: .githooks/pre-push — вторая сеть после проверки helper.
+if [ -d "$_repo_root/.githooks" ]; then
+  git -C "$_repo_root" config --local core.hooksPath .githooks 2>/dev/null || true
+fi
