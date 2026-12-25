@@ -28,3 +28,14 @@ fi
 if [ -n "$_dev_dir" ] && [ -x "$_dev_dir/disk_guard.sh" ]; then
   "$_dev_dir/disk_guard.sh" || true
 fi
+
+# Git на запись: цепочка helper в этой копии сбрасывается на PAT из секрета,
+# иначе глобальный helper OpenHands (только чтение) отвечает первым и push падает 403.
+if [ -n "${OpenHandsCloudFreeDeepSeek:-}" ] && [ -x "$_dev_dir/git_credential_pat.sh" ]; then
+  if ! git -C "$_repo_root" config --local --get-all credential.https://github.com.helper \
+       2>/dev/null | grep -q git_credential_pat.sh; then
+    git -C "$_repo_root" config --local --add credential.https://github.com.helper ""
+    git -C "$_repo_root" config --local --add credential.https://github.com.helper \
+      "!$_dev_dir/git_credential_pat.sh" 2>/dev/null || true
+  fi
+fi
