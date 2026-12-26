@@ -6,6 +6,8 @@ cd "$(dirname "$0")/.." || exit 1
 . scripts/dev_env.sh >/dev/null 2>&1
 . scripts/android_env.sh || exit 1
 
+bash scripts/fetch_ort_android.sh || exit 1
+
 cd app || exit 1
 cargo apk2 build --target aarch64-linux-android --lib --release || exit 1
 

@@ -8,7 +8,6 @@ mod android_glue;
 mod camera;
 mod image_ops;
 mod ocr;
-#[cfg(all(not(target_os = "android"), test))]
 mod ocr_ort;
 mod photo;
 mod scanner;

@@ -241,10 +241,45 @@ fn environment() -> Result<&'static ort::environment::Environment, String> {
     if let Some(env) = ENV.get() {
         return Ok(env);
     }
-    let env = ort::init().with_name("neurogruzchik-ocr").build()
-        .map_err(|e| format!("ONNX Runtime: {e}"))?;
+    let name = "neurogruzchik-ocr";
+    let env = match ort::init().with_name(name).build() {
+        Ok(env) => env,
+        Err(first) => {
+            // В APK библиотека лежит в lib/arm64-v8a рядом с нашим модулем;
+            // на части прошивок её нет в пути поиска загрузчика, поэтому путь
+            // берём из карты памяти собственного процесса.
+            let path = own_writable_lib_path()
+                .ok_or_else(|| format!("ONNX Runtime: {first}"))?;
+            ort::init_from(path)
+                .map_err(|e| format!("ONNX Runtime: {e}"))?
+                .with_name(name)
+                .build()
+                .map_err(|e| format!("ONNX Runtime: {e}"))?
+        }
+    };
     let _ = ENV.set(env);
     Ok(ENV.get().expect("окружение только что установлено"))
+}
+
+fn own_writable_lib_path() -> Option<std::path::PathBuf> {
+    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+    own_lib_from_maps(&maps)
+}
+
+/// Путь к соседней `libonnxruntime.so` по карте памяти процесса: ищем наш модуль.
+fn own_lib_from_maps(maps: &str) -> Option<std::path::PathBuf> {
+    for line in maps.lines() {
+        let path = line.split_whitespace().nth(5)?;
+        if !path.contains("neurogruzchik") || !path.ends_with(".so") {
+            continue;
+        }
+        let dir = std::path::Path::new(path).parent()?;
+        let candidate = dir.join("libonnxruntime.so");
+        if candidate.exists() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 fn crop_polygon(rgb: &RgbImage, polygon: &Polygon<f64>, dims: (u32, u32)) -> RgbImage {
@@ -321,6 +356,28 @@ mod tests {
         }
         eprintln!("ORT_DYLIB_PATH не задан: сравнение движков пропущено");
         false
+    }
+
+    #[test]
+    fn own_lib_from_maps_finds_neighbour() {
+        let maps = "7f00-7f01 r-xp 00000000 fd:01 123 /data/app/x/lib/arm64/libneurogruzchik.so\n";
+        // Каталог не существует — путь не принимается.
+        assert!(own_lib_from_maps(maps).is_none());
+
+        let dir = std::env::temp_dir().join("neurogruzchik-ort-maps");
+        std::fs::create_dir_all(&dir).expect("каталог");
+        let own = dir.join("libneurogruzchik.so");
+        std::fs::write(&own, b"x").expect("файл");
+        std::fs::write(dir.join("libonnxruntime.so"), b"y").expect("сосед");
+        let line = format!(
+            "7f00-7f01 r-xp 00000000 fd:01 123 {}\n",
+            own.display()
+        );
+        assert_eq!(
+            own_lib_from_maps(&line),
+            Some(dir.join("libonnxruntime.so"))
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

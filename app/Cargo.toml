@@ -1,6 +1,6 @@
 [package]
 name = "neurogruzchik"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2021"
 publish = false
 description = "Нейрогрузчик — пеший сборщик рулонов ткани (Rust + Slint, без Kotlin/Java-кода приложения)"
@@ -17,6 +17,11 @@ slint = { version = "1.19.1", default-features = false, features = ["std", "comp
 neurocore = { path = "../core" }
 pure-onnx-ocr = "0.3.2"
 image = "0.25"
+# Инференс: ONNX Runtime загружается из lib/arm64-v8a/libonnxruntime.so
+# (load-dynamic), пре/постобработка — из pure-onnx-ocr. Числа: docs/CONTEXT.md §0.5–0.6.
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-31"] }
+ndarray = "0.17"
+geo-types = "0.7"
 
 # Генератор UI всегда ссылается на загрузчик встроенных картинок, он включается
 # фичей `image-decoders` у внутреннего крейта. На хосте (тесты) добавляем её явно,
@@ -29,13 +34,9 @@ slint = { version = "1.19.1", features = ["backend-android-activity-06"] }
 camera-rs = { version = "0.5.1", default-features = false, features = ["backend-camera2", "runtime-tokio", "blocking", "convert-rgb"] }
 jni = "0.21"
 
-# Сравнение движков OCR на хосте (A0): ONNX Runtime против эталонного tract.
-# В APK пока не входит — упаковка libonnxruntime.so для arm64 отдельный шаг A0.3.
+# Эталонный движок для сверки на хосте (APK его не содержит).
 [target.'cfg(not(target_os = "android"))'.dev-dependencies]
-ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-31"] }
 tract-onnx = "0.23.9"
-ndarray = "0.17"
-geo-types = "0.7"
 
 [build-dependencies]
 slint-build = "1.19.1"
@@ -43,6 +44,8 @@ slint-build = "1.19.1"
 [package.metadata.android]
 use_aapt2 = true
 package = "com.aprilspace.neurogruzchik"
+# Дополнительные .so в lib/<abi>/: каталог готовит scripts/fetch_ort_android.sh.
+runtime_libs = "ort-libs"
 apk_name = "neurogruzchik"
 resources = "android-res"
 

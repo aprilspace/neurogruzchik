@@ -9,12 +9,9 @@ use std::time::Instant;
 use image::imageops::FilterType;
 use image::{DynamicImage, GrayImage, RgbImage};
 use neurocore::label::{parse_label, LabelLine, LabelParse};
-use pure_onnx_ocr::{DetLimitType, OcrEngine, OcrEngineBuilder, OcrResult};
+use pure_onnx_ocr::OcrResult;
 
-const DET_MODEL: &[u8] = include_bytes!("../models/ppocrv6_tiny_det.onnx");
-const DET_YAML: &str = include_str!("../models/ppocrv6_tiny_det.yml");
-const REC_MODEL: &[u8] = include_bytes!("../models/ppocrv6_tiny_rec_cyrillic.onnx");
-const REC_YAML: &str = include_str!("../models/ppocrv6_tiny_rec_cyrillic.yml");
+use crate::ocr_ort::OcrOrt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScanSource {
@@ -58,22 +55,12 @@ impl OcrHandle {
     }
 }
 
-fn build_engine() -> Result<OcrEngine, String> {
+fn build_engine() -> Result<OcrOrt, String> {
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(2)
         .clamp(1, 4);
-    OcrEngineBuilder::new()
-        .det_model_bytes(DET_MODEL.to_vec())
-        .det_config_yaml(DET_YAML)
-        .rec_model_bytes(REC_MODEL.to_vec())
-        .rec_config_yaml(REC_YAML)
-        .det_limit_side_len(960)
-        .det_limit_type(DetLimitType::Max)
-        .rec_batch_size(1)
-        .inference_threads(threads)
-        .build()
-        .map_err(|e| format!("Не удалось загрузить OCR-модели: {e}"))
+    OcrOrt::build(threads).map_err(|e| format!("Не удалось загрузить OCR-модели: {e}"))
 }
 
 /// Превратить результаты OCR в строки этикетки, выровненные по повороту текста.
@@ -310,7 +297,7 @@ fn rotate_step(img: &DynamicImage, deg: u32) -> DynamicImage {
     }
 }
 
-fn run_ocr(engine: &OcrEngine, img: &DynamicImage) -> Result<(LabelParse, f64), String> {
+fn run_ocr(engine: &OcrOrt, img: &DynamicImage) -> Result<(LabelParse, f64), String> {
     let res = engine
         .run_from_image(img)
         .map_err(|e| format!("OCR: {e}"))?;
@@ -321,7 +308,7 @@ fn run_ocr(engine: &OcrEngine, img: &DynamicImage) -> Result<(LabelParse, f64), 
 
 /// Одно чтение кадра: если текст наклонён, выравниваем и читаем заново,
 /// оставляя результат лучше по числу найденных полей.
-fn attempt(engine: &OcrEngine, img: &DynamicImage) -> Option<(u32, LabelParse)> {
+fn attempt(engine: &OcrOrt, img: &DynamicImage) -> Option<(u32, LabelParse)> {
     let (parsed, angle) = run_ocr(engine, img).ok()?;
     let mut best = (parse_score(&parsed), parsed);
     // Полный набор уже прочитан — второй проход по наклону не нужен.
@@ -425,7 +412,7 @@ fn remembers_rotation(source: &ScanSource) -> bool {
 }
 
 fn read_label_for(
-    engine: &OcrEngine,
+    engine: &OcrOrt,
     img: &DynamicImage,
     source: ScanSource,
 ) -> Result<LabelParse, String> {
@@ -507,7 +494,7 @@ pub fn frame_hint(img: &DynamicImage) -> Option<&'static str> {
 /// `remember_rot` = false для фото из галереи: их поворот не должен разворачивать
 /// превью камеры (у камеры своя ориентация, она выбирается по кадрам камеры).
 fn read_label_inner(
-    engine: &OcrEngine,
+    engine: &OcrOrt,
     img: &DynamicImage,
     remember_rot: bool,
     precheck: bool,
@@ -594,7 +581,7 @@ fn should_switch_rotation(
         || cached_score.map(|cs| chosen_score > cs + 1).unwrap_or(true)
 }
 
-fn process_camera(engine: &OcrEngine, rgb: Vec<u8>, width: u32, height: u32) -> ScanUpdate {
+fn process_camera(engine: &OcrOrt, rgb: Vec<u8>, width: u32, height: u32) -> ScanUpdate {
     let start = Instant::now();
     let result = (|| -> Result<LabelParse, String> {
         let img = RgbImage::from_raw(width, height, rgb)
@@ -662,7 +649,7 @@ fn photo_preview(path: &PathBuf) -> Option<RgbaFrame> {
     Some(RgbaFrame { pixels: rgba.into_raw(), width: nw, height: nh })
 }
 
-fn process_photo(engine: &OcrEngine, path: &PathBuf) -> ScanUpdate {
+fn process_photo(engine: &OcrOrt, path: &PathBuf) -> ScanUpdate {
     let start = Instant::now();
     let preview = photo_preview(path);
     let result = (|| -> Result<LabelParse, String> {
@@ -690,7 +677,7 @@ where
     std::thread::Builder::new()
         .name("ng-ocr".to_string())
         .spawn(move || {
-            let mut engine: Option<OcrEngine> = None;
+            let mut engine: Option<OcrOrt> = None;
             let mut engine_err: Option<String> = None;
             while let Ok(mut job) = rx.recv() {
                 // Забираем только самый свежий кадр, чтобы не копить очередь.
