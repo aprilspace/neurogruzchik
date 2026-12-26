@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Ждёт независимый QA-отчёт с вердиктом READY для указанного SHA и только тогда
+# публикует релиз: guard -> коммит отчёта -> push -> CI с publish_release=true.
+# Нужен, когда квота облачного QA исчерпана: релиз не блокируется вручную,
+# но и не выходит раньше вердикта READY (AGENTS.md, «Железные правила процесса»).
+#
+#   bash scripts/release_after_qa.sh --tag v0.7.2 --sha <40hex> \
+#       --report docs/qa/v0.7.2-qa-1.md --prompt .agent_tmp/qa_prompt_a1.md \
+#       [--retry-min 10] [--max-hours 6]
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+
+TAG=""; SHA=""; REPORT=""; PROMPT=""; RETRY_MIN=10; MAX_HOURS=6
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --tag) TAG="$2"; shift 2 ;;
+    --sha) SHA="$2"; shift 2 ;;
+    --report) REPORT="$2"; shift 2 ;;
+    --prompt) PROMPT="$2"; shift 2 ;;
+    --retry-min) RETRY_MIN="$2"; shift 2 ;;
+    --max-hours) MAX_HOURS="$2"; shift 2 ;;
+    *) echo "неизвестный аргумент: $1" >&2; exit 2 ;;
+  esac
+done
+[ -n "$TAG" ] && [ -n "$SHA" ] && [ -n "$REPORT" ] || { echo "нужны --tag --sha --report" >&2; exit 2; }
+
+log() { echo "[$(date +%H:%M:%S)] $*"; }
+
+verdict() {
+  [ -s "$REPORT" ] || return 1
+  head -2 "$REPORT" | grep -q "reviewed_sha: $SHA" || return 1
+  head -2 "$REPORT" | grep -qE "verdict:\s*READY" || return 1
+  head -2 "$REPORT" | grep -qi "NOT READY" && return 1
+  return 0
+}
+
+deadline=$(( $(date +%s) + MAX_HOURS * 3600 ))
+while :; do
+  if verdict; then
+    log "QA READY для $SHA — публикую $TAG"
+    break
+  fi
+  [ "$(date +%s)" -ge "$deadline" ] && { log "истекло время ожидания QA"; exit 3; }
+  log "QA ещё не READY, пробую облачную сессию (${RETRY_MIN} мин до следующей попытки)"
+  if [ -n "$PROMPT" ]; then
+    python3 scripts/qa_cloud.py --sha "$SHA" --title "QA $TAG" \
+      --prompt-file "$PROMPT" --out "$REPORT" --timeout 3000 >> /tmp/release_qa.log 2>&1 &
+    qa_pid=$!
+    wait "$qa_pid"
+  fi
+  verdict && continue
+  sleep $(( RETRY_MIN * 60 ))
+done
+
+python3 scripts/release_guard.py --tag "$TAG" --sha "$SHA" || { log "guard не пропустил релиз"; exit 4; }
+
+git add "$REPORT" docs/PLAN.md 2>/dev/null
+git commit -q -m "docs(qa): отчёт независимого QA $TAG (READY, $SHA)
+
+Co-authored-by: openhands <openhands@all-hands.dev>" 2>/dev/null
+bash scripts/push_main.sh || { log "push не прошёл"; exit 5; }
+
+# Тег ставим на проверенный QA коммит и собираем релиз именно с него, а не с HEAD main.
+git tag -f "$TAG" "$SHA" >/dev/null 2>&1
+git -c credential.helper= \
+    -c credential.helper='!f() { echo "username=aprilspace"; echo "password=$OpenHandsCloudFreeDeepSeek"; }; f' \
+    push -f origin "$TAG" || { log "не удалось запушить тег $TAG"; exit 5; }
+
+if command -v gh >/dev/null 2>&1; then
+  gh workflow run android-app.yml --ref "$TAG" -f publish_release=true -f release_tag="$TAG" \
+    || { log "не удалось запустить CI-релиз"; exit 6; }
+  log "CI-релиз запущен; следи: gh run list --workflow android-app.yml"
+  sleep 30
+  run_id=$(gh run list --workflow android-app.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+  gh run watch "$run_id" --exit-status >> /tmp/release_ci.log 2>&1 \
+    && log "CI зелёный, релиз $TAG опубликован" \
+    || { log "CI упал, смотри /tmp/release_ci.log"; exit 7; }
+  gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.size)"' \
+    | tee -a /tmp/release_assets.txt
+fi
