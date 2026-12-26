@@ -116,6 +116,16 @@ impl OcrOrt {
         if polygons.is_empty() {
             return Ok(Vec::new());
         }
+        self.recognize_polygons(image, polygons)
+    }
+
+    /// Распознавание по готовым рамкам: детекция не повторяется. Нужно, когда кадр
+    /// выпрямляют по наклону — рамки уже есть, платить за детектор второй раз незачем.
+    pub fn recognize_polygons(
+        &self,
+        image: &DynamicImage,
+        polygons: Vec<Polygon<f64>>,
+    ) -> Result<Vec<OcrResult>, String> {
         let rgb = image.to_rgb8();
         let dims = image.dimensions();
         polygons
@@ -130,6 +140,11 @@ impl OcrOrt {
                 })
             })
             .collect()
+    }
+
+    /// Рамки текста на кадре (без распознавания).
+    pub fn detect_polygons(&self, image: &DynamicImage) -> Result<Vec<Polygon<f64>>, String> {
+        self.detect(image)
     }
 
     fn detect(&self, image: &DynamicImage) -> Result<Vec<Polygon<f64>>, String> {
@@ -459,6 +474,20 @@ mod tests {
         eprintln!(
             "кроп 400x60, полный конвейер (прогрев, лучшее из {runs}): tract {tr:.1} мс, ORT 1 поток {or:.1} мс"
         );
+        // Стоимость распознавания только по готовым рамкам: её платим на повторном
+        // проходе после выравнивания наклона (docs/CONTEXT.md §0.8).
+        let mut rec = f64::MAX;
+        for i in 0..=runs {
+            let t0 = Instant::now();
+            for _ in 0..4 {
+                let _ = ort.recognize(&crop).expect("ORT кроп");
+            }
+            let t1 = Instant::now();
+            if i >= warm {
+                rec = rec.min((t1 - t0).as_secs_f64() * 1000.0);
+            }
+        }
+        eprintln!("распознавание 4 кропов без детекции (прогрев, лучшее из {runs}): ORT {rec:.1} мс");
         assert!(
             ortm < tram,
             "ORT на детекции не быстрее tract: {ortm:.1} мс против {tram:.1} мс"

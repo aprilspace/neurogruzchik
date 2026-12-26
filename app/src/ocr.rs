@@ -9,7 +9,8 @@ use std::time::Instant;
 use image::imageops::FilterType;
 use image::{DynamicImage, GenericImageView, GrayImage, RgbImage};
 use neurocore::label::{parse_label, LabelLine, LabelParse};
-use pure_onnx_ocr::OcrResult;
+use geo_types::{Coord, LineString};
+use pure_onnx_ocr::{OcrResult, Polygon};
 
 use crate::ocr_ort::OcrOrt;
 
@@ -390,24 +391,81 @@ fn rotate_step(img: &DynamicImage, deg: u32) -> DynamicImage {
     }
 }
 
+fn lines_of(res: &[OcrResult]) -> Vec<LabelLine> {
+    results_to_lines(res)
+}
+
 fn run_ocr(engine: &OcrOrt, img: &DynamicImage) -> Result<(LabelParse, f64), String> {
     let res = engine
         .run_from_image(img)
         .map_err(|e| format!("OCR: {e}"))?;
     let angle = baseline_angle(&res);
-    let lines = results_to_lines(&res);
-    Ok((parse_label(&lines), angle))
+    Ok((parse_label(&lines_of(&res)), angle))
+}
+
+/// Переносит рамки в систему координат повёрнутого кадра: тот же поворот
+/// вокруг центра и та же смена размера, что в `rotate_arbitrary`.
+fn shift_polygons(
+    polys: &[Polygon<f64>],
+    from: (u32, u32),
+    to: (u32, u32),
+    deg: f64,
+) -> Vec<Polygon<f64>> {
+    let ang = deg.to_radians();
+    let (s, c) = (ang.sin(), ang.cos());
+    let (cx, cy) = (from.0 as f64 / 2.0, from.1 as f64 / 2.0);
+    let (ncx, ncy) = (to.0 as f64 / 2.0, to.1 as f64 / 2.0);
+    polys
+        .iter()
+        .map(|p| {
+            let mut coords: Vec<Coord<f64>> = p
+                .exterior()
+                .0
+                .iter()
+                .map(|pt| {
+                    let dx = pt.x - cx;
+                    let dy = pt.y - cy;
+                    Coord {
+                        x: dx * c + dy * s + ncx,
+                        y: -dx * s + dy * c + ncy,
+                    }
+                })
+                .collect();
+            let closed = coords.first() == coords.last();
+            if let (false, Some(first)) = (closed, coords.first().copied()) {
+                coords.push(first);
+            }
+            Polygon::new(LineString::from(coords), vec![])
+        })
+        .collect()
 }
 
 /// Одно чтение кадра: если текст наклонён, выравниваем и читаем заново,
 /// оставляя результат лучше по числу найденных полей.
 fn attempt(engine: &OcrOrt, img: &DynamicImage) -> Option<(u32, LabelParse)> {
-    let (parsed, angle) = run_ocr(engine, img).ok()?;
-    let mut best = (parse_score(&parsed), parsed);
+    let polys = engine.detect_polygons(img).ok()?;
+    if polys.is_empty() {
+        return None;
+    }
+    let res = engine.recognize_polygons(img, polys.clone()).ok()?;
+    let angle = baseline_angle(&res);
+    let mut best = {
+        let parsed = parse_label(&lines_of(&res));
+        (parse_score(&parsed), parsed)
+    };
     // Полный набор уже прочитан — второй проход по наклону не нужен.
     if best.0 < FULL_SCORE && angle.abs() >= MIN_DESKEW_DEG && angle.abs() <= MAX_DESKEW_DEG {
+        // Рамки после выпрямления не детектируем заново, а переносим: кадр
+        // поворачивается на -angle, точки — вместе с ним (docs/CONTEXT.md §0.8).
         let straight = rotate_arbitrary(img, -angle);
-        if let Ok((p2, _)) = run_ocr(engine, &straight) {
+        let moved = shift_polygons(
+            &polys,
+            img.dimensions(),
+            straight.dimensions(),
+            -angle,
+        );
+        if let Ok(res2) = engine.recognize_polygons(&straight, moved) {
+            let p2 = parse_label(&lines_of(&res2));
             let s2 = parse_score(&p2);
             if s2 > best.0 {
                 best = (s2, p2);
@@ -1045,6 +1103,37 @@ mod tests {
         use image::{Rgb, RgbImage};
         let blank = DynamicImage::ImageRgb8(RgbImage::from_pixel(120, 120, Rgb([255, 255, 255])));
         assert!(estimate_skew_deg(&blank).is_none(), "пустой кадр не даёт наклона");
+    }
+
+    #[test]
+    fn shift_polygons_follows_image_rotation() {
+        let base = DynamicImage::ImageRgb8(RgbImage::from_pixel(200, 120, image::Rgb([255, 255, 255])));
+        let poly = Polygon::new(
+            LineString::from(vec![
+                Coord { x: 40.0, y: 30.0 },
+                Coord { x: 160.0, y: 30.0 },
+                Coord { x: 160.0, y: 60.0 },
+                Coord { x: 40.0, y: 60.0 },
+                Coord { x: 40.0, y: 30.0 },
+            ]),
+            vec![],
+        );
+        // Ноль градусов и тот же размер — рамка не меняется.
+        let same = shift_polygons(std::slice::from_ref(&poly), (200, 120), (200, 120), 0.0);
+        assert_eq!(same[0].exterior().0[0], Coord { x: 40.0, y: 30.0 });
+
+        // Поворот на 30°: перенос точки совпадает с формулой rotate_arbitrary.
+        let deg = 30.0;
+        let straight = rotate_arbitrary(&base, deg);
+        let moved = shift_polygons(std::slice::from_ref(&poly), (200, 120), straight.dimensions(), deg);
+        let (cx, cy) = (100.0, 60.0);
+        let (ncx, ncy) = (straight.width() as f64 / 2.0, straight.height() as f64 / 2.0);
+        let (s, c) = (deg.to_radians().sin(), deg.to_radians().cos());
+        let (dx, dy) = (40.0 - cx, 30.0 - cy);
+        let expect = Coord { x: dx * c + dy * s + ncx, y: -dx * s + dy * c + ncy };
+        let got = moved[0].exterior().0[0];
+        assert!((got.x - expect.x).abs() < 1e-6 && (got.y - expect.y).abs() < 1e-6, "{got:?} != {expect:?}");
+        assert!(moved[0].exterior().0.len() == 5, "рамка остаётся замкнутой");
     }
 
     #[test]
