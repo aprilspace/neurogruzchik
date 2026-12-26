@@ -843,6 +843,26 @@ mod tests {
         assert!((r.stops[0].inside_m - 2.0).abs() < 0.01);
     }
 
+    /// Верх полки берётся из контейнера, а не из жёсткой «3»: на контейнере с двумя
+    /// полками уровень 2 — верх (лестница на остановке), на четырёх — ещё нет.
+    #[test]
+    fn stairs_follow_container_shelf_count() {
+        let ladders = |shelves: u32, level: u8| -> u32 {
+            let mut t = seed_territory();
+            for c in t.containers.iter_mut() {
+                c.shelves = shelves;
+            }
+            let r = build_route(&t, &[roll("A", "К01", StorageKind::Rack, 5, level, "")]);
+            assert_eq!(r.stops.len(), 1);
+            r.stops[0].inside_climbs
+        };
+        assert_eq!(ladders(2, 2), 1, "shelves=2: уровень 2 это верх");
+        assert_eq!(ladders(2, 1), 0, "shelves=2: уровень 1 с земли");
+        assert_eq!(ladders(4, 2), 0, "shelves=4: уровень 2 не верх");
+        assert_eq!(ladders(4, 4), 1, "shelves=4: уровень 4 это верх");
+        assert_eq!(ladders(1, 1), 0, "shelves=1: только нижняя полка");
+    }
+
     #[test]
     fn cells_grouping_and_section_order() {
         let t = seed_territory();
@@ -1087,3 +1107,4 @@ mod tests {
         assert_eq!(r.total_m, 0.0);
     }
 }
+

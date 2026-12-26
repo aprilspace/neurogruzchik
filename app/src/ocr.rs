@@ -1,5 +1,5 @@
 //! OCR этикетки ролика: встроенные модели PP-OCRv6 (детектор + кириллический
-//! распознаватель) на чистом Rust (tract). Работает в отдельном потоке.
+//! распознаватель) на ONNX Runtime (`crate::ocr_ort`). Работает в отдельном потоке.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
 use image::imageops::FilterType;
-use image::{DynamicImage, GrayImage, RgbImage};
+use image::{DynamicImage, GenericImageView, GrayImage, RgbImage};
 use neurocore::label::{parse_label, LabelLine, LabelParse};
 use pure_onnx_ocr::OcrResult;
 
@@ -60,7 +60,13 @@ fn build_engine() -> Result<OcrOrt, String> {
         .map(|n| n.get())
         .unwrap_or(2)
         .clamp(1, 4);
-    OcrOrt::build(threads).map_err(|e| format!("Не удалось загрузить OCR-модели: {e}"))
+    // `ort` при неудачной загрузке библиотеки паникует, а не возвращает ошибку:
+    // панику в потоке OCR превращаем в сообщение, иначе сканирование молча виснет.
+    match std::panic::catch_unwind(|| OcrOrt::build(threads)) {
+        Ok(Ok(engine)) => Ok(engine),
+        Ok(Err(e)) => Err(format!("Не удалось загрузить OCR-модели: {e}")),
+        Err(_) => Err("OCR-движок не загрузился: нет библиотеки ONNX Runtime".to_string()),
+    }
 }
 
 /// Превратить результаты OCR в строки этикетки, выровненные по повороту текста.
@@ -168,6 +174,93 @@ static PREFERRED_ROT: AtomicU32 = AtomicU32::new(0);
 /// Поворот, который делает кадр читаемым (для превью: человек видит его так же, как OCR).
 pub fn preferred_rotation() -> u32 {
     PREFERRED_ROT.load(Ordering::Relaxed) % 360
+}
+
+/// Порядок проверки ориентаций: рабочий поворот, затем подсказанная ось строк,
+/// затем остальной круг. Полный круг остаётся — иначе текст под углом 90/180/270°
+/// не прочитается, подсказка только сокращает число прогонов модели.
+fn ordered_rotations(cached: u32, horizontal: Option<bool>) -> [u32; 4] {
+    let order = rotation_order(cached);
+    let Some(horizontal) = horizontal else {
+        return order;
+    };
+    let wanted = |deg: u32| (deg % 180 == 0) == horizontal;
+    let mut out = [0u32; 4];
+    let mut n = 0;
+    for deg in order {
+        if wanted(deg) {
+            out[n] = deg;
+            n += 1;
+        }
+    }
+    for deg in order {
+        if !wanted(deg) {
+            out[n] = deg;
+            n += 1;
+        }
+    }
+    out
+}
+
+/// Ось текстовых строк по профилю проекции: дёшево (десятки тысяч пикселей
+/// уменьшенной копии) и без модели. `None` — признаков нет, порядок обычный.
+/// Строки текста дают полосы: у «правильной» оси профиль рваный, у поперечной — ровный.
+fn rows_are_horizontal(img: &DynamicImage) -> Option<bool> {
+    const SIDE: u32 = 192;
+    const MIN_RATIO: f32 = 1.6;
+    let (w0, h0) = img.dimensions();
+    if w0 < 16 || h0 < 16 {
+        return None;
+    }
+    // Выборка по шагу, без ресайза: нужна только статистика полос, а полный
+    // ресайз кадра 1280x720 стоил бы миллионы операций на каждый кадр.
+    let step = (w0.max(h0) as f32 / SIDE as f32).ceil().max(1.0) as u32;
+    let (w, h) = (w0.div_ceil(step) as usize, h0.div_ceil(step) as usize);
+    let rgb = img.to_rgb8();
+    let mut rows = vec![0f32; h];
+    let mut cols = vec![0f32; w];
+    let mut min = u8::MAX;
+    let mut max = 0u8;
+    let mut luma = vec![0u8; w * h];
+    for (sy, y) in (0..h0).step_by(step as usize).enumerate() {
+        for (sx, x) in (0..w0).step_by(step as usize).enumerate() {
+            let p = rgb.get_pixel(x, y);
+            // Быстрая яркость: зелёный весит больше всего, точность здесь не нужна.
+            let v = ((u32::from(p[0]) + 2 * u32::from(p[1]) + u32::from(p[2])) / 4) as u8;
+            luma[sy * w + sx] = v;
+            min = min.min(v);
+            max = max.max(v);
+        }
+    }
+    if max.saturating_sub(min) < 30 {
+        return None;
+    }
+    let threshold = min as f32 + (max as f32 - min as f32) * 0.4;
+    for (i, v) in luma.iter().enumerate() {
+        if (*v as f32) < threshold {
+            rows[i / w] += 1.0;
+            cols[i % w] += 1.0;
+        }
+    }
+    let spread = |v: &[f32]| -> f32 {
+        let n = v.len() as f32;
+        let mean = v.iter().sum::<f32>() / n;
+        if mean < 1.0 {
+            return 0.0;
+        }
+        v.iter().map(|x| (x - mean) * (x - mean)).sum::<f32>() / n / (mean * mean)
+    };
+    let (sr, sc) = (spread(&rows), spread(&cols));
+    if sr.max(sc) < 0.2 {
+        return None;
+    }
+    if sr > sc * MIN_RATIO {
+        Some(true)
+    } else if sc > sr * MIN_RATIO {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// Порядок проверки ориентаций: сначала та, что уже работала, затем остальной круг.
@@ -507,9 +600,12 @@ fn read_label_inner(
     }
     let cached = preferred_rotation();
     let base = prepare(img);
+    // Ось строк оцениваем один раз и дёшево: чаще всего это убирает два лишних
+    // прогона модели из четырёх (docs/CONTEXT.md §0.7).
+    let horizontal = rows_are_horizontal(&base);
     let mut best: Option<(u32, LabelParse, u32)> = None;
     let mut cached_score: Option<u32> = None;
-    for r in rotation_order(cached) {
+    for r in ordered_rotations(cached, horizontal) {
         let cand = rotate_step(&base, r);
         if let Some((score, parsed)) = attempt(engine, &cand) {
             if r == cached {
@@ -532,7 +628,7 @@ fn read_label_inner(
         let fails = SKEW_FAILS.load(Ordering::Relaxed);
         if skew_retry_due(now, LAST_SKEW_TRY_MS.load(Ordering::Relaxed), fails) {
             LAST_SKEW_TRY_MS.store(now, Ordering::Relaxed);
-            for r in rotation_order(0) {
+            for r in ordered_rotations(0, horizontal) {
                 let cand = rotate_step(&base, r);
                 let Some(skew) = estimate_skew_deg(&cand) else {
                     continue;
@@ -748,6 +844,80 @@ mod tests {
         assert!((a - 12.0).abs() < 0.5, "угол {a}");
         let flat = vec![boxed(100.0, 100.0, 0.0)];
         assert!(baseline_angle(&flat).abs() < 0.5);
+    }
+
+    use image::{ImageBuffer, Rgb};
+
+    fn banded_label(rotate: u32) -> DynamicImage {
+        let mut img = ImageBuffer::from_pixel(640, 360, Rgb([255u8, 255, 255]));
+        for line in 0..5u32 {
+            let y = 40 + line * 60;
+            for x in 60..560u32 {
+                for dy in 0..18u32 {
+                    img.put_pixel(x, y + dy, Rgb([15u8, 15, 15]));
+                }
+            }
+        }
+        let img = DynamicImage::ImageRgb8(img);
+        match rotate % 360 {
+            90 => DynamicImage::ImageRgb8(image::imageops::rotate90(&img.to_rgb8())),
+            180 => DynamicImage::ImageRgb8(image::imageops::rotate180(&img.to_rgb8())),
+            270 => DynamicImage::ImageRgb8(image::imageops::rotate270(&img.to_rgb8())),
+            _ => img,
+        }
+    }
+
+    #[test]
+    fn rows_are_horizontal_follows_text_lines() {
+        assert_eq!(rows_are_horizontal(&banded_label(0)), Some(true));
+        assert_eq!(rows_are_horizontal(&banded_label(180)), Some(true));
+        assert_eq!(rows_are_horizontal(&banded_label(90)), Some(false));
+        assert_eq!(rows_are_horizontal(&banded_label(270)), Some(false));
+        // Ровное поле без текста: признаков нет, порядок остаётся полным.
+        let blank = DynamicImage::ImageRgb8(ImageBuffer::from_pixel(320, 240, Rgb([255u8, 255, 255])));
+        assert_eq!(rows_are_horizontal(&blank), None);
+    }
+
+    #[test]
+    fn ordered_rotations_puts_hinted_axis_first() {
+        for cached in [0u32, 90, 180, 270] {
+            for horizontal in [Some(true), Some(false), None] {
+                let order = ordered_rotations(cached, horizontal);
+                let mut sorted = order;
+                sorted.sort_unstable();
+                assert_eq!(sorted, [0, 90, 180, 270], "круг сохранён: {order:?}");
+                match horizontal {
+                    Some(true) => assert!(order[..2].iter().all(|d| d % 180 == 0), "{order:?}"),
+                    Some(false) => assert!(order[..2].iter().all(|d| d % 180 != 0), "{order:?}"),
+                    None => assert_eq!(order[0], cached % 360),
+                }
+            }
+        }
+    }
+
+    /// Стоимость подсказки оси: числа идут в docs/CONTEXT.md §0.7.
+    #[test]
+    fn projection_hint_is_cheap() {
+        let img = banded_label(0).to_rgb8();
+        let full = DynamicImage::ImageRgb8(image::imageops::resize(
+            &img,
+            1280,
+            720,
+            FilterType::Triangle,
+        ));
+        let start = Instant::now();
+        let mut seen = 0u32;
+        for _ in 0..20 {
+            if rows_are_horizontal(&full).is_some() {
+                seen += 1;
+            }
+        }
+        let per_call = start.elapsed().as_secs_f64() * 1000.0 / 20.0;
+        eprintln!("подсказка оси: {per_call:.2} мс на кадр 1280x720 ({seen} из 20)");
+        assert_eq!(seen, 20);
+        // Предел намеренно свободный: в debug-профиле тесты идут без оптимизаций,
+        // реальное число снимается в release (docs/CONTEXT.md §0.7).
+        assert!(per_call < 300.0, "подсказка оси слишком дорогая: {per_call:.2} мс");
     }
 
     #[test]

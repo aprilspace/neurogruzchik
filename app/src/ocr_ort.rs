@@ -12,7 +12,7 @@ use image::{imageops, DynamicImage, GenericImageView, RgbImage};
 use ndarray::{Array2, Array3, Axis};
 use geo_types::{Coord, LineString};
 use ort::session::Session;
-use ort::value::Value;
+use ort::value::{TensorRef, Value};
 use pure_onnx_ocr::{
     crop_quad, min_area_quad, ColorOrder, DetLimitType, DetPolygonUnclipper,
     DetPolygonUnclipperConfig, DetPostProcessor, DetPostProcessorConfig, DetPreProcessor,
@@ -157,48 +157,61 @@ impl OcrOrt {
     }
 
     fn run_det(&self, pre: &pure_onnx_ocr::PreprocessedDetInput) -> Result<Array2<f32>, String> {
-        let value = {
-            let view = pre.tensor.to_plain_array_view::<f32>()
-                .map_err(|e| format!("вход детектора: {e}"))?;
-            let shape: Vec<usize> = view.shape().to_vec();
-            let data: Vec<f32> = view.iter().copied().collect();
-            Value::from_array((shape, data)).map_err(|e| format!("вход детектора: {e}"))?
-        };
+        let view = pre
+            .tensor
+            .to_plain_array_view::<f32>()
+            .map_err(|e| format!("вход детектора: {e}"))?;
+        let shape: Vec<usize> = view.shape().to_vec();
         let name = self.det_input.clone();
         let mut session = self.det.borrow_mut();
-        let outputs = session
-            .run(ort::inputs![name.as_str() => value])
-            .map_err(|e| format!("детектор: {e}"))?;
-        let out = outputs[0].try_extract_array::<f32>()
+        // Вход отдаём без копии: тензор препроцессора contiguous (6,3 МБ на кадр).
+        let outputs = match view.as_slice() {
+            Some(data) => session.run(ort::inputs![
+                name.as_str() => TensorRef::from_array_view((shape, data))
+                    .map_err(|e| format!("вход детектора: {e}"))?
+            ]),
+            None => session.run(ort::inputs![
+                name.as_str() => Value::from_array((shape, view.iter().copied().collect::<Vec<f32>>()))
+                    .map_err(|e| format!("вход детектора: {e}"))?
+            ]),
+        }
+        .map_err(|e| format!("детектор: {e}"))?;
+        let out = outputs[0]
+            .try_extract_array::<f32>()
             .map_err(|e| format!("детектор: {e}"))?;
         let shape = out.shape();
         if shape.len() != 4 || shape[2] == 0 || shape[3] == 0 {
             return Err(format!("детектор: неожиданная форма выхода {shape:?}"));
         }
-        Ok(out
+        // Одна копия: сразу снимаем первые две оси.
+        out.index_axis(Axis(0), 0)
+            .index_axis(Axis(0), 0)
             .to_owned()
-            .into_dimensionality::<ndarray::Ix4>()
-            .map_err(|e| format!("детектор: {e}"))?
-            .index_axis(Axis(0), 0)
-            .index_axis(Axis(0), 0)
-            .to_owned())
+            .into_dimensionality::<ndarray::Ix2>()
+            .map_err(|e| format!("детектор: {e}"))
     }
 
     fn recognize(&self, crop: &RgbImage) -> Result<pure_onnx_ocr::DecodedSequence, String> {
         let batch = self.rec_pre.process_images(std::slice::from_ref(crop))
             .map_err(|e| format!("распознаватель: {e}"))?;
-        let value = {
-            let view = batch.tensor.to_plain_array_view::<f32>()
-                .map_err(|e| format!("вход распознавателя: {e}"))?;
-            let shape: Vec<usize> = view.shape().to_vec();
-            let data: Vec<f32> = view.iter().copied().collect();
-            Value::from_array((shape, data)).map_err(|e| format!("вход распознавателя: {e}"))?
-        };
+        let view = batch
+            .tensor
+            .to_plain_array_view::<f32>()
+            .map_err(|e| format!("вход распознавателя: {e}"))?;
+        let shape: Vec<usize> = view.shape().to_vec();
         let name = self.rec_input.clone();
         let mut session = self.rec.borrow_mut();
-        let outputs = session
-            .run(ort::inputs![name.as_str() => value])
-            .map_err(|e| format!("распознаватель: {e}"))?;
+        let outputs = match view.as_slice() {
+            Some(data) => session.run(ort::inputs![
+                name.as_str() => TensorRef::from_array_view((shape, data))
+                    .map_err(|e| format!("вход распознавателя: {e}"))?
+            ]),
+            None => session.run(ort::inputs![
+                name.as_str() => Value::from_array((shape, view.iter().copied().collect::<Vec<f32>>()))
+                    .map_err(|e| format!("вход распознавателя: {e}"))?
+            ]),
+        }
+        .map_err(|e| format!("распознаватель: {e}"))?;
         let logits: Array3<f32> = outputs[0]
             .try_extract_array::<f32>()
             .map_err(|e| format!("распознаватель: {e}"))?
@@ -236,47 +249,63 @@ impl OcrOrt {
 }
 
 /// ONNX Runtime разрешает один Environment на процесс: экземпляр общий.
+///
+/// Библиотеку грузим сами и заранее: `ort` с `load-dynamic` при неудачном
+/// автопоиске паникует (`setup_api` → `panic!`), поэтому полагаться на его
+/// автопоиск нельзя — путь должен быть найден до первого обращения к ORT.
 fn environment() -> Result<&'static ort::environment::Environment, String> {
     static ENV: std::sync::OnceLock<ort::environment::Environment> = std::sync::OnceLock::new();
     if let Some(env) = ENV.get() {
         return Ok(env);
     }
     let name = "neurogruzchik-ocr";
-    let env = match ort::init().with_name(name).build() {
-        Ok(env) => env,
-        Err(first) => {
-            // В APK библиотека лежит в lib/arm64-v8a рядом с нашим модулем;
-            // на части прошивок её нет в пути поиска загрузчика, поэтому путь
-            // берём из карты памяти собственного процесса.
-            let path = own_writable_lib_path()
-                .ok_or_else(|| format!("ONNX Runtime: {first}"))?;
-            ort::init_from(path)
-                .map_err(|e| format!("ONNX Runtime: {e}"))?
-                .with_name(name)
-                .build()
-                .map_err(|e| format!("ONNX Runtime: {e}"))?
-        }
+    let builder = match library_candidates().into_iter().find(|p| p.exists()) {
+        Some(path) => ort::init_from(&path)
+            .map_err(|e| format!("ONNX Runtime: {} ({e})", path.display()))?,
+        // Переменная окружения ORT_DYLIB_PATH или системный путь поиска.
+        None => ort::init(),
     };
+    let env = builder.with_name(name).build()
+        .map_err(|e| format!("ONNX Runtime: {e}"))?;
     let _ = ENV.set(env);
     Ok(ENV.get().expect("окружение только что установлено"))
 }
 
-fn own_writable_lib_path() -> Option<std::path::PathBuf> {
-    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
-    own_lib_from_maps(&maps)
+/// Где искать `libonnxruntime.so`: переменная окружения, затем каталог нашего
+/// APK-модуля (в APK это `nativeLibraryDir`), затем стандартные каталоги Android.
+fn library_candidates() -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    if let Some(from_env) = std::env::var_os("ORT_DYLIB_PATH") {
+        out.push(std::path::PathBuf::from(from_env));
+    }
+    if let Some(dir) = own_library_dir() {
+        out.push(dir.join("libonnxruntime.so"));
+    }
+    for dir in ["/system/lib64", "/vendor/lib64", "/data/local/tmp"] {
+        out.push(std::path::Path::new(dir).join("libonnxruntime.so"));
+    }
+    out
 }
 
-/// Путь к соседней `libonnxruntime.so` по карте памяти процесса: ищем наш модуль.
-fn own_lib_from_maps(maps: &str) -> Option<std::path::PathBuf> {
+fn own_library_dir() -> Option<std::path::PathBuf> {
+    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+    own_lib_dir_from_maps(&maps)
+}
+
+/// Каталог нашего модуля по карте памяти процесса: в APK рядом с ним лежит
+/// `libonnxruntime.so`. Строки без имени файла (анонимные маппинги) пропускаем,
+/// путь берём целиком (может содержать пробелы).
+fn own_lib_dir_from_maps(maps: &str) -> Option<std::path::PathBuf> {
     for line in maps.lines() {
-        let path = line.split_whitespace().nth(5)?;
+        let Some((_, path)) = line.split_once(" /") else {
+            continue;
+        };
+        let path = format!("/{path}");
         if !path.contains("neurogruzchik") || !path.ends_with(".so") {
             continue;
         }
-        let dir = std::path::Path::new(path).parent()?;
-        let candidate = dir.join("libonnxruntime.so");
-        if candidate.exists() {
-            return Some(candidate);
+        if let Some(dir) = std::path::Path::new(&path).parent() {
+            return Some(dir.to_path_buf());
         }
     }
     None
@@ -359,25 +388,85 @@ mod tests {
     }
 
     #[test]
-    fn own_lib_from_maps_finds_neighbour() {
-        let maps = "7f00-7f01 r-xp 00000000 fd:01 123 /data/app/x/lib/arm64/libneurogruzchik.so\n";
-        // Каталог не существует — путь не принимается.
-        assert!(own_lib_from_maps(maps).is_none());
-
-        let dir = std::env::temp_dir().join("neurogruzchik-ort-maps");
+    fn own_lib_dir_from_maps_skips_anonymous_lines() {
+        // Реальная карта памяти начинается с анонимных строк без имени файла:
+        // раньше парсер на них обрывался и библиотеку не находил (замечание QA №1).
+        let dir = std::env::temp_dir().join("neurogruzchik maps/вложенный каталог");
         std::fs::create_dir_all(&dir).expect("каталог");
         let own = dir.join("libneurogruzchik.so");
         std::fs::write(&own, b"x").expect("файл");
-        std::fs::write(dir.join("libonnxruntime.so"), b"y").expect("сосед");
-        let line = format!(
-            "7f00-7f01 r-xp 00000000 fd:01 123 {}\n",
+        let maps = format!(
+            "7f00-7f01 r--p 00000000 fd:01 123 \n\
+             7f01-7f02 r-xp 00000000 fd:01 124 {}\n",
             own.display()
         );
-        assert_eq!(
-            own_lib_from_maps(&line),
-            Some(dir.join("libonnxruntime.so"))
+        // Пробелы в пути не ломают разбор, анонимные строки пропускаются.
+        assert_eq!(own_lib_dir_from_maps(&maps), Some(dir.clone()));
+        std::fs::remove_dir_all(std::env::temp_dir().join("neurogruzchik maps")).ok();
+
+        assert!(own_lib_dir_from_maps("7f00-7f01 r--p 00000000 fd:01 123 \n").is_none());
+    }
+
+    /// Скорость в установившемся режиме (после прогрева): числа идут в
+    /// docs/CONTEXT.md §0.5. Холодный первый прогон tract включает компиляцию
+    /// плана под форму входа и для сравнения не годится (замечание QA №2).
+    #[test]
+    fn engine_speed_steady_state() {
+        if !ort_available() {
+            return;
+        }
+        use pure_onnx_ocr::{DetInferenceSession, DetPreProcessor, DetPreProcessorConfig};
+        use std::time::Instant;
+
+        let img = label_image();
+        let pre = DetPreProcessor::new(DetPreProcessorConfig::default())
+            .process(&img)
+            .expect("препроцессинг");
+        let tract_det = DetInferenceSession::from_bytes(DET_MODEL).expect("tract-сессия");
+        let ort = OcrOrt::build(1).expect("ORT");
+        let warm = 1;
+        let runs = 3;
+        let mut tram = f64::MAX;
+        let mut ortm = f64::MAX;
+        for i in 0..=runs {
+            let t0 = Instant::now();
+            let _ = tract_det.run(&pre).expect("tract прогон");
+            let t1 = Instant::now();
+            let _ = ort.run_det(&pre).expect("ORT прогон");
+            let t2 = Instant::now();
+            if i >= warm {
+                tram = tram.min((t1 - t0).as_secs_f64() * 1000.0);
+                ortm = ortm.min((t2 - t1).as_secs_f64() * 1000.0);
+            }
+        }
+        eprintln!("детекция (прогрев, лучшее из {runs}): tract {tram:.1} мс, ORT 1 поток {ortm:.1} мс");
+
+        let crop = image::imageops::crop_imm(&img.to_rgb8(), 40, 30, 400, 60).to_image();
+        let full_tract = tract_engine();
+        let mut tr = f64::MAX;
+        let mut or = f64::MAX;
+        for i in 0..=runs {
+            let t0 = Instant::now();
+            let _ = full_tract.run_from_image(&DynamicImage::ImageRgb8(crop.clone()));
+            let t1 = Instant::now();
+            let _ = ort.run_from_image(&DynamicImage::ImageRgb8(crop.clone())).expect("ORT кроп");
+            let t2 = Instant::now();
+            if i >= warm {
+                tr = tr.min((t1 - t0).as_secs_f64() * 1000.0);
+                or = or.min((t2 - t1).as_secs_f64() * 1000.0);
+            }
+        }
+        eprintln!(
+            "кроп 400x60, полный конвейер (прогрев, лучшее из {runs}): tract {tr:.1} мс, ORT 1 поток {or:.1} мс"
         );
-        std::fs::remove_dir_all(&dir).ok();
+        assert!(
+            ortm < tram,
+            "ORT на детекции не быстрее tract: {ortm:.1} мс против {tram:.1} мс"
+        );
+        assert!(
+            or < tr,
+            "ORT на том же кропе не быстрее tract: {or:.1} мс против {tr:.1} мс"
+        );
     }
 
     #[test]
@@ -396,12 +485,9 @@ mod tests {
                 .run(&pre).expect("tract прогон").probability_map;
             let ort_engine = OcrOrt::build(1).expect("ORT");
             let map_ort = {
-                // тот же путь, что в detect(): переиспользуем публичный метод через временный вызов
-                let mut m: Option<Array2<f32>> = None;
                 let pre2 = DetPreProcessor::new(DetPreProcessorConfig::default())
                     .process(&img).expect("препроцессинг");
-                m = Some(ort_engine.run_det(&pre2).expect("ORT прогон"));
-                m.unwrap()
+                ort_engine.run_det(&pre2).expect("ORT прогон")
             };
             let diff = map_tract
                 .iter()
