@@ -29,6 +29,14 @@ slint = { version = "1.19.1", features = ["backend-android-activity-06"] }
 camera-rs = { version = "0.5.1", default-features = false, features = ["backend-camera2", "runtime-tokio", "blocking", "convert-rgb"] }
 jni = "0.21"
 
+# Сравнение движков OCR на хосте (A0): ONNX Runtime против эталонного tract.
+# В APK пока не входит — упаковка libonnxruntime.so для arm64 отдельный шаг A0.3.
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-31"] }
+tract-onnx = "0.23.9"
+ndarray = "0.17"
+geo-types = "0.7"
+
 [build-dependencies]
 slint-build = "1.19.1"
 

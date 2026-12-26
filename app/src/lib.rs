@@ -8,6 +8,8 @@ mod android_glue;
 mod camera;
 mod image_ops;
 mod ocr;
+#[cfg(all(not(target_os = "android"), test))]
+mod ocr_ort;
 mod photo;
 mod scanner;
 
@@ -1566,6 +1568,7 @@ impl Controller {
     /// После изменения данных: сохранить, обновить все экраны и открытые схемы.
     fn after_change(&mut self) {
         self.state.persist();
+        self.refresh_open_route();
         self.refresh_all();
         let screen = self.ui.get_screen();
         if screen == 9 {
@@ -1577,6 +1580,30 @@ impl Controller {
         if screen == 11 {
             self.refresh_task_pick();
         }
+    }
+
+    /// Пересобрать открытый маршрут после правки роликов или задания: иначе список
+    /// остановок и карта показывают путь, которого уже нет (например, после «Забрал»).
+    fn refresh_open_route(&mut self) {
+        if self.state.route.is_none() {
+            return;
+        }
+        if self.rebuild_route() {
+            self.refresh_map();
+            if matches!(self.ui.get_screen(), 5 | 6) {
+                self.refresh_route();
+            }
+            return;
+        }
+        self.state.route = None;
+        self.state.route_src = RouteSrc::None;
+        self.ui
+            .set_stops(ModelRc::new(VecModel::from(Vec::<StopRow>::new())));
+        self.ui
+            .set_unreachable(ModelRc::new(VecModel::from(Vec::<TextRow>::new())));
+        self.ui
+            .set_route_summary("Маршрут не построен: в нём не осталось роликов".into());
+        self.refresh_map();
     }
 
     fn refresh_confirm_labels(&self) {

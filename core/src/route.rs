@@ -322,7 +322,13 @@ fn cells_for(
     let (inside_m, inside_climbs) = match cont {
         Some(c) if c.kind.has_racks() => {
             let max_depth = cells.iter().map(|c| c.depth_m).fold(0.0_f64, f64::max);
-            let has_top_level = cells.iter().any(|c| c.level == 3);
+            // Лестница нужна, чтобы дотянуться до самой верхней полки контейнера;
+            // число полок настраивается, поэтому «верх» берётся из контейнера.
+            let top_level = c.shelf_count();
+            let has_top_level = top_level >= 2
+                && cells
+                    .iter()
+                    .any(|cell| u32::from(cell.level) >= top_level);
             (2.0 * max_depth, if has_top_level { 1 } else { 0 })
         }
         _ => (0.0, 0),
