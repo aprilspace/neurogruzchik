@@ -146,6 +146,7 @@ def main() -> int:
     parser.add_argument('--conversation-id', default='', help='подключиться к готовому разговору')
     parser.add_argument('--timeout', type=int, default=5400, help='сколько ждать завершения, с')
     parser.add_argument('--poll', type=int, default=30, help='интервал опроса, с')
+    parser.add_argument('--sha', default='', help='точный SHA коммита для проверки (40 hex)')
     args = parser.parse_args()
 
     if not API_KEY:
@@ -157,6 +158,20 @@ def main() -> int:
         start_id = args.start_task_id
         if not start_id:
             prompt = open(args.prompt_file, encoding='utf-8').read()
+            if args.sha:
+                if len(args.sha) != 40 or any(c not in '0123456789abcdef' for c in args.sha):
+                    print('--sha должен быть 40 символов в нижнем регистре')
+                    return 2
+                # Сандбокс QA — отдельная копия репозитория (изоляция обеспечивается
+                # самим сандбоксом), но коммит нужно зафиксировать явно.
+                prompt = (
+                    f'ПЕРВЫМ ДЕЙСТВИЕМ выполни в рабочей папке:\n'
+                    f'  git fetch --depth 1 origin {args.sha} && git checkout -B qa-{args.sha[:8]} {args.sha}\n'
+                    f'и подтверди в отчёте `git rev-parse HEAD` == {args.sha}.\n'
+                    f'Ты работаешь в отдельном сандбоксе (клонированная копия репозитория), '
+                    f'поэтому изоляция от рабочей папки разработчика обеспечена песочницей; '
+                    f'worktree не требуется.\n\n'
+                ) + prompt
             start_id = start_conversation(args.title, prompt, args.repo, args.branch)
             print(f'сессия QA запущена: start-task {start_id}', flush=True)
         conversation_id = wait_ready(start_id)['app_conversation_id']

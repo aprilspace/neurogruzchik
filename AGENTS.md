@@ -97,6 +97,12 @@ git -c credential.helper= -c credential.helper='!f() { echo "username=aprilspace
   с правом только на чтение (`contents=write` → 403 `Resource not accessible by integration`).
 - Запись (push, ветки, релиз) — только PAT из секрета `$OpenHandsCloudFreeDeepSeek` со
   сбросом цепочки helper (глобальный `credential.helper` OpenHands иначе перекрывает PAT).
+- **Секрет подставляется только если его имя есть в тексте команды.** Песочница
+  экспортирует секрет в окружение по упоминанию имени. `bash scripts/push_main.sh` без
+  имени `$OpenHandsCloudFreeDeepSeek` в команде получает пустую переменную и печатает
+  «нет секрета» (случилось 26.12.2026). Правильно:
+  `echo "PAT: ${OpenHandsCloudFreeDeepSeek:+есть}"; bash scripts/push_main.sh`.
+  То же для `scripts/qa_cloud.py` и `$OPENHANDS_API_KEY`.
 - Секреты не выводить, не копировать в исходники, логи и отчёты.
 - **Запрещено** утверждать, что токена или доступа нет, пока не проверены все способы:
   `git ls-remote`, git-credential-helper, `$GITHUB_TOKEN`, `$OpenHandsCloudFreeDeepSeek`,
@@ -177,7 +183,11 @@ git -c credential.helper= -c credential.helper='!f() { echo "username=aprilspace
   сам не ловит; основная защита — helper, который без секрета падает с объяснением.
 - `GIT_TERMINAL_PROMPT=0` в `dev_env.sh` — без зависаний на запросе пароля.
 - Локальный Agent Server из песочницы отвечает 401 → QA только облачный
-  (`scripts/qa_cloud.py`), отчёт приходит внутри `finish`.
+  (`scripts/qa_cloud.py`), отчёт приходит внутри `finish`. В облаке изоляция — это
+  отдельный сандбокс со своей копией репозитория, а не git worktree: `qa_cloud.py --sha
+  <40hex>` дописывает в промпт обязательный `git checkout` этого коммита, а QA сверяет
+  `git rev-parse HEAD`. Требовать worktree в облаке запрещено — такого окружения там нет
+  (26.12.2026 QA вернул NOT READY по этому ложному предусловию).
 - Релиз — только после READY (`scripts/release_guard.py` и шаг CI); `scripts/check_android_deps.py`
   в CI ловит зависимости, доступные только хосту.
 

@@ -94,6 +94,15 @@ worktree только от Git-репозитория в корне **текущ
 а Developer должен запустить QA через `scripts/qa_launch.py` (API с `worktree=true`).
 Никогда не принимать `isolation="shared"` для QA.
 
+## Изоляция в облаке и в Agent Canvas — по-разному
+
+- **Agent Canvas (локально)** — отдельный `git worktree` на точном SHA, ветка `qa-<id>`
+  (`scripts/qa_launch.py`). Проверки ниже обязательны.
+- **Облако (сандбокс)** — изоляция обеспечена самим сандбоксом: у QA своя копия
+  репозитория, рабочая папка разработчика ему недоступна. `scripts/qa_cloud.py --sha`
+  дописывает в промпт `git fetch --depth 1 origin <sha> && git checkout <sha>`, QA
+  подтверждает `git rev-parse HEAD`. Требовать worktree в облаке нельзя — его там нет.
+
 ## Проверка изоляции и SHA
 
 Перед проверкой QA (и Developer при аудите) фиксирует:
@@ -130,7 +139,7 @@ git worktree list                       # отдельная строка для
 Правильный способ — один скрипт, который и запускает, и дожидается:
 
 ```
-python3 scripts/qa_cloud.py --title "QA: vX.Y.Z раунд N" \
+python3 scripts/qa_cloud.py --sha <40hex> --title "QA: vX.Y.Z раунд N" \
     --prompt-file .agent_tmp/qa_prompt.md --out docs/qa/vX.Y.Z-qa-N.md
 ```
 
