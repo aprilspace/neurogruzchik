@@ -73,14 +73,16 @@ jobs:
         with:
           targets: aarch64-linux-android
 
-      - name: Cache cargo
-        uses: actions/cache@v4
+      # Кэш target-каталога: без него каждый прогон компилирует весь aarch64-граф
+      # с нуля (7 мин 23 с из 11 минут — замер прогона 52099005951). rust-cache сам
+      # чистит incremental и устаревшие артефакты; лимит кэшей репозитория — 10 ГБ.
+      - name: Cache cargo registry and app targets
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.cargo/bin
-          key: cargo-app-${{ runner.os }}-${{ hashFiles('app/Cargo.lock') }}
+          workspaces: app -> target
+          prefix-key: v1-android
+          key: arm64
+          cache-on-failure: true
 
       - name: Install cargo-apk2
         run: |
