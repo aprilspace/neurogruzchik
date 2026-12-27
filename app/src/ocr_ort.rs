@@ -577,6 +577,25 @@ mod tests {
         assert_eq!(single.len(), 16, "распознано не всё");
     }
 
+    /// A1: кадр, повёрнутый на 180°, не должен стоить второй детекции — рамки
+    /// зеркалятся (docs/CONTEXT.md §0.14). Допускаем две детекции (по одной на ось):
+    /// раньше было до четырёх.
+    #[test]
+    fn turned_180_label_needs_one_detection_per_axis() {
+        if !ort_available() {
+            return;
+        }
+        use std::sync::atomic::Ordering;
+        let engine = OcrOrt::build(1).expect("ORT");
+        let img = label_image();
+        let turned = DynamicImage::ImageRgb8(image::imageops::rotate180(&img.to_rgb8()));
+        crate::ocr::DETECT_CALLS.store(0, Ordering::Relaxed);
+        let _ = crate::ocr::read_label_inner(&engine, &turned, false, false);
+        let calls = crate::ocr::DETECT_CALLS.load(Ordering::Relaxed);
+        eprintln!("детекций на кадре 180°: {calls}");
+        assert!(calls <= 2, "детекций {calls}: переиспользование рамок не работает");
+    }
+
     /// A26: сколько стоит один кроп при поштучном распознавании (накладные расходы
     /// на вызов ORT и на препроцессинг видны как разница с пакетным прогоном).
     #[test]

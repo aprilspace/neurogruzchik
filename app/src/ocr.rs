@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
+use geo_types::{Coord, LineString, Polygon};
 use image::imageops::FilterType;
 use image::{DynamicImage, GenericImageView, GrayImage, RgbImage};
 use neurocore::label::{parse_label, LabelLine, LabelParse};
@@ -430,11 +431,65 @@ fn lines_of(res: &[OcrResult]) -> Vec<LabelLine> {
 
 /// Одно чтение кадра: если текст наклонён, выравниваем и читаем заново,
 /// оставляя результат лучше по числу найденных полей.
-fn attempt(engine: &OcrOrt, img: &DynamicImage) -> Option<(u32, LabelParse)> {
+/// Число запусков детектора: нужно тесту, который доказывает, что на 180°
+/// детекция не повторяется (docs/CONTEXT.md §0.14).
+#[cfg(test)]
+pub(crate) static DETECT_CALLS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+fn detect_polys(engine: &OcrOrt, img: &DynamicImage) -> Option<Vec<Polygon<f64>>> {
+    #[cfg(test)]
+    DETECT_CALLS.fetch_add(1, Ordering::Relaxed);
     let polys = engine.detect_polygons(img).ok()?;
     if polys.is_empty() {
-        return None;
+        None
+    } else {
+        Some(polys)
     }
+}
+
+/// Зеркало рамок при повороте кадра на 180°: `(x, y) → (w − x, h − y)`. Рамки,
+/// найденные на одной ориентации оси, годятся для второй без повторной детекции.
+fn flip_polys_180(polys: &[Polygon<f64>], w: f64, h: f64) -> Vec<Polygon<f64>> {
+    polys
+        .iter()
+        .map(|poly| {
+            let coords: Vec<Coord<f64>> = poly
+                .exterior()
+                .coords()
+                .map(|c| Coord { x: w - c.x, y: h - c.y })
+                .collect();
+            Polygon::new(LineString::from(coords), vec![])
+        })
+        .collect()
+}
+
+/// Рамки для ориентации `r`, если для этой же оси детекция уже была: они только
+/// зеркалятся, детектор второй раз не запускается (docs/CONTEXT.md §0.14).
+fn reused_polys(
+    detected: &[(u32, Vec<Polygon<f64>>)],
+    r: u32,
+    w: f64,
+    h: f64,
+) -> Option<Vec<Polygon<f64>>> {
+    detected
+        .iter()
+        .find(|(dr, _)| dr % 180 == r % 180)
+        .map(|(_, p)| flip_polys_180(p, w, h))
+}
+
+fn attempt(engine: &OcrOrt, img: &DynamicImage) -> Option<(u32, LabelParse)> {
+    let polys = detect_polys(engine, img)?;
+    read_polys(engine, img, polys)
+}
+
+/// Распознавание по готовым рамкам: детекция уже сделана (или рамки зеркалены
+/// с другой ориентации той же оси).
+fn read_polys(
+    engine: &OcrOrt,
+    img: &DynamicImage,
+    polys: Vec<Polygon<f64>>,
+) -> Option<(u32, LabelParse)> {
     let res = engine.recognize_polygons(img, polys.clone()).ok()?;
     let angle = baseline_angle(&res);
     let mut best = {
@@ -643,7 +698,7 @@ pub fn frame_hint(img: &DynamicImage) -> Option<&'static str> {
 
 /// `remember_rot` = false для фото из галереи: их поворот не должен разворачивать
 /// превью камеры (у камеры своя ориентация, она выбирается по кадрам камеры).
-fn read_label_inner(
+pub(crate) fn read_label_inner(
     engine: &OcrOrt,
     img: &DynamicImage,
     remember_rot: bool,
@@ -662,9 +717,29 @@ fn read_label_inner(
     let horizontal = rows_are_horizontal(&base);
     let mut best: Option<(u32, LabelParse, u32)> = None;
     let mut cached_score: Option<u32> = None;
+    // Рамки запоминаем по оси: для 180° они зеркалятся, детектор второй раз не нужен.
+    let mut detected: Vec<(u32, Vec<Polygon<f64>>)> = Vec::new();
     for r in ordered_rotations(cached, horizontal) {
-        let cand = rotate_step(&base, r);
-        if let Some((score, parsed)) = attempt(engine, &cand) {
+        let turned;
+        let cand: &DynamicImage = if r == 0 {
+            &base
+        } else {
+            turned = rotate_step(&base, r);
+            &turned
+        };
+        let reused = reused_polys(&detected, r, f64::from(cand.width()), f64::from(cand.height()));
+        let outcome = match reused {
+            Some(polys) => read_polys(engine, cand, polys),
+            None => match detect_polys(engine, cand) {
+                Some(polys) => {
+                    let out = read_polys(engine, cand, polys.clone());
+                    detected.push((r, polys));
+                    out
+                }
+                None => None,
+            },
+        };
+        if let Some((score, parsed)) = outcome {
             if r == cached {
                 cached_score = Some(score);
             }
@@ -1134,6 +1209,30 @@ mod tests {
         eprintln!("кадр 1280x720: rotate_arbitrary {rot:.2} мс, estimate_skew_deg {skew:.2} мс");
         let limit = if cfg!(debug_assertions) { 500.0 } else { 40.0 };
         assert!(rot < limit, "rotate_arbitrary {rot:.2} мс");
+    }
+
+    /// A1: зеркало рамок и переиспользование детекции по оси (§0.14).
+    #[test]
+    fn flipped_polys_double_back_and_reuse_by_axis() {
+        let poly = Polygon::new(
+            LineString::from(vec![
+                Coord { x: 10.0, y: 20.0 },
+                Coord { x: 90.0, y: 20.0 },
+                Coord { x: 90.0, y: 50.0 },
+                Coord { x: 10.0, y: 50.0 },
+                Coord { x: 10.0, y: 20.0 },
+            ]),
+            vec![],
+        );
+        let flipped = flip_polys_180(std::slice::from_ref(&poly), 100.0, 60.0);
+        let back = flip_polys_180(&flipped, 100.0, 60.0);
+        assert_eq!(back[0].exterior().0, poly.exterior().0, "двойное зеркало = исходное");
+        let c = flipped[0].exterior().coords().next().unwrap();
+        assert_eq!((c.x, c.y), (90.0, 40.0), "угол зеркалится по обеим осям");
+
+        let detected = vec![(0u32, vec![poly.clone()])];
+        assert!(reused_polys(&detected, 180, 100.0, 60.0).is_some(), "180° по той же оси");
+        assert!(reused_polys(&detected, 90, 100.0, 60.0).is_none(), "другая ось — своя детекция");
     }
 
     /// A5.2: оценка наклона не должна строить уменьшенную копию кадра.
