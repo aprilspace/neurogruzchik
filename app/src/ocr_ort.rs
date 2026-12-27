@@ -389,7 +389,13 @@ fn own_lib_dir_from_maps(maps: &str) -> Option<std::path::PathBuf> {
 /// Выпрямление кропа слова: наклон кадра `skew_deg` снимается поворотом на `-skew_deg`.
 /// Знак задан здесь один раз — тест `deskew_crop_straightens_rows` вызывает именно
 /// эту функцию, поэтому перепутанный знак в проде его роняет (QA раунд 6, Major №1).
+#[cfg(test)]
+pub(crate) static LAST_CROP_SKEW: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(f64::NAN.to_bits());
+
 fn deskew_crop(crop: RgbImage, skew_deg: f64) -> RgbImage {
+    #[cfg(test)]
+    LAST_CROP_SKEW.store(skew_deg.to_bits(), std::sync::atomic::Ordering::Relaxed);
     if skew_deg == 0.0 {
         return crop;
     }
@@ -594,6 +600,33 @@ mod tests {
         let calls = crate::ocr::DETECT_CALLS.load(Ordering::Relaxed);
         eprintln!("детекций на кадре 180°: {calls}");
         assert!(calls <= 2, "детекций {calls}: переиспользование рамок не работает");
+    }
+
+    /// Nit раунда 8: наклон должен доходить до кропов через весь путь
+    /// `recognize_polygons_deskewed → recognize_crops → deskew_crop`. Подмена
+    /// `skew_deg` на `0.0` по дороге роняет этот тест.
+    #[test]
+    fn deskewed_pass_hands_skew_to_crops() {
+        if !ort_available() {
+            return;
+        }
+        use std::sync::atomic::Ordering;
+        let engine = OcrOrt::build(1).expect("ORT");
+        let img = label_image();
+        let poly = Polygon::new(
+            LineString::from(vec![
+                Coord { x: 40.0, y: 60.0 },
+                Coord { x: 240.0, y: 60.0 },
+                Coord { x: 240.0, y: 100.0 },
+                Coord { x: 40.0, y: 100.0 },
+                Coord { x: 40.0, y: 60.0 },
+            ]),
+            vec![],
+        );
+        LAST_CROP_SKEW.store(f64::NAN.to_bits(), Ordering::Relaxed);
+        let _ = engine.recognize_polygons_deskewed(&img, vec![poly], 8.0);
+        let got = f64::from_bits(LAST_CROP_SKEW.load(Ordering::Relaxed));
+        assert!((got - 8.0).abs() < 1e-9, "наклон не дошёл до кропа: {got}");
     }
 
     /// A26: сколько стоит один кроп при поштучном распознавании (накладные расходы
