@@ -334,6 +334,67 @@ pub fn baseline_angle(results: &[OcrResult]) -> f64 {
     deg
 }
 
+// Учёт пиковой памяти текущего потока для тестов: детерминированная замена секундным
+// порогам (QA раунды 12–13). Считается только этот поток, поэтому нагрузка на машину и
+// параллельные тесты на результат не влияют.
+#[cfg(test)]
+mod test_alloc {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    thread_local! {
+        static CUR: Cell<usize> = const { Cell::new(0) };
+        static PEAK: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub struct Counting;
+
+    fn add(n: usize) {
+        CUR.with(|c| {
+            let v = c.get() + n;
+            c.set(v);
+            PEAK.with(|p| {
+                if v > p.get() {
+                    p.set(v)
+                }
+            });
+        });
+    }
+
+    fn sub(n: usize) {
+        CUR.with(|c| c.set(c.get().saturating_sub(n)));
+    }
+
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            add(l.size());
+            System.alloc(l)
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            sub(l.size());
+            System.dealloc(p, l)
+        }
+        unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+            add(n);
+            sub(l.size());
+            System.realloc(p, l, n)
+        }
+    }
+
+    #[global_allocator]
+    static GLOBAL: Counting = Counting;
+
+    pub fn reset() {
+        CUR.with(|c| c.set(0));
+        PEAK.with(|p| p.set(0));
+    }
+
+    /// Пик занятой памяти с момента `reset()`, байты.
+    pub fn peak() -> usize {
+        PEAK.with(|p| p.get())
+    }
+}
+
 // Сколько пикселей реально повернула прод-функция: тест `deskew_pass_avoids_frame_rotation`
 // опирается на измеренный объём работы, а не на константы фикстуры (QA раунд 12).
 #[cfg(test)]
@@ -572,11 +633,13 @@ fn estimate_skew_deg(img: &DynamicImage) -> Option<f64> {
         }
     }
     let mean = total as f32 / luma.len().max(1) as f32;
-    let mut dark: Vec<(f32, f32)> = Vec::new();
+    // Координаты блоков в u16: 4 байта на точку вместо 8, при 57 600 блоках это
+    // 230 КБ вместо 460 КБ пика (замер — `frame_ops_are_cheap`).
+    let mut dark: Vec<(u16, u16)> = Vec::new();
     for y in 0..h {
         for x in 0..w {
             if f32::from(luma[(y * w + x) as usize]) < mean - 12.0 {
-                dark.push((x as f32, y as f32));
+                dark.push((x as u16, y as u16));
             }
         }
     }
@@ -585,7 +648,7 @@ fn estimate_skew_deg(img: &DynamicImage) -> Option<f64> {
     }
     // Ограничиваем работу на слабых телефонах: не больше ~4000 точек.
     let stride = (dark.len() / 4000).max(1);
-    let dark: Vec<(f32, f32)> = dark.into_iter().step_by(stride).collect();
+    let dark: Vec<(u16, u16)> = dark.into_iter().step_by(stride).collect();
     let max_t = h as f32 + w as f32;
     let bins = ((max_t / BIN) as usize).max(2);
     let mut best = (0.0f64, f64::MIN);
@@ -599,7 +662,7 @@ fn estimate_skew_deg(img: &DynamicImage) -> Option<f64> {
         }
         for &(x, y) in &dark {
             // Инвариант вдоль строки с наклоном θ (y вниз): y·cosθ − x·sinθ.
-            let t = -x * s + y * c + (w as f32 * 0.5);
+            let t = -(x as f32) * s + (y as f32) * c + (w as f32 * 0.5);
             let i = (t / BIN) as usize;
             if i < bins {
                 hist[i] += 1.0;
@@ -1218,14 +1281,20 @@ mod tests {
             }
         }
         eprintln!("кадр 1280x720: rotate_arbitrary {rot:.2} мс, estimate_skew_deg {skew:.2} мс");
-        // Абсолютный порог по секундам падал на 2-ядерном раннере CI (QA раунд 12,
-        // Minor 1). Утверждаем отношение: оценка наклона обязана быть заметно дешевле
-        // полного поворота кадра — это свойство алгоритма, а не скорости машины.
+        // Секунды остаются только в выводе: на 2-ядерном раннере они плавают и роняли
+        // CI (QA раунды 12–13). Утверждение — про память: §0.12 обещает оценку наклона
+        // без промежуточного кадра, и это видно детерминированно. Чистый прогон держит
+        // 57,6 КБ яркости (`u8`) + до 230 КБ тёмных блоков (`u16`-пары) + история —
+        // пик ниже 600 КБ; возврат `imageops::resize` (кадр 320×180×3 = 172,8 КБ плюс
+        // буферы проходов) выводит пик за 1 МБ.
+        crate::ocr::test_alloc::reset();
+        let _ = estimate_skew_deg(&base);
+        let peak = crate::ocr::test_alloc::peak();
+        eprintln!("пик памяти estimate_skew_deg: {peak} байт");
         assert!(
-            skew * 3.0 <= rot,
-            "estimate_skew_deg не дешевле поворота кадра: {skew:.2} против {rot:.2} мс"
+            peak < 600_000,
+            "оценка наклона выделяет {peak} байт — похоже, вернулся промежуточный кадр (§0.12)"
         );
-        assert!(rot < 5000.0, "поворот кадра катастрофически медленный: {rot:.2} мс");
     }
 
     /// A1: зеркало рамок и переиспользование детекции по оси (§0.14).
