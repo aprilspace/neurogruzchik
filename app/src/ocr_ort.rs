@@ -126,12 +126,48 @@ impl OcrOrt {
         image: &DynamicImage,
         polygons: Vec<Polygon<f64>>,
     ) -> Result<Vec<OcrResult>, String> {
-        let rgb = image.to_rgb8();
+        self.recognize_crops(image, polygons, 0.0)
+    }
+
+    /// Распознавание с выпрямлением: каждый кроп поворачивается на `-skew_deg`
+    /// вокруг своего центра вместо поворота всего кадра (docs/CONTEXT.md §0.11).
+    pub fn recognize_polygons_deskewed(
+        &self,
+        image: &DynamicImage,
+        polygons: Vec<Polygon<f64>>,
+        skew_deg: f64,
+    ) -> Result<Vec<OcrResult>, String> {
+        self.recognize_crops(image, polygons, -skew_deg)
+    }
+
+    fn recognize_crops(
+        &self,
+        image: &DynamicImage,
+        polygons: Vec<Polygon<f64>>,
+        rotate_deg: f64,
+    ) -> Result<Vec<OcrResult>, String> {
+        // Кадр почти всегда уже RGB: копия 2,7 МБ на каждый вызов (2-3 мс) не нужна.
+        let owned;
+        let rgb = match image.as_rgb8() {
+            Some(r) => r,
+            None => {
+                owned = image.to_rgb8();
+                &owned
+            }
+        };
         let dims = image.dimensions();
         polygons
             .into_iter()
             .map(|polygon| {
-                let crop = crop_polygon(&rgb, &polygon, dims);
+                let crop = crop_polygon(rgb, &polygon, dims);
+                let crop = if rotate_deg == 0.0 {
+                    crop
+                } else {
+                    match crate::ocr::rotate_arbitrary(&DynamicImage::ImageRgb8(crop), rotate_deg) {
+                        DynamicImage::ImageRgb8(rotated) => rotated,
+                        other => other.to_rgb8(),
+                    }
+                };
                 let sequence = self.recognize(&crop)?;
                 Ok(OcrResult {
                     text: sequence.text,

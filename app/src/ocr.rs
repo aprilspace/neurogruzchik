@@ -9,8 +9,7 @@ use std::time::Instant;
 use image::imageops::FilterType;
 use image::{DynamicImage, GenericImageView, GrayImage, RgbImage};
 use neurocore::label::{parse_label, LabelLine, LabelParse};
-use geo_types::{Coord, LineString};
-use pure_onnx_ocr::{OcrResult, Polygon};
+use pure_onnx_ocr::OcrResult;
 
 use crate::ocr_ort::OcrOrt;
 
@@ -429,46 +428,6 @@ fn lines_of(res: &[OcrResult]) -> Vec<LabelLine> {
     results_to_lines(res)
 }
 
-/// Переносит рамки в систему координат повёрнутого кадра. `rotate_arbitrary`
-/// строит кадр обратным отображением, поэтому содержимое смещается на `M`, а точки
-/// рамок надо переносить на `M⁻¹`: `q = (dx·c − dy·s, dx·s + dy·c)`. Знак у `s`
-/// в первой координате — не украшение: с прямым `M` рамки уезжали на двойной угол
-/// (QA раунд 1 v0.7.1, Critical №1).
-fn shift_polygons(
-    polys: &[Polygon<f64>],
-    from: (u32, u32),
-    to: (u32, u32),
-    deg: f64,
-) -> Vec<Polygon<f64>> {
-    let ang = deg.to_radians();
-    let (s, c) = (ang.sin(), ang.cos());
-    let (cx, cy) = (from.0 as f64 / 2.0, from.1 as f64 / 2.0);
-    let (ncx, ncy) = (to.0 as f64 / 2.0, to.1 as f64 / 2.0);
-    polys
-        .iter()
-        .map(|p| {
-            let mut coords: Vec<Coord<f64>> = p
-                .exterior()
-                .0
-                .iter()
-                .map(|pt| {
-                    let dx = pt.x - cx;
-                    let dy = pt.y - cy;
-                    Coord {
-                        x: dx * c - dy * s + ncx,
-                        y: dx * s + dy * c + ncy,
-                    }
-                })
-                .collect();
-            let closed = coords.first() == coords.last();
-            if let (false, Some(first)) = (closed, coords.first().copied()) {
-                coords.push(first);
-            }
-            Polygon::new(LineString::from(coords), vec![])
-        })
-        .collect()
-}
-
 /// Одно чтение кадра: если текст наклонён, выравниваем и читаем заново,
 /// оставляя результат лучше по числу найденных полей.
 fn attempt(engine: &OcrOrt, img: &DynamicImage) -> Option<(u32, LabelParse)> {
@@ -484,16 +443,10 @@ fn attempt(engine: &OcrOrt, img: &DynamicImage) -> Option<(u32, LabelParse)> {
     };
     // Полный набор уже прочитан — второй проход по наклону не нужен.
     if best.0 < FULL_SCORE && angle.abs() >= MIN_DESKEW_DEG && angle.abs() <= MAX_DESKEW_DEG {
-        // Рамки после выпрямления не детектируем заново, а переносим: кадр
-        // поворачивается на -angle, точки — вместе с ним (docs/CONTEXT.md §0.8).
-        let straight = rotate_arbitrary(img, -angle);
-        let moved = shift_polygons(
-            &polys,
-            img.dimensions(),
-            straight.dimensions(),
-            -angle,
-        );
-        if let Ok(res2) = engine.recognize_polygons(&straight, moved) {
+        // Выпрямляем кропы слов, а не кадр: поворот кадра 1280x720 стоит 17,5-19,7 мс
+        // (§0.10), поворот кропов слова — доли миллисекунды (§0.11). Рамки остаются
+        // в системе координат исходного кадра, переносить их больше не нужно.
+        if let Ok(res2) = engine.recognize_polygons_deskewed(img, polys.clone(), angle) {
             let p2 = parse_label(&lines_of(&res2));
             let s2 = parse_score(&p2);
             if s2 > best.0 {
@@ -1141,65 +1094,6 @@ mod tests {
         assert!(estimate_skew_deg(&blank).is_none(), "пустой кадр не даёт наклона");
     }
 
-    #[test]
-    fn shift_polygons_follows_image_rotation() {
-        // Проверка по факту: где реально оказалась тёмная метка после
-        // rotate_arbitrary, там и должен быть перенесённый центр рамки.
-        let mut img = RgbImage::from_pixel(200, 120, image::Rgb([255, 255, 255]));
-        for y in 25..35 {
-            for x in 35..45 {
-                img.put_pixel(x, y, image::Rgb([0, 0, 0]));
-            }
-        }
-        let base = DynamicImage::ImageRgb8(img);
-        let poly = Polygon::new(
-            LineString::from(vec![
-                Coord { x: 35.0, y: 25.0 },
-                Coord { x: 45.0, y: 25.0 },
-                Coord { x: 45.0, y: 35.0 },
-                Coord { x: 35.0, y: 35.0 },
-                Coord { x: 35.0, y: 25.0 },
-            ]),
-            vec![],
-        );
-        // Ноль градусов и тот же размер — рамка не меняется.
-        let same = shift_polygons(std::slice::from_ref(&poly), (200, 120), (200, 120), 0.0);
-        assert_eq!(same[0].exterior().0[0], Coord { x: 35.0, y: 25.0 });
-
-        for deg in [10.0_f64, 30.0, -25.0] {
-            let turned = rotate_arbitrary(&base, deg);
-            let moved =
-                shift_polygons(std::slice::from_ref(&poly), (200, 120), turned.dimensions(), deg);
-            let ring = moved[0].exterior().0.clone();
-            let mut sx = 0.0;
-            let mut sy = 0.0;
-            for pt in &ring[..ring.len() - 1] {
-                sx += pt.x;
-                sy += pt.y;
-            }
-            let n = (ring.len() - 1) as f64;
-            let (box_cx, box_cy) = (sx / n, sy / n);
-
-            let rgb = turned.to_rgb8();
-            let (mut gx, mut gy, mut cnt) = (0.0, 0.0, 0.0);
-            for (x, y, p) in rgb.enumerate_pixels() {
-                if p[0] < 128 {
-                    gx += x as f64;
-                    gy += y as f64;
-                    cnt += 1.0;
-                }
-            }
-            assert!(cnt > 50.0, "метка потеряна при повороте на {deg}");
-            let (mark_cx, mark_cy) = (gx / cnt, gy / cnt);
-            let dist = ((box_cx - mark_cx).powi(2) + (box_cy - mark_cy).powi(2)).sqrt();
-            assert!(
-                dist < 5.0,
-                "рамка уехала: поворот {deg}, рамка ({box_cx:.1},{box_cy:.1}), метка ({mark_cx:.1},{mark_cy:.1}), расхождение {dist:.1} px"
-            );
-            assert!(ring.len() == 5, "рамка остаётся замкнутой");
-        }
-    }
-
     /// Замер стоимости подготовки кадра: поворот с интерполяцией и оценка наклона
     /// на кадре 1280x720 — их платим на каждом выпрямлении (docs/CONTEXT.md §0.10).
     #[test]
@@ -1230,6 +1124,102 @@ mod tests {
         eprintln!("кадр 1280x720: rotate_arbitrary {rot:.2} мс, estimate_skew_deg {skew:.2} мс");
         let limit = if cfg!(debug_assertions) { 500.0 } else { 40.0 };
         assert!(rot < limit, "rotate_arbitrary {rot:.2} мс");
+    }
+
+    /// A5.1: выпрямление кропа должно возвращать строки в горизонталь. Наклон
+    /// измеряем по вторым моментам тёмных пикселей: у повёрнутой метки ковариация
+    /// xy заметна, у выпрямленной — около нуля. Если знак поворота перепутан,
+    /// наклон удвоится, и угол вырастет, а не упадёт.
+    #[test]
+    fn deskewed_crop_straightens_rows() {
+        use image::{Rgb, RgbImage};
+        let mut rgb = RgbImage::from_pixel(400, 240, Rgb([255, 255, 255]));
+        for y in 100..130 {
+            for x in 100..320 {
+                rgb.put_pixel(x, y, Rgb([20, 20, 20]));
+            }
+        }
+        let angle = 8.0f64;
+        let tilted = rotate_arbitrary(&DynamicImage::ImageRgb8(rgb), angle);
+        let src = tilted.as_rgb8().unwrap();
+        let crop = image::imageops::crop_imm(src, 70, 60, 280, 140).to_image();
+        let tilt_deg = |im: &RgbImage| {
+            let (mut n, mut sx, mut sy, mut sxx, mut syy, mut sxy) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+            for (x, y, p) in im.enumerate_pixels() {
+                if p.0[0] < 128 {
+                    let (xf, yf) = (x as f64, y as f64);
+                    n += 1.0;
+                    sx += xf;
+                    sy += yf;
+                    sxx += xf * xf;
+                    syy += yf * yf;
+                    sxy += xf * yf;
+                }
+            }
+            assert!(n > 100.0, "метка не попала в кроп");
+            let (mx, my) = (sx / n, sy / n);
+            let (cxx, cyy, cxy) = (sxx / n - mx * mx, syy / n - my * my, sxy / n - mx * my);
+            0.5 * (2.0 * cxy).atan2(cxx - cyy).to_degrees()
+        };
+        let before = tilt_deg(&crop);
+        let straight = rotate_arbitrary(&DynamicImage::ImageRgb8(crop), -angle);
+        let after = tilt_deg(straight.as_rgb8().unwrap());
+        assert!(before.abs() > 4.0, "исходный наклон не измерен: {before:.1}°");
+        assert!(
+            after.abs() < before.abs() / 2.0,
+            "выпрямление не уменьшило наклон: {before:.1}° -> {after:.1}°"
+        );
+    }
+
+    /// A5.1: выпрямление кропов слов должно быть дешевле поворота кадра.
+    #[test]
+    fn deskew_pass_avoids_frame_rotation() {
+        use image::{Rgb, RgbImage};
+        use std::time::Instant;
+        let (w, h) = (1280u32, 720u32);
+        let mut rgb = RgbImage::from_pixel(w, h, Rgb([255, 255, 255]));
+        for y in (40..700).step_by(36) {
+            for x in 60..1200 {
+                rgb.put_pixel(x, y, Rgb([30, 30, 30]));
+                rgb.put_pixel(x, y + 1, Rgb([30, 30, 30]));
+            }
+        }
+        let img = DynamicImage::ImageRgb8(rgb);
+        let angle = 7.0f64;
+        let src = img.as_rgb8().unwrap();
+        // Реальный кадр этикетки: 40 слов примерно 160x40.
+        let boxes: Vec<(u32, u32, u32, u32)> = (0..40)
+            .map(|i| {
+                let x = 60 + (i % 8) * 145;
+                let y = 40 + (i / 8) * 130;
+                (x, y, 160, 40)
+            })
+            .collect();
+        let run_crops = || {
+            let t0 = Instant::now();
+            for &(x, y, bw, bh) in &boxes {
+                let crop = image::imageops::crop_imm(src, x, y, bw, bh).to_image();
+                let _ = rotate_arbitrary(&DynamicImage::ImageRgb8(crop), -angle);
+            }
+            t0.elapsed().as_secs_f64() * 1000.0
+        };
+        let run_frame = || {
+            let t0 = Instant::now();
+            let _ = rotate_arbitrary(&img, -angle);
+            t0.elapsed().as_secs_f64() * 1000.0
+        };
+        let _ = run_crops();
+        let _ = run_frame();
+        let crops_ms = (0..3).map(|_| run_crops()).fold(f64::MAX, f64::min);
+        let frame_ms = (0..3).map(|_| run_frame()).fold(f64::MAX, f64::min);
+        eprintln!(
+            "выпрямление: кадр 1280x720 {frame_ms:.2} мс, 40 кропов 160x40 {crops_ms:.2} мс (×{:.1})",
+            frame_ms / crops_ms.max(0.01)
+        );
+        assert!(
+            crops_ms * 2.0 < frame_ms,
+            "кропы не дешевле кадра: {crops_ms:.2} против {frame_ms:.1} мс"
+        );
     }
 
     #[test]

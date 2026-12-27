@@ -3409,7 +3409,7 @@ dependencies = [
 
 [[package]]
 name = "neurocore"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "rusqlite",
  "serde",
