@@ -481,21 +481,31 @@ fn estimate_skew_deg(img: &DynamicImage) -> Option<f64> {
     if w0 == 0 || h0 == 0 {
         return None;
     }
-    let k = (WIDTH as f32 / w0 as f32).min(1.0);
-    let (w, h) = (
-        ((w0 as f32 * k).round() as u32).max(1),
-        ((h0 as f32 * k).round() as u32).max(1),
-    );
-    let small = if (w, h) == (w0, h0) {
-        rgb.clone()
-    } else {
-        image::imageops::resize(rgb, w, h, image::imageops::FilterType::Triangle)
-    };
-    let luma: Vec<f32> = small
-        .pixels()
-        .map(|p| 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32)
-        .collect();
-    let mean = luma.iter().sum::<f32>() / luma.len().max(1) as f32;
+    // Блочное усреднение сразу в яркость (§0.12): промежуточный уменьшенный кадр и
+    // отдельный проход по нему стоили 9,57 мс на кадре 1280x720.
+    let k = ((w0 as f32 / WIDTH as f32).ceil() as u32).max(1);
+    let (w, h) = ((w0 / k).max(1), (h0 / k).max(1));
+    let mut luma = vec![0f32; (w * h) as usize];
+    let mut total = 0f64;
+    for oy in 0..h {
+        let y1 = ((oy + 1) * k).min(h0);
+        for ox in 0..w {
+            let x1 = ((ox + 1) * k).min(w0);
+            let (mut acc, mut n) = (0u32, 0u32);
+            for y in oy * k..y1 {
+                for x in ox * k..x1 {
+                    let p = rgb.get_pixel(x, y);
+                    // Целочисленная яркость (0,299/0,587/0,114 в 1/256) — без f32 в цикле.
+                    acc += (u32::from(p[0]) * 77 + u32::from(p[1]) * 150 + u32::from(p[2]) * 29) >> 8;
+                    n += 1;
+                }
+            }
+            let v = if n > 0 { acc as f32 / n as f32 } else { 0.0 };
+            luma[(oy * w + ox) as usize] = v;
+            total += f64::from(v);
+        }
+    }
+    let mean = (total / luma.len().max(1) as f64) as f32;
     let mut dark: Vec<(f32, f32)> = Vec::new();
     for y in 0..h {
         for x in 0..w {
@@ -1124,6 +1134,29 @@ mod tests {
         eprintln!("кадр 1280x720: rotate_arbitrary {rot:.2} мс, estimate_skew_deg {skew:.2} мс");
         let limit = if cfg!(debug_assertions) { 500.0 } else { 40.0 };
         assert!(rot < limit, "rotate_arbitrary {rot:.2} мс");
+    }
+
+    /// A5.2: оценка наклона не должна строить уменьшенную копию кадра.
+    #[test]
+    fn skew_estimate_is_cheap() {
+        use image::{Rgb, RgbImage};
+        let mut img = RgbImage::new(1280, 720);
+        for (x, y, p) in img.enumerate_pixels_mut() {
+            let v = if (y / 12) % 2 == 0 { 20 } else { 230 };
+            let _ = x;
+            *p = Rgb([v, v, v]);
+        }
+        let base = DynamicImage::ImageRgb8(img);
+        let _ = estimate_skew_deg(&base);
+        let mut best = f64::MAX;
+        for _ in 0..4 {
+            let t0 = std::time::Instant::now();
+            let _ = estimate_skew_deg(&base);
+            best = best.min(t0.elapsed().as_secs_f64() * 1000.0);
+        }
+        eprintln!("оценка наклона 1280x720: {best:.2} мс");
+        let limit = if cfg!(debug_assertions) { 120.0 } else { 4.0 };
+        assert!(best < limit, "оценка наклона {best:.2} мс при пределе {limit} мс");
     }
 
     /// A5.1: выпрямление кропа должно возвращать строки в горизонталь. Наклон
