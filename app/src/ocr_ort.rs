@@ -523,6 +523,32 @@ mod tests {
         assert!(own_lib_dir_from_maps("7f00-7f01 r--p 00000000 fd:01 123 \n").is_none());
     }
 
+    /// A26: сколько стоит один кроп при поштучном распознавании (накладные расходы
+    /// на вызов ORT и на препроцессинг видны как разница с пакетным прогоном).
+    #[test]
+    fn recognition_per_crop_cost() {
+        if !ort_available() {
+            return;
+        }
+        use std::time::Instant;
+        let ort = OcrOrt::build(1).expect("ORT");
+        let img = label_image().to_rgb8();
+        let crops: Vec<image::RgbImage> = (0..16)
+            .map(|i| {
+                let x = 40 + (i % 4) * 200;
+                let y = 20 + (i / 4) * 70;
+                image::imageops::crop_imm(&img, x, y, 160, 40).to_image()
+            })
+            .collect();
+        let _ = ort.recognize(&crops[0]).expect("прогрев");
+        let t0 = Instant::now();
+        for c in &crops {
+            let _ = ort.recognize(c).expect("кроп");
+        }
+        let per_crop = t0.elapsed().as_secs_f64() * 1000.0 / crops.len() as f64;
+        eprintln!("распознавание поштучно: {per_crop:.2} мс на кроп (16 кропов 160x40)");
+    }
+
     /// Скорость в установившемся режиме (после прогрева): числа идут в
     /// docs/CONTEXT.md §0.5. Холодный первый прогон tract включает компиляцию
     /// плана под форму входа и для сравнения не годится (замечание QA №2).
