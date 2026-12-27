@@ -63,13 +63,17 @@ while :; do
   sleep $(( RETRY_MIN * 60 ))
 done
 
-python3 scripts/release_guard.py --tag "$TAG" --sha "$SHA" || { log "guard не пропустил релиз"; exit 4; }
-
+# Отчёт коммитим ДО сторожа: сторож ищет отчёты в дереве коммита, а свежий отчёт
+# лежит только в рабочем дереве. Порядок «commit -> push -> guard -> tag» проверен
+# на v0.7.2 (обратный порядок давал отказ «нет QA-отчёта с вердиктом READY»).
 git add "$REPORT" docs/PLAN.md 2>/dev/null
 git commit -q -m "docs(qa): отчёт независимого QA $TAG (READY, $SHA)
 
 Co-authored-by: openhands <openhands@all-hands.dev>" 2>/dev/null
 bash scripts/push_main.sh || { log "push не прошёл"; exit 5; }
+
+python3 scripts/release_guard.py --tag "$TAG" --sha "$SHA" --report "$REPORT" \
+  || { log "guard не пропустил релиз"; exit 4; }
 
 # Тег ставим на HEAD main — коммит с отчётом QA. CI-сторож ищет отчёт в дереве тега,
 # поэтому тег на проверенном SHA без отчёта гарантированно получал отказ. Продуктовый
