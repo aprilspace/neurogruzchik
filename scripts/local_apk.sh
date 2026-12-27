@@ -6,6 +6,16 @@ cd "$(dirname "$0")/.." || exit 1
 . scripts/dev_env.sh >/dev/null 2>&1
 . scripts/android_env.sh || exit 1
 
+# Постоянный релизный ключ: если он есть в окружении (те же имена, что в CI),
+# локальная сборка подписывается им, а не локальным dev-ключом.
+if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
+  KS="${ANDROID_LOCAL_ROOT:-$HOME/build/android}/release-permanent.keystore"
+  printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS" || exit 1
+  export CARGO_APK_RELEASE_KEYSTORE="$KS"
+  export CARGO_APK_RELEASE_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+  echo "== подпись постоянным релизным ключом"
+fi
+
 bash scripts/fetch_ort_android.sh || exit 1
 
 cd app || exit 1
