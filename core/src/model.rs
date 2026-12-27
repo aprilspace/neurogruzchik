@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum RollStatus {
     AtPlace,
@@ -52,7 +52,7 @@ impl RollStatus {
     ];
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum StorageKind {
     Rack,
@@ -68,7 +68,7 @@ impl StorageKind {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, Hash)]
 pub struct Location {
     pub container: String,
     #[serde(default)]
@@ -371,7 +371,7 @@ pub struct Roll {
     pub updated_at: i64,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
     Active,
@@ -387,7 +387,7 @@ impl TaskStatus {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Hash)]
 pub struct TaskItem {
     pub roll_id: String,
     #[serde(default)]
@@ -396,7 +396,7 @@ pub struct TaskItem {
     pub collected_at: Option<i64>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Hash)]
 pub struct Task {
     pub id: String,
     pub title: String,
@@ -414,7 +414,7 @@ impl Task {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Hash)]
 pub struct HistoryEntry {
     pub id: String,
     pub roll_id: String,
@@ -427,6 +427,21 @@ pub struct HistoryEntry {
     pub action: String,
     #[serde(default)]
     pub comment: String,
+}
+
+impl std::hash::Hash for Roll {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.id.hash(state);
+        self.name.hash(state);
+        self.color.hash(state);
+        self.batch.hash(state);
+        self.length_m.to_bits().hash(state);
+        self.location.hash(state);
+        self.notes.hash(state);
+        self.status.hash(state);
+        self.created_at.hash(state);
+        self.updated_at.hash(state);
+    }
 }
 
 #[cfg(test)]

@@ -11,11 +11,37 @@ use std::path::Path;
 struct TableCache {
     rowids: Vec<i64>,
     ids: Vec<String>,
+
+    /// Хеш содержимого строки: сравнение без сериализации. Пустой `json` — строка
+    /// ещё не сериализована в этом кеше.
+    hashes: Vec<u64>,
     json: Vec<String>,
+}
+
+/// Хеши содержимого строк. `state` — один и тот же на всё время жизни хранилища:
+/// у `RandomState` случайный ключ на каждый экземпляр, и новый ключ на каждое
+/// сохранение делал бы «изменёнными» все строки сразу.
+fn content_hashes<T: std::hash::Hash>(
+    items: &[T],
+    state: &std::collections::hash_map::RandomState,
+) -> Vec<u64> {
+    use std::hash::{BuildHasher, Hasher};
+    items
+        .iter()
+        .map(|it| {
+            let mut h = state.build_hasher();
+            it.hash(&mut h);
+            h.finish()
+        })
+        .collect()
 }
 
 pub struct Storage {
     conn: Connection,
+    hash_state: std::collections::hash_map::RandomState,
+    /// Сколько строк реально записано с момента открытия: защита от регрессий,
+    /// когда «неизменённое» снова начинает писаться целиком.
+    rows_written: u64,
     rolls_cache: TableCache,
     tasks_cache: TableCache,
     history_cache: TableCache,
@@ -53,6 +79,8 @@ impl Storage {
         let conn = Connection::open(path)?;
         let s = Storage {
             conn,
+            hash_state: std::collections::hash_map::RandomState::new(),
+            rows_written: 0,
             rolls_cache: TableCache::default(),
             tasks_cache: TableCache::default(),
             history_cache: TableCache::default(),
@@ -67,6 +95,8 @@ impl Storage {
         let conn = Connection::open_in_memory()?;
         let s = Storage {
             conn,
+            hash_state: std::collections::hash_map::RandomState::new(),
+            rows_written: 0,
             rolls_cache: TableCache::default(),
             tasks_cache: TableCache::default(),
             history_cache: TableCache::default(),
@@ -97,6 +127,11 @@ impl Storage {
             .ok()
     }
 
+    /// Сколько строк таблиц записано с момента открытия (для тестов и замеров).
+    pub fn rows_written(&self) -> u64 {
+        self.rows_written
+    }
+
     pub fn set_meta(&self, key: &str, value: &str) -> rusqlite::Result<()> {
         self.conn.execute(
             "INSERT INTO meta(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -125,49 +160,70 @@ impl Storage {
 
     /// Пишет таблицу внутри уже открытой транзакции: изменённые строки — UPDATE по rowid,
     /// при смене состава (добавили/удалили) — полная перезапись таблицы.
-    fn write_table<T: serde::ser::Serialize + RowKey>(
+    fn write_table<T: serde::ser::Serialize + RowKey + std::hash::Hash>(
         tx: &rusqlite::Transaction<'_>,
         table: &str,
         items: &[T],
         cache: &mut TableCache,
+        hash_state: &std::collections::hash_map::RandomState,
+        rows_written: &mut u64,
     ) -> rusqlite::Result<()> {
-        let ids: Vec<String> = items.iter().map(|it| it.key().to_string()).collect();
-        let json: Vec<String> = items
-            .iter()
-            .map(|it| serde_json::to_string(it).unwrap_or_default())
-            .collect();
+        let ids: Vec<&str> = items.iter().map(|it| it.key()).collect();
+        let hashes = content_hashes(items, hash_state);
         // Хвост дописался (история, новые ролики) — старые строки не трогаем.
-        let appended = ids.len() >= cache.ids.len() && ids[..cache.ids.len()] == cache.ids[..];
-        if !appended && (ids != cache.ids || cache.rowids.len() != ids.len()) {
+        let same_prefix = ids.len() >= cache.ids.len()
+            && cache.ids.iter().zip(&ids).all(|(a, b)| a == *b);
+        let appended = same_prefix;
+        if !appended && (cache.ids.len() != ids.len() || !same_prefix || cache.rowids.len() != ids.len()) {
             tx.execute(&format!("DELETE FROM {}", table), [])?;
             let mut stmt = tx.prepare(&format!("INSERT INTO {}(data) VALUES(?1)", table))?;
-            let mut rowids = Vec::with_capacity(json.len());
-            for data in &json {
+            let mut rowids = Vec::with_capacity(ids.len());
+            let mut json = Vec::with_capacity(ids.len());
+            for it in items {
+                let data = serde_json::to_string(it).unwrap_or_default();
                 stmt.execute(params![data])?;
                 rowids.push(tx.last_insert_rowid());
+                json.push(data);
+                *rows_written += 1;
             }
             drop(stmt);
-            *cache = TableCache { rowids, ids, json };
+            *cache = TableCache {
+                rowids,
+                ids: ids.iter().map(|s| (*s).to_string()).collect(),
+                hashes,
+                json,
+            };
             return Ok(());
         }
-        if !cache.json.is_empty() {
-            let mut stmt = tx.prepare(&format!("UPDATE {} SET data = ?1 WHERE rowid = ?2", table))?;
-            for i in 0..cache.json.len() {
-                if cache.json[i] != json[i] {
-                    stmt.execute(params![json[i], cache.rowids[i]])?;
-                    cache.json[i] = json[i].clone();
+        // Изменённые строки находим по хешу содержимого: сериализуем только их.
+        let known = cache.hashes.len().min(hashes.len());
+        for i in 0..known {
+            if cache.hashes[i] != hashes[i] {
+                let data = serde_json::to_string(&items[i]).unwrap_or_default();
+                tx.execute(
+                    &format!("UPDATE {} SET data = ?1 WHERE rowid = ?2", table),
+                    params![data, cache.rowids[i]],
+                )?;
+                if i < cache.json.len() {
+                    cache.json[i] = data;
                 }
+                *rows_written += 1;
             }
         }
-        if json.len() > cache.json.len() {
+        if hashes.len() > cache.hashes.len() {
             let mut stmt = tx.prepare(&format!("INSERT INTO {}(data) VALUES(?1)", table))?;
-            for i in cache.json.len()..json.len() {
-                stmt.execute(params![json[i]])?;
+            for i in cache.hashes.len()..hashes.len() {
+                let data = serde_json::to_string(&items[i]).unwrap_or_default();
+                stmt.execute(params![data])?;
                 cache.rowids.push(tx.last_insert_rowid());
-                cache.json.push(json[i].clone());
+                cache.json.push(data);
+                *rows_written += 1;
             }
         }
-        cache.ids = ids;
+        if cache.ids.len() != ids.len() || cache.ids.iter().zip(&ids).any(|(a, b)| a != b) {
+            cache.ids = ids.iter().map(|s| (*s).to_string()).collect();
+        }
+        cache.hashes = hashes;
         Ok(())
     }
 
@@ -250,9 +306,11 @@ impl Storage {
             ("territory", territory),
         ];
         let tx = self.conn.transaction()?;
-        Self::write_table(&tx, "rolls", &b.rolls, &mut self.rolls_cache)?;
-        Self::write_table(&tx, "tasks", &b.tasks, &mut self.tasks_cache)?;
-        Self::write_table(&tx, "history", &b.history, &mut self.history_cache)?;
+        let mut written = 0;
+        Self::write_table(&tx, "rolls", &b.rolls, &mut self.rolls_cache, &self.hash_state, &mut written)?;
+        Self::write_table(&tx, "tasks", &b.tasks, &mut self.tasks_cache, &self.hash_state, &mut written)?;
+        Self::write_table(&tx, "history", &b.history, &mut self.history_cache, &self.hash_state, &mut written)?;
+        self.rows_written += written;
         // Мета-ключей четыре штуки (десятки байт), их пишем всегда: условная запись
         // экономит доли микросекунды, но требует согласовывать кеш с прямыми set_meta.
         let mut stmt = tx.prepare(
@@ -376,6 +434,30 @@ mod tests {
         assert_eq!(loaded.rolls[2].id, "R9");
         assert_eq!(loaded.next_task, 7, "прямая запись мета перекрыта сохранением");
         assert!((loaded.territory.settings.walk_speed_m_per_min - 77.0).abs() < 1e-9);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Повторное сохранение того же состояния не пишет ни одной строки таблиц.
+    /// Тест ловит регрессию, когда сравнение «изменилось ли» ломается и база
+    /// переписывается целиком на каждое действие.
+    #[test]
+    fn unchanged_board_writes_no_rows() {
+        let dir = std::env::temp_dir().join(format!("ng-noop-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("noop.db");
+        let _ = std::fs::remove_file(&path);
+        let b = sample_board();
+        let mut st = Storage::open(&path).unwrap();
+        st.set_meta("seeded", "1").unwrap();
+        st.save_board(&b).unwrap();
+        let after_first = st.rows_written();
+        st.save_board(&b).unwrap();
+        st.save_board(&b).unwrap();
+        assert_eq!(st.rows_written(), after_first, "неизменённая база переписана");
+        let mut b2 = b.clone();
+        b2.rolls[0].notes = "правка".into();
+        st.save_board(&b2).unwrap();
+        assert_eq!(st.rows_written(), after_first + 1, "должна записаться ровно одна строка");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -513,6 +595,14 @@ mod bench_persist {
             best_action = best_action.min(t0.elapsed().as_secs_f64() * 1000.0);
         }
         eprintln!("save_board типичное действие (1 ролик + 1 история): {best_action:.2} мс");
+        // Где именно время: только хеши строк и только сериализация.
+        let t0 = Instant::now();
+        let h = content_hashes(&b2.rolls, &std::collections::hash_map::RandomState::new());
+        let t_hash = t0.elapsed().as_secs_f64() * 1000.0;
+        let t0 = Instant::now();
+        let j: usize = b2.rolls.iter().map(|r| serde_json::to_string(r).unwrap().len()).sum();
+        let t_ser = t0.elapsed().as_secs_f64() * 1000.0;
+        eprintln!("хеши 5000 роликов {t_hash:.2} мс ({} шт), сериализация 5000 роликов {t_ser:.2} мс ({j} Б)", h.len());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
