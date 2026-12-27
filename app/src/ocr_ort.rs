@@ -72,6 +72,9 @@ impl OcrOrt {
         };
         if let Some(shape) = rec_cfg.rec_image_shape {
             rec_pre_cfg.target_height = shape[1];
+            // Ширину полотна берём из модели без самодеятельности: полотно 320 вместо
+            // 640 уже меняет распознанный текст (engine_parity_with_tract), а проверять
+            // такую замену нечем — реальных фото этикеток у агента нет (§0.13, долг).
             rec_pre_cfg.max_width = shape[2];
         }
 
@@ -235,7 +238,22 @@ impl OcrOrt {
     }
 
     fn recognize(&self, crop: &RgbImage) -> Result<pure_onnx_ocr::DecodedSequence, String> {
-        let batch = self.rec_pre.process_images(std::slice::from_ref(crop))
+        let mut all = self.recognize_many(std::slice::from_ref(crop))?;
+        all.pop()
+            .ok_or_else(|| "распознаватель: пустой результат".to_string())
+    }
+
+    /// Распознавание пачки кропов одним прогоном (docs/CONTEXT.md §0.13): кропы
+    /// дополняются до общей ширины препроцессором, результат — по одному на кроп
+    /// в исходном порядке.
+    fn recognize_many(
+        &self,
+        crops: &[RgbImage],
+    ) -> Result<Vec<pure_onnx_ocr::DecodedSequence>, String> {
+        if crops.is_empty() {
+            return Ok(Vec::new());
+        }
+        let batch = self.rec_pre.process_images(crops)
             .map_err(|e| format!("распознаватель: {e}"))?;
         let view = batch
             .tensor
@@ -283,11 +301,8 @@ impl OcrOrt {
             logits,
             valid_timesteps,
         };
-        let mut decoded = self.rec_post.process(&output)
-            .map_err(|e| format!("распознаватель: {e}"))?;
-        decoded
-            .pop()
-            .ok_or_else(|| "распознаватель: пустой результат".to_string())
+        self.rec_post.process(&output)
+            .map_err(|e| format!("распознаватель: {e}"))
     }
 }
 
@@ -521,6 +536,45 @@ mod tests {
         std::fs::remove_dir_all(std::env::temp_dir().join("neurogruzchik maps")).ok();
 
         assert!(own_lib_dir_from_maps("7f00-7f01 r--p 00000000 fd:01 123 \n").is_none());
+    }
+
+    /// A26: пакетный прогон против поштучного. Замер показал, что пачка **не**
+    /// выигрывает (§0.13), поэтому продукт распознаёт по кропу, а тест держит
+    /// числа перед глазами и требует совпадения текстов.
+    #[test]
+    fn recognition_batch_matches_single() {
+        if !ort_available() {
+            return;
+        }
+        use std::time::Instant;
+        let ort = OcrOrt::build(1).expect("ORT");
+        let img = label_image().to_rgb8();
+        let crops: Vec<image::RgbImage> = (0..16)
+            .map(|i| {
+                let x = 40 + (i % 4) * 200;
+                let y = 20 + (i / 4) * 70;
+                image::imageops::crop_imm(&img, x, y, 160, 40).to_image()
+            })
+            .collect();
+        let _ = ort.recognize_many(&crops).expect("прогрев");
+        let t0 = Instant::now();
+        let single: Vec<_> = crops
+            .iter()
+            .map(|c| ort.recognize(c).expect("поштучно"))
+            .collect();
+        let one_by_one = t0.elapsed().as_secs_f64() * 1000.0;
+        let t0 = Instant::now();
+        let batched = ort.recognize_many(&crops).expect("пачкой");
+        let together = t0.elapsed().as_secs_f64() * 1000.0;
+        eprintln!(
+            "распознавание 16 кропов: поштучно {one_by_one:.1} мс, пачкой {together:.1} мс (x{:.1})",
+            one_by_one / together.max(0.01)
+        );
+        assert_eq!(single.len(), batched.len(), "разное число результатов");
+        for (a, b) in single.iter().zip(batched.iter()) {
+            assert_eq!(a.text, b.text, "батч изменил текст");
+        }
+        assert_eq!(single.len(), 16, "распознано не всё");
     }
 
     /// A26: сколько стоит один кроп при поштучном распознавании (накладные расходы

@@ -238,7 +238,7 @@ Workflow `.github/workflows/android-app.yml` запускается на push в
 3. подготовка постоянного ключа подписи из секретов;
 4. `cargo test --release` в `core` (66 юнит-тестов + 1 интеграционный тест
    `core/tests/app_integration.rs`, повторяющий сценарий «как в приложении»)
-   и `cargo test` в `app` (43 теста: повороты и замеры кадра, геометрия и наклон OCR,
+   и `cargo test` в `app` (45 тестов: повороты и замеры кадра, геометрия и наклон OCR,
    хранилище и сохранение, подтверждения, drag, карта);
 5. проверка связности: `app/Cargo.toml` зависит от `neurocore`, `app/src/lib.rs`
    использует `neurocore::*`, `slint::include_modules!`, `android_main`, без
