@@ -280,13 +280,21 @@ fn environment() -> Result<&'static ort::environment::Environment, String> {
     let builder = match candidates.iter().find(|p| p.is_file()) {
         Some(path) => ort::init_from(path)
             .map_err(|e| format!("ONNX Runtime: {} ({e})", path.display()))?,
+        // Последняя попытка — системный поиск самого ORT (dlopen по имени): покрывает
+        // случаи, когда библиотека уже загружена процессом или лежит в каталоге из
+        // LD_LIBRARY_PATH. `ort::init()` возвращает билдер без Result и паникует при
+        // неудаче, поэтому панику ловим здесь и превращаем в сообщение с путями.
         None => {
-            // Перечня путей в сообщении не хватало: по нему не понять, куда смотреть.
             let tried: Vec<String> = candidates.iter().map(|p| p.display().to_string()).collect();
-            return Err(format!(
-                "нет библиотеки ONNX Runtime; проверены пути: {}",
-                tried.join(", ")
-            ));
+            let list = tried.join(", ");
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ort::init())) {
+                Ok(builder) => builder,
+                Err(_) => {
+                    return Err(format!(
+                        "нет библиотеки ONNX Runtime; проверены пути: {list}; системный поиск не нашёл"
+                    ))
+                }
+            }
         }
     };
     let env = builder.with_name(name).build()

@@ -11,14 +11,18 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 TAG=""; SHA=""; REPORT=""; PROMPT=""; RETRY_MIN=10; MAX_HOURS=6; NO_QA=0
+need_value() {
+  [ $# -ge 2 ] && [ -n "${2:-}" ] || { echo "нужно значение для ${1:-аргумента}" >&2; exit 2; }
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
-    --tag) TAG="${2:-}"; shift 2 ;;
-    --sha) SHA="${2:-}"; shift 2 ;;
-    --report) REPORT="${2:-}"; shift 2 ;;
-    --prompt) PROMPT="${2:-}"; shift 2 ;;
-    --retry-min) RETRY_MIN="${2:-10}"; shift 2 ;;
-    --max-hours) MAX_HOURS="${2:-6}"; shift 2 ;;
+    --tag) need_value "$@"; TAG="${2:-}"; shift 2 ;;
+    --sha) need_value "$@"; SHA="${2:-}"; shift 2 ;;
+    --report) need_value "$@"; REPORT="${2:-}"; shift 2 ;;
+    --prompt) need_value "$@"; PROMPT="${2:-}"; shift 2 ;;
+    --retry-min) need_value "$@"; RETRY_MIN="${2:-10}"; shift 2 ;;
+    --max-hours) need_value "$@"; MAX_HOURS="${2:-6}"; shift 2 ;;
     --no-qa) NO_QA=1; shift ;;
     *) echo "неизвестный аргумент: $1" >&2; exit 2 ;;
   esac

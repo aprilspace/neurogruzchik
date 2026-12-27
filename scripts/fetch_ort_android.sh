@@ -49,24 +49,25 @@ fetch() {
     return 1
   fi
   mkdir -p "$(dirname "$dest")"
-  if ! python3 - "$archive" "$member" "$dest" <<'PY'
-import shutil, sys, zipfile
-archive, member, dest = sys.argv[1:4]
-with zipfile.ZipFile(archive) as z, z.open(member) as src, open(dest, "wb") as out:
-    shutil.copyfileobj(src, out)
-PY
+  # Распаковываем во временный файл рядом с целью и переносим только после сверки
+  # SHA-256: иначе при несовпадении в месте назначения остаётся испорченная библиотека.
+  local partial="$dest.part"
+  if ! python3 scripts/unzip_member.py "$archive" "$member" "$partial"
   then
     echo "в артефакте нет $member" >&2
+    rm -f "$partial"
     rm -rf "$tmp"
     return 1
   fi
   rm -rf "$tmp"
   local got
-  got=$(sha256sum "$dest" | cut -d' ' -f1)
+  got=$(sha256sum "$partial" | cut -d' ' -f1)
   if [ -n "$sha" ] && [ "$got" != "$sha" ]; then
-    echo "хеш не совпал: $got, ожидался $sha" >&2
+    echo "хеш не совпал: $got, ожидался $sha; файл не установлен" >&2
+    rm -f "$partial"
     return 1
   fi
+  mv -f "$partial" "$dest"
   echo "готово: $dest ($(stat -c%s "$dest") байт, sha256 $got)"
 }
 

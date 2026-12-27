@@ -18,6 +18,12 @@ struct TableCache {
     json: Vec<String>,
 }
 
+/// Есть ли в таблице строки (запрос по первичному ключу, без чтения данных).
+fn table_has_rows(tx: &rusqlite::Transaction<'_>, table: &str) -> rusqlite::Result<bool> {
+    let n: i64 = tx.query_row(&format!("SELECT COUNT(*) FROM (SELECT 1 FROM {} LIMIT 1)", table), [], |r| r.get(0))?;
+    Ok(n > 0)
+}
+
 /// Хеши содержимого строк. `state` — один и тот же на всё время жизни хранилища:
 /// у `RandomState` случайный ключ на каждый экземпляр, и новый ключ на каждое
 /// сохранение делал бы «изменёнными» все строки сразу.
@@ -140,22 +146,45 @@ impl Storage {
         Ok(())
     }
 
-    fn load_all<T: serde::de::DeserializeOwned>(&self, table: &str) -> Vec<T> {
-        let sql = format!("SELECT data FROM {} ORDER BY id", table);
+    /// Читает таблицу и заодно отдаёт rowid каждой строки: по ним кеш
+    /// (`TableCache`) восстанавливается сразу после открытия БД.
+    fn load_all<T: serde::de::DeserializeOwned>(&self, table: &str) -> (Vec<i64>, Vec<T>) {
+        let sql = format!("SELECT rowid, data FROM {} ORDER BY id", table);
         let mut stmt = match self.conn.prepare(&sql) {
             Ok(s) => s,
-            Err(_) => return Vec::new(),
+            Err(_) => return (Vec::new(), Vec::new()),
         };
-        let rows = stmt.query_map([], |r| r.get::<_, String>(0));
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)));
+        let mut rowids = Vec::new();
         let mut out = Vec::new();
         if let Ok(iter) = rows {
             for r in iter.flatten() {
-                if let Ok(v) = serde_json::from_str::<T>(&r) {
+                if let Ok(v) = serde_json::from_str::<T>(&r.1) {
+                    rowids.push(r.0);
                     out.push(v);
                 }
             }
         }
-        out
+        (rowids, out)
+    }
+
+    /// Восстанавливает кеш таблицы по загруженным строкам. Без этого после
+    /// переоткрытия БД кеш пуст, «дописать хвост» срабатывает вакуумно и таблица
+    /// дублируется на первом же сохранении (QA раунд 2, Critical №1).
+    fn cache_of<T: serde::ser::Serialize + RowKey + std::hash::Hash>(
+        rowids: Vec<i64>,
+        items: &[T],
+        hash_state: &std::collections::hash_map::RandomState,
+    ) -> TableCache {
+        TableCache {
+            rowids,
+            ids: items.iter().map(|it| it.key().to_string()).collect(),
+            hashes: content_hashes(items, hash_state),
+            json: items
+                .iter()
+                .map(|it| serde_json::to_string(it).unwrap_or_default())
+                .collect(),
+        }
     }
 
     /// Пишет таблицу внутри уже открытой транзакции: изменённые строки — UPDATE по rowid,
@@ -171,9 +200,12 @@ impl Storage {
         let ids: Vec<&str> = items.iter().map(|it| it.key()).collect();
         let hashes = content_hashes(items, hash_state);
         // Хвост дописался (история, новые ролики) — старые строки не трогаем.
+        // Пустой кеш при непустой таблице — не «всё дописано», а потерянное состояние
+        // кеша: тогда только полная перезапись, иначе строки задвоятся.
+        let cache_lost = cache.ids.is_empty() && table_has_rows(tx, table)?;
         let same_prefix = ids.len() >= cache.ids.len()
             && cache.ids.iter().zip(&ids).all(|(a, b)| a == *b);
-        let appended = same_prefix;
+        let appended = same_prefix && !cache_lost;
         if !appended && (cache.ids.len() != ids.len() || !same_prefix || cache.rowids.len() != ids.len()) {
             tx.execute(&format!("DELETE FROM {}", table), [])?;
             let mut stmt = tx.prepare(&format!("INSERT INTO {}(data) VALUES(?1)", table))?;
@@ -254,9 +286,12 @@ impl Storage {
                 schema_changed = true;
             }
         }
-        let mut rolls: Vec<Roll> = self.load_all("rolls");
-        let tasks: Vec<Task> = self.load_all("tasks");
-        let history: Vec<HistoryEntry> = self.load_all("history");
+        let (roll_rowids, mut rolls): (Vec<i64>, Vec<Roll>) = self.load_all("rolls");
+        let (task_rowids, tasks): (Vec<i64>, Vec<Task>) = self.load_all("tasks");
+        let (history_rowids, history): (Vec<i64>, Vec<HistoryEntry>) = self.load_all("history");
+        self.rolls_cache = Self::cache_of(roll_rowids, &rolls, &self.hash_state);
+        self.tasks_cache = Self::cache_of(task_rowids, &tasks, &self.hash_state);
+        self.history_cache = Self::cache_of(history_rowids, &history, &self.hash_state);
         let next_roll = self
             .get_meta("next_roll")
             .and_then(|s| s.parse().ok())
@@ -461,6 +496,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Приложение всегда работает так: `open` → `load_board` → действие → `save_board`.
+    /// Повторное открытие не должно ни дублировать строки, ни переписывать их.
+    #[test]
+    fn reopen_then_save_does_not_duplicate_rows() {
+        let dir = std::env::temp_dir().join(format!("ng-reopen-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("reopen.db");
+        let _ = std::fs::remove_file(&path);
+
+        let mut b = sample_board();
+        {
+            let mut st = Storage::open(&path).unwrap();
+            st.set_meta("seeded", "1").unwrap();
+            st.save_board(&b).unwrap();
+            assert_eq!(st.rows_written(), 3, "первое сохранение пишет ровно 3 ролика");
+        }
+        let count = |p: &std::path::Path| -> i64 {
+            let c = rusqlite::Connection::open(p).unwrap();
+            c.query_row("SELECT COUNT(*) FROM rolls", [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(count(&path), 3, "в базе три ролика");
+
+        for pass in 1..=3 {
+            let mut st = Storage::open(&path).unwrap();
+            let loaded = st.load_board();
+            assert_eq!(loaded.rolls.len(), 3, "проход {pass}: загружено 3 ролика");
+            b = loaded;
+            b.rolls[1].name = format!("Переименован {pass}");
+            let before = st.rows_written();
+            st.save_board(&b).unwrap();
+            assert_eq!(st.rows_written(), before + 1, "проход {pass}: записана одна строка");
+            assert_eq!(count(&path), 3, "проход {pass}: строки задублировались");
+        }
+        let mut st = Storage::open(&path).unwrap();
+        let loaded = st.load_board();
+        assert_eq!(loaded.rolls[1].name, "Переименован 3");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Пустой кеш при непустой таблице не должен приводить к дописыванию поверх.
+    #[test]
+    fn lost_cache_does_not_duplicate_rows() {
+        let dir = std::env::temp_dir().join(format!("ng-lost-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("lost.db");
+        let _ = std::fs::remove_file(&path);
+        let b = sample_board();
+        {
+            let mut st = Storage::open(&path).unwrap();
+            st.set_meta("seeded", "1").unwrap();
+            st.save_board(&b).unwrap();
+        }
+        // Имитация потерянного кеша: сохраняем из свежего Storage без load_board.
+        {
+            let mut st = Storage::open(&path).unwrap();
+            st.save_board(&b).unwrap();
+        }
+        let c = rusqlite::Connection::open(&path).unwrap();
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM rolls", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 3, "строки задвоились при пустом кеше");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn untouched_legacy_schema_is_replaced() {
         let mut st = Storage::open_in_memory().unwrap();
@@ -566,10 +664,22 @@ mod bench_persist {
             let ms = t0.elapsed().as_secs_f64() * 1000.0;
             best = best.min(ms);
         }
+        // Полная запись с нуля: пустая база и пустой кеш — 10 000 строк за один вызов.
+        let fresh_path = dir.join("fresh.db");
+        let _ = std::fs::remove_file(&fresh_path);
+        let mut fresh = Storage::open(&fresh_path).unwrap();
+        fresh.set_meta("seeded", "1").unwrap();
+        let t0 = Instant::now();
+        fresh.save_board(&b).unwrap();
+        let full_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        eprintln!(
+            "полная запись с нуля (10 000 строк): {full_ms:.1} мс, записано строк {}",
+            fresh.rows_written()
+        );
         let roll_json: usize = b.rolls.iter().map(|r| serde_json::to_string(r).unwrap().len()).sum();
         let hist_json: usize = b.history.iter().map(|h| serde_json::to_string(h).unwrap().len()).sum();
         eprintln!(
-            "save_board 5000 роликов + 5000 истории: {best:.1} мс; JSON роликов {} КБ, истории {} КБ, территория {} КБ; файл БД {} КБ",
+            "save_board без изменений (5000+5000 уже в базе): {best:.1} мс; JSON роликов {} КБ, истории {} КБ, территория {} КБ; файл БД {} КБ",
             roll_json / 1024,
             hist_json / 1024,
             terr.len() / 1024,
