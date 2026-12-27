@@ -34,8 +34,10 @@ log() { echo "[$(date +%H:%M:%S)] $*"; }
 verdict() {
   [ -s "$REPORT" ] || return 1
   head -2 "$REPORT" | grep -q "reviewed_sha: $SHA" || return 1
-  head -2 "$REPORT" | grep -qE "verdict:\s*READY" || return 1
-  head -2 "$REPORT" | grep -qi "NOT READY" && return 1
+  # NOT READY отвергается до проверки READY: «verdict: NOT READY» не должно совпасть
+  # с шаблоном READY ни при каком порядке проверок.
+  if head -2 "$REPORT" | grep -qi "NOT READY"; then return 1; fi
+  head -2 "$REPORT" | grep -qE "verdict:[[:space:]]*READY[[:space:]]*$" || return 1
   return 0
 }
 
