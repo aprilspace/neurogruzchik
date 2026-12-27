@@ -599,7 +599,6 @@ mod tests {
 #[cfg(test)]
 mod bench_persist {
     use super::*;
-    use crate::model::*;
     use crate::territory::seed_territory;
     use std::time::Instant;
 
