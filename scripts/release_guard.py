@@ -40,12 +40,28 @@ def first_lines(text: str, count: int = 25) -> list:
     return [line.strip() for line in text.splitlines()[:count]]
 
 
-def verdict(text: str) -> str:
-    """READY / NOT READY / пусто — по шапке отчёта (первые 20 непустых строк).
+# Явное поле вердикта: строка вида `verdict: READY` / `verdict: NOT READY`.
+VERDICT_FIELD_RE = re.compile(r'^\s*verdict\s*:\s*(?P<v>.+?)\s*$', re.IGNORECASE)
 
-    «NOT READY» важнее: если отчёт где-то в шапке говорит NOT READY, он не READY.
+
+def verdict(text: str) -> str:
+    """READY / NOT READY / пусто — по явному полю `verdict:`.
+
+    Опираться на «первые N строк» нельзя: отчёт в шапке законно упоминает прошлые
+    раунды («раунд 4, NOT READY»), и поиск по подстроке переворачивал вердикт
+    проверенного отчёта (v0.7.2, раунд 5). Поле `verdict:` однозначно; запасной
+    вариант — первые пять непустых строк, если поля нет.
     """
-    head = [line for line in first_lines(text, 40) if line][:20]
+    for line in first_lines(text, 40):
+        m = VERDICT_FIELD_RE.match(line)
+        if m:
+            value = m.group('v')
+            if NOT_READY_RE.search(value):
+                return 'NOT READY'
+            if READY_RE.search(value):
+                return 'READY'
+            return ''
+    head = [line for line in first_lines(text, 10) if line][:5]
     for line in head:
         if NOT_READY_RE.search(line):
             return 'NOT READY'
