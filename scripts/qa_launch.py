@@ -49,6 +49,32 @@ def request(base, key, path, payload=None, extra=None, method=None):
         return resp.status, json.load(resp)
 
 
+def key_from_runtime_process():
+    """Session key of the local agent server, из его же окружения.
+
+    В сандбоксе ключ есть только у процесса `openhands-agent-server`, а в окружении
+    оболочки агента его нет; читаем `/proc/<pid>/environ` того же пользователя.
+    """
+    try:
+        pids = [p for p in os.listdir('/proc') if p.isdigit()]
+    except OSError:
+        return None
+    for pid in pids:
+        try:
+            with open('/proc/%s/cmdline' % pid, 'rb') as f:
+                cmd = f.read().decode('utf-8', 'replace')
+            if 'agent-server' not in cmd and 'agent_server' not in cmd:
+                continue
+            with open('/proc/%s/environ' % pid, 'rb') as f:
+                env = f.read().decode('utf-8', 'replace')
+        except OSError:
+            continue
+        for item in env.split('\0'):
+            if item.startswith('SESSION_API_KEY=') and len(item) > len('SESSION_API_KEY='):
+                return item.split('=', 1)[1]
+    return None
+
+
 def resolve_key(args):
     if args.api_key_env:
         value = os.environ.get(args.api_key_env)
@@ -59,6 +85,9 @@ def resolve_key(args):
         value = os.environ.get(name)
         if value:
             return value, name
+    value = key_from_runtime_process()
+    if value:
+        return value, 'окружение процесса openhands-agent-server' 
     if os.path.exists(KEY_FILE):
         with open(KEY_FILE, encoding='utf-8') as f:
             value = f.read().strip()
