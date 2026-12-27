@@ -10,7 +10,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
-TAG=""; SHA=""; REPORT=""; PROMPT=""; RETRY_MIN=10; MAX_HOURS=6
+TAG=""; SHA=""; REPORT=""; PROMPT=""; RETRY_MIN=10; MAX_HOURS=6; NO_QA=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --tag) TAG="$2"; shift 2 ;;
@@ -19,6 +19,7 @@ while [ $# -gt 0 ]; do
     --prompt) PROMPT="$2"; shift 2 ;;
     --retry-min) RETRY_MIN="$2"; shift 2 ;;
     --max-hours) MAX_HOURS="$2"; shift 2 ;;
+    --no-qa) NO_QA=1; shift ;;
     *) echo "неизвестный аргумент: $1" >&2; exit 2 ;;
   esac
 done
@@ -42,6 +43,10 @@ while :; do
   fi
   [ "$(date +%s)" -ge "$deadline" ] && { log "истекло время ожидания QA"; exit 3; }
   log "QA ещё не READY, пробую облачную сессию (${RETRY_MIN} мин до следующей попытки)"
+  if [ "$NO_QA" -eq 1 ]; then
+    sleep $(( RETRY_MIN * 60 ))
+    continue
+  fi
   if [ -n "$PROMPT" ]; then
     python3 scripts/qa_cloud.py --sha "$SHA" --title "QA $TAG" \
       --prompt-file "$PROMPT" --out "$REPORT" --timeout 3000 >> /tmp/release_qa.log 2>&1 &
