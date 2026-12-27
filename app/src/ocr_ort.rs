@@ -129,22 +129,22 @@ impl OcrOrt {
         self.recognize_crops(image, polygons, 0.0)
     }
 
-    /// Распознавание с выпрямлением: каждый кроп поворачивается на `-skew_deg`
-    /// вокруг своего центра вместо поворота всего кадра (docs/CONTEXT.md §0.11).
+    /// Распознавание с выпрямлением: кропы слов поворачиваются на `-skew_deg`
+    /// вокруг своих центров вместо поворота всего кадра (docs/CONTEXT.md §0.11).
     pub fn recognize_polygons_deskewed(
         &self,
         image: &DynamicImage,
         polygons: Vec<Polygon<f64>>,
         skew_deg: f64,
     ) -> Result<Vec<OcrResult>, String> {
-        self.recognize_crops(image, polygons, -skew_deg)
+        self.recognize_crops(image, polygons, skew_deg)
     }
 
     fn recognize_crops(
         &self,
         image: &DynamicImage,
         polygons: Vec<Polygon<f64>>,
-        rotate_deg: f64,
+        skew_deg: f64,
     ) -> Result<Vec<OcrResult>, String> {
         // Кадр почти всегда уже RGB: копия 2,7 МБ на каждый вызов (2-3 мс) не нужна.
         let owned;
@@ -159,15 +159,7 @@ impl OcrOrt {
         polygons
             .into_iter()
             .map(|polygon| {
-                let crop = crop_polygon(rgb, &polygon, dims);
-                let crop = if rotate_deg == 0.0 {
-                    crop
-                } else {
-                    match crate::ocr::rotate_arbitrary(&DynamicImage::ImageRgb8(crop), rotate_deg) {
-                        DynamicImage::ImageRgb8(rotated) => rotated,
-                        other => other.to_rgb8(),
-                    }
-                };
+                let crop = deskew_crop(crop_polygon(rgb, &polygon, dims), skew_deg);
                 let sequence = self.recognize(&crop)?;
                 Ok(OcrResult {
                     text: sequence.text,
@@ -379,6 +371,19 @@ fn own_lib_dir_from_maps(maps: &str) -> Option<std::path::PathBuf> {
     None
 }
 
+/// Выпрямление кропа слова: наклон кадра `skew_deg` снимается поворотом на `-skew_deg`.
+/// Знак задан здесь один раз — тест `deskew_crop_straightens_rows` вызывает именно
+/// эту функцию, поэтому перепутанный знак в проде его роняет (QA раунд 6, Major №1).
+fn deskew_crop(crop: RgbImage, skew_deg: f64) -> RgbImage {
+    if skew_deg == 0.0 {
+        return crop;
+    }
+    match crate::ocr::rotate_arbitrary(&DynamicImage::ImageRgb8(crop), -skew_deg) {
+        DynamicImage::ImageRgb8(rotated) => rotated,
+        other => other.to_rgb8(),
+    }
+}
+
 fn crop_polygon(rgb: &RgbImage, polygon: &Polygon<f64>, dims: (u32, u32)) -> RgbImage {
     if let Some(crop) = min_area_quad(polygon).and_then(|quad| crop_quad(rgb, &quad)) {
         return crop;
@@ -405,6 +410,49 @@ fn polygon_bounds(polygon: &Polygon<f64>, dims: (u32, u32)) -> (u32, u32, u32, u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// QA раунд 6, Major №1: знак выпрямления должен проверяться на прод-функции,
+    /// а не на копии формулы в тесте. Наклон меряем по вторым моментам тёмных
+    /// пикселей: у наклонённой метки |угол| > 4°, после выпрямления — вдвое меньше.
+    #[test]
+    fn deskew_crop_straightens_rows() {
+        use image::{Rgb, RgbImage};
+        let mut rgb = RgbImage::from_pixel(400, 240, Rgb([255, 255, 255]));
+        for y in 100..130 {
+            for x in 100..320 {
+                rgb.put_pixel(x, y, Rgb([20, 20, 20]));
+            }
+        }
+        let skew = 8.0f64;
+        let tilted = crate::ocr::rotate_arbitrary(&DynamicImage::ImageRgb8(rgb), skew);
+        let src = tilted.as_rgb8().unwrap();
+        let crop = image::imageops::crop_imm(src, 70, 60, 280, 140).to_image();
+        let tilt_deg = |im: &RgbImage| {
+            let (mut n, mut sx, mut sy, mut sxx, mut syy, mut sxy) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+            for (x, y, p) in im.enumerate_pixels() {
+                if p.0[0] < 128 {
+                    let (xf, yf) = (x as f64, y as f64);
+                    n += 1.0;
+                    sx += xf;
+                    sy += yf;
+                    sxx += xf * xf;
+                    syy += yf * yf;
+                    sxy += xf * yf;
+                }
+            }
+            assert!(n > 100.0, "метка не попала в кроп");
+            let (mx, my) = (sx / n, sy / n);
+            let (cxx, cyy, cxy) = (sxx / n - mx * mx, syy / n - my * my, sxy / n - mx * my);
+            0.5 * (2.0 * cxy).atan2(cxx - cyy).to_degrees()
+        };
+        let before = tilt_deg(&crop);
+        let after = tilt_deg(&deskew_crop(crop, skew));
+        assert!(before.abs() > 4.0, "исходный наклон не измерен: {before:.1}°");
+        assert!(
+            after.abs() < before.abs() / 2.0,
+            "deskew_crop не выпрямил: {before:.1}° -> {after:.1}°"
+        );
+    }
     use image::{ImageBuffer, Rgb};
     use pure_onnx_ocr::{DetLimitType, OcrEngineBuilder};
 

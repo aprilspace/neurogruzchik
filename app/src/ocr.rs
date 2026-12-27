@@ -1159,51 +1159,6 @@ mod tests {
         assert!(best < limit, "оценка наклона {best:.2} мс при пределе {limit} мс");
     }
 
-    /// A5.1: выпрямление кропа должно возвращать строки в горизонталь. Наклон
-    /// измеряем по вторым моментам тёмных пикселей: у повёрнутой метки ковариация
-    /// xy заметна, у выпрямленной — около нуля. Если знак поворота перепутан,
-    /// наклон удвоится, и угол вырастет, а не упадёт.
-    #[test]
-    fn deskewed_crop_straightens_rows() {
-        use image::{Rgb, RgbImage};
-        let mut rgb = RgbImage::from_pixel(400, 240, Rgb([255, 255, 255]));
-        for y in 100..130 {
-            for x in 100..320 {
-                rgb.put_pixel(x, y, Rgb([20, 20, 20]));
-            }
-        }
-        let angle = 8.0f64;
-        let tilted = rotate_arbitrary(&DynamicImage::ImageRgb8(rgb), angle);
-        let src = tilted.as_rgb8().unwrap();
-        let crop = image::imageops::crop_imm(src, 70, 60, 280, 140).to_image();
-        let tilt_deg = |im: &RgbImage| {
-            let (mut n, mut sx, mut sy, mut sxx, mut syy, mut sxy) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-            for (x, y, p) in im.enumerate_pixels() {
-                if p.0[0] < 128 {
-                    let (xf, yf) = (x as f64, y as f64);
-                    n += 1.0;
-                    sx += xf;
-                    sy += yf;
-                    sxx += xf * xf;
-                    syy += yf * yf;
-                    sxy += xf * yf;
-                }
-            }
-            assert!(n > 100.0, "метка не попала в кроп");
-            let (mx, my) = (sx / n, sy / n);
-            let (cxx, cyy, cxy) = (sxx / n - mx * mx, syy / n - my * my, sxy / n - mx * my);
-            0.5 * (2.0 * cxy).atan2(cxx - cyy).to_degrees()
-        };
-        let before = tilt_deg(&crop);
-        let straight = rotate_arbitrary(&DynamicImage::ImageRgb8(crop), -angle);
-        let after = tilt_deg(straight.as_rgb8().unwrap());
-        assert!(before.abs() > 4.0, "исходный наклон не измерен: {before:.1}°");
-        assert!(
-            after.abs() < before.abs() / 2.0,
-            "выпрямление не уменьшило наклон: {before:.1}° -> {after:.1}°"
-        );
-    }
-
     /// A5.1: выпрямление кропов слов должно быть дешевле поворота кадра.
     #[test]
     fn deskew_pass_avoids_frame_rotation() {
