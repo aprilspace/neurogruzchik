@@ -180,6 +180,9 @@ pub fn preferred_rotation() -> u32 {
 /// Порядок проверки ориентаций: рабочий поворот, затем подсказанная ось строк,
 /// затем остальной круг. Полный круг остаётся — иначе текст под углом 90/180/270°
 /// не прочитается, подсказка только сокращает число прогонов модели.
+/// Порядок попыток: при подсказке оси весь подсказанный класс идёт первым (рабочий
+/// поворот из кеша и его разворот на 180°), затем остальные два — полный круг
+/// сохраняется всегда, поэтому подсказка может только сэкономить прогон.
 fn ordered_rotations(cached: u32, horizontal: Option<bool>) -> [u32; 4] {
     let order = rotation_order(cached);
     let Some(horizontal) = horizontal else {
@@ -217,7 +220,15 @@ fn rows_are_horizontal(img: &DynamicImage) -> Option<bool> {
     // ресайз кадра 1280x720 стоил бы миллионы операций на каждый кадр.
     let step = (w0.max(h0) as f32 / SIDE as f32).ceil().max(1.0) as u32;
     let (w, h) = (w0.div_ceil(step) as usize, h0.div_ceil(step) as usize);
-    let rgb = img.to_rgb8();
+    // Копия кадра (2,7 МБ на 1280x720) не нужна: кадр обычно уже RGB.
+    let owned;
+    let rgb = match img.as_rgb8() {
+        Some(r) => r,
+        None => {
+            owned = img.to_rgb8();
+            &owned
+        }
+    };
     let mut rows = vec![0f32; h];
     let mut cols = vec![0f32; w];
     let mut min = u8::MAX;
@@ -427,8 +438,11 @@ fn run_ocr(engine: &OcrOrt, img: &DynamicImage) -> Result<(LabelParse, f64), Str
     Ok((parse_label(&lines_of(&res)), angle))
 }
 
-/// Переносит рамки в систему координат повёрнутого кадра: тот же поворот
-/// вокруг центра и та же смена размера, что в `rotate_arbitrary`.
+/// Переносит рамки в систему координат повёрнутого кадра. `rotate_arbitrary`
+/// строит кадр обратным отображением, поэтому содержимое смещается на `M`, а точки
+/// рамок надо переносить на `M⁻¹`: `q = (dx·c − dy·s, dx·s + dy·c)`. Знак у `s`
+/// в первой координате — не украшение: с прямым `M` рамки уезжали на двойной угол
+/// (QA раунд 1 v0.7.1, Critical №1).
 fn shift_polygons(
     polys: &[Polygon<f64>],
     from: (u32, u32),
@@ -450,8 +464,8 @@ fn shift_polygons(
                     let dx = pt.x - cx;
                     let dy = pt.y - cy;
                     Coord {
-                        x: dx * c + dy * s + ncx,
-                        y: -dx * s + dy * c + ncy,
+                        x: dx * c - dy * s + ncx,
+                        y: dx * s + dy * c + ncy,
                     }
                 })
                 .collect();
@@ -1138,33 +1152,61 @@ mod tests {
 
     #[test]
     fn shift_polygons_follows_image_rotation() {
-        let base = DynamicImage::ImageRgb8(RgbImage::from_pixel(200, 120, image::Rgb([255, 255, 255])));
+        // Проверка по факту: где реально оказалась тёмная метка после
+        // rotate_arbitrary, там и должен быть перенесённый центр рамки.
+        let mut img = RgbImage::from_pixel(200, 120, image::Rgb([255, 255, 255]));
+        for y in 25..35 {
+            for x in 35..45 {
+                img.put_pixel(x, y, image::Rgb([0, 0, 0]));
+            }
+        }
+        let base = DynamicImage::ImageRgb8(img);
         let poly = Polygon::new(
             LineString::from(vec![
-                Coord { x: 40.0, y: 30.0 },
-                Coord { x: 160.0, y: 30.0 },
-                Coord { x: 160.0, y: 60.0 },
-                Coord { x: 40.0, y: 60.0 },
-                Coord { x: 40.0, y: 30.0 },
+                Coord { x: 35.0, y: 25.0 },
+                Coord { x: 45.0, y: 25.0 },
+                Coord { x: 45.0, y: 35.0 },
+                Coord { x: 35.0, y: 35.0 },
+                Coord { x: 35.0, y: 25.0 },
             ]),
             vec![],
         );
         // Ноль градусов и тот же размер — рамка не меняется.
         let same = shift_polygons(std::slice::from_ref(&poly), (200, 120), (200, 120), 0.0);
-        assert_eq!(same[0].exterior().0[0], Coord { x: 40.0, y: 30.0 });
+        assert_eq!(same[0].exterior().0[0], Coord { x: 35.0, y: 25.0 });
 
-        // Поворот на 30°: перенос точки совпадает с формулой rotate_arbitrary.
-        let deg = 30.0;
-        let straight = rotate_arbitrary(&base, deg);
-        let moved = shift_polygons(std::slice::from_ref(&poly), (200, 120), straight.dimensions(), deg);
-        let (cx, cy) = (100.0, 60.0);
-        let (ncx, ncy) = (straight.width() as f64 / 2.0, straight.height() as f64 / 2.0);
-        let (s, c) = (deg.to_radians().sin(), deg.to_radians().cos());
-        let (dx, dy) = (40.0 - cx, 30.0 - cy);
-        let expect = Coord { x: dx * c + dy * s + ncx, y: -dx * s + dy * c + ncy };
-        let got = moved[0].exterior().0[0];
-        assert!((got.x - expect.x).abs() < 1e-6 && (got.y - expect.y).abs() < 1e-6, "{got:?} != {expect:?}");
-        assert!(moved[0].exterior().0.len() == 5, "рамка остаётся замкнутой");
+        for deg in [10.0_f64, 30.0, -25.0] {
+            let turned = rotate_arbitrary(&base, deg);
+            let moved =
+                shift_polygons(std::slice::from_ref(&poly), (200, 120), turned.dimensions(), deg);
+            let ring = moved[0].exterior().0.clone();
+            let mut sx = 0.0;
+            let mut sy = 0.0;
+            for pt in &ring[..ring.len() - 1] {
+                sx += pt.x;
+                sy += pt.y;
+            }
+            let n = (ring.len() - 1) as f64;
+            let (box_cx, box_cy) = (sx / n, sy / n);
+
+            let rgb = turned.to_rgb8();
+            let (mut gx, mut gy, mut cnt) = (0.0, 0.0, 0.0);
+            for (x, y, p) in rgb.enumerate_pixels() {
+                if p[0] < 128 {
+                    gx += x as f64;
+                    gy += y as f64;
+                    cnt += 1.0;
+                }
+            }
+            assert!(cnt > 50.0, "метка потеряна при повороте на {deg}");
+            let (mark_cx, mark_cy) = (gx / cnt, gy / cnt);
+            let dist = ((box_cx - mark_cx).powi(2) + (box_cy - mark_cy).powi(2)).sqrt();
+            assert!(
+                dist < 5.0,
+                "рамка уехала: поворот {deg}, рамка ({box_cx:.1},{box_cy:.1}), метка ({mark_cx:.1},{mark_cy:.1}), расхождение {dist:.1} px"
+            );
+            assert!(ring.len() == 5, "рамка остаётся замкнутой");
+        }
     }
 
     /// Замер стоимости подготовки кадра: поворот с интерполяцией и оценка наклона

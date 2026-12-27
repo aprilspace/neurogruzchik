@@ -3418,7 +3418,7 @@ dependencies = [
 
 [[package]]
 name = "neurogruzchik"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "camera-rs",
  "geo-types",

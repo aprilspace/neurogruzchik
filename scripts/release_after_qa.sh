@@ -13,12 +13,12 @@ cd "$(dirname "$0")/.." || exit 1
 TAG=""; SHA=""; REPORT=""; PROMPT=""; RETRY_MIN=10; MAX_HOURS=6; NO_QA=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --tag) TAG="$2"; shift 2 ;;
-    --sha) SHA="$2"; shift 2 ;;
-    --report) REPORT="$2"; shift 2 ;;
-    --prompt) PROMPT="$2"; shift 2 ;;
-    --retry-min) RETRY_MIN="$2"; shift 2 ;;
-    --max-hours) MAX_HOURS="$2"; shift 2 ;;
+    --tag) TAG="${2:-}"; shift 2 ;;
+    --sha) SHA="${2:-}"; shift 2 ;;
+    --report) REPORT="${2:-}"; shift 2 ;;
+    --prompt) PROMPT="${2:-}"; shift 2 ;;
+    --retry-min) RETRY_MIN="${2:-10}"; shift 2 ;;
+    --max-hours) MAX_HOURS="${2:-6}"; shift 2 ;;
     --no-qa) NO_QA=1; shift ;;
     *) echo "неизвестный аргумент: $1" >&2; exit 2 ;;
   esac
@@ -65,11 +65,17 @@ git commit -q -m "docs(qa): отчёт независимого QA $TAG (READY, 
 Co-authored-by: openhands <openhands@all-hands.dev>" 2>/dev/null
 bash scripts/push_main.sh || { log "push не прошёл"; exit 5; }
 
-# Тег ставим на проверенный QA коммит и собираем релиз именно с него, а не с HEAD main.
-git tag -f "$TAG" "$SHA" >/dev/null 2>&1
+# Тег ставим на HEAD main — коммит с отчётом QA. CI-сторож ищет отчёт в дереве тега,
+# поэтому тег на проверенном SHA без отчёта гарантированно получал отказ. Продуктовый
+# код между $SHA и тегом проверяет release_guard.py (product_code_unchanged).
+if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+  log "тег $TAG уже существует — не двигаю (правило AGENTS.md), релиз не публикую"
+  exit 7
+fi
+git tag "$TAG" || { log "не удалось поставить тег $TAG"; exit 5; }
 git -c credential.helper= \
     -c credential.helper='!f() { echo "username=aprilspace"; echo "password=$OpenHandsCloudFreeDeepSeek"; }; f' \
-    push -f origin "$TAG" || { log "не удалось запушить тег $TAG"; exit 5; }
+    push origin "$TAG" || { log "не удалось запушить тег $TAG"; exit 5; }
 
 if command -v gh >/dev/null 2>&1; then
   gh workflow run android-app.yml --ref "$TAG" -f publish_release=true -f release_tag="$TAG" \

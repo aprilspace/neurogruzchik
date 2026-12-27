@@ -3,7 +3,7 @@
 //! Отличие от `pure-onnx-ocr` только в одном месте: сам прогон моделей.
 //! Препроцессинг, постобработка, кропы и CTC-декодер берутся из того же крейта,
 //! поэтому разбор полей не меняется по построению. Рантайм выбран по замеру:
-//! `docs/CONTEXT.md` §0.5 (детекция ×2,5–4,2, распознавание ×8,7–14,2 к tract).
+//! `docs/CONTEXT.md` §0.5 (детекция 85,6 → 27,5 мс, полный конвейер 29,2 → 14,3 мс).
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -274,11 +274,20 @@ fn environment() -> Result<&'static ort::environment::Environment, String> {
         return Ok(env);
     }
     let name = "neurogruzchik-ocr";
-    let builder = match library_candidates().into_iter().find(|p| p.exists()) {
-        Some(path) => ort::init_from(&path)
+    let candidates = library_candidates();
+    // `.is_file()`, а не `.exists()`: каталог с именем библиотеки не должен
+    // считаться найденной библиотекой.
+    let builder = match candidates.iter().find(|p| p.is_file()) {
+        Some(path) => ort::init_from(path)
             .map_err(|e| format!("ONNX Runtime: {} ({e})", path.display()))?,
-        // Переменная окружения ORT_DYLIB_PATH или системный путь поиска.
-        None => ort::init(),
+        None => {
+            // Перечня путей в сообщении не хватало: по нему не понять, куда смотреть.
+            let tried: Vec<String> = candidates.iter().map(|p| p.display().to_string()).collect();
+            return Err(format!(
+                "нет библиотеки ONNX Runtime; проверены пути: {}",
+                tried.join(", ")
+            ));
+        }
     };
     let env = builder.with_name(name).build()
         .map_err(|e| format!("ONNX Runtime: {e}"))?;
