@@ -386,16 +386,19 @@ fn own_lib_dir_from_maps(maps: &str) -> Option<std::path::PathBuf> {
     None
 }
 
+// Наклон последнего кропа: `thread_local`, чтобы параллельные тесты не перетирали
+// значение друг друга (Nit раунда 9). Вне тестов не существует.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static LAST_CROP_SKEW: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NAN) };
+}
+
 /// Выпрямление кропа слова: наклон кадра `skew_deg` снимается поворотом на `-skew_deg`.
 /// Знак задан здесь один раз — тест `deskew_crop_straightens_rows` вызывает именно
 /// эту функцию, поэтому перепутанный знак в проде его роняет (QA раунд 6, Major №1).
-#[cfg(test)]
-pub(crate) static LAST_CROP_SKEW: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(f64::NAN.to_bits());
-
 fn deskew_crop(crop: RgbImage, skew_deg: f64) -> RgbImage {
     #[cfg(test)]
-    LAST_CROP_SKEW.store(skew_deg.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    LAST_CROP_SKEW.with(|v| v.set(skew_deg));
     if skew_deg == 0.0 {
         return crop;
     }
@@ -610,7 +613,6 @@ mod tests {
         if !ort_available() {
             return;
         }
-        use std::sync::atomic::Ordering;
         let engine = OcrOrt::build(1).expect("ORT");
         let img = label_image();
         let poly = Polygon::new(
@@ -623,9 +625,9 @@ mod tests {
             ]),
             vec![],
         );
-        LAST_CROP_SKEW.store(f64::NAN.to_bits(), Ordering::Relaxed);
+        LAST_CROP_SKEW.with(|v| v.set(f64::NAN));
         let _ = engine.recognize_polygons_deskewed(&img, vec![poly], 8.0);
-        let got = f64::from_bits(LAST_CROP_SKEW.load(Ordering::Relaxed));
+        let got = LAST_CROP_SKEW.with(|v| v.get());
         assert!((got - 8.0).abs() < 1e-9, "наклон не дошёл до кропа: {got}");
     }
 
