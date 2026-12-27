@@ -326,42 +326,66 @@ pub fn baseline_angle(results: &[OcrResult]) -> f64 {
 
 /// Поворот на произвольный угол (билинейная интерполяция, фон — белый).
 pub fn rotate_arbitrary(img: &DynamicImage, deg: f64) -> DynamicImage {
-    let rgb = img.to_rgb8();
+    // Кадр чаще всего уже RGB: берём его по ссылке, копию делаем только при другой
+    // раскладке каналов (копия 1280x720 стоит ~3 мс — docs/CONTEXT.md §0.10).
+    let owned;
+    let rgb = match img.as_rgb8() {
+        Some(r) => r,
+        None => {
+            owned = img.to_rgb8();
+            &owned
+        }
+    };
     let (w, h) = rgb.dimensions();
     let (wf, hf) = (w as f32, h as f32);
     let ang = (deg as f32).to_radians();
     let (s, c) = (ang.sin(), ang.cos());
     let nw = ((wf * c.abs() + hf * s.abs()).ceil() as u32).max(1);
     let nh = ((wf * s.abs() + hf * c.abs()).ceil() as u32).max(1);
-    let mut out = RgbImage::new(nw, nh);
     let (cx, cy) = (wf / 2.0, hf / 2.0);
     let (ncx, ncy) = (nw as f32 / 2.0, nh as f32 / 2.0);
-    for y in 0..nh {
-        for x in 0..nw {
+    // Плоские буферы и f32: без проверок границ на каждый пиксель, как в
+    // get_pixel/put_pixel, и без f64 в горячем цикле (замер — docs/CONTEXT.md §0.10).
+    let src = rgb.as_raw();
+    let stride = w as usize * 3;
+    let dst_stride = nw as usize * 3;
+    let mut out = RgbImage::new(nw, nh);
+    let dst = out.as_mut();
+    for y in 0..nh as usize {
+        let dy = y as f32 - ncy;
+        let row = &mut dst[y * dst_stride..(y + 1) * dst_stride];
+        for x in 0..nw as usize {
             let dx = x as f32 - ncx;
-            let dy = y as f32 - ncy;
             let sx = dx * c + dy * s + cx;
             let sy = -dx * s + dy * c + cy;
-            let px = if sx < 0.0 || sy < 0.0 || sx >= wf - 1.0 || sy >= hf - 1.0 {
-                image::Rgb([255, 255, 255])
-            } else {
-                let (x0, y0) = (sx.floor() as u32, sy.floor() as u32);
-                let (fx, fy) = (sx - x0 as f32, sy - y0 as f32);
-                let p00 = rgb.get_pixel(x0, y0);
-                let p10 = rgb.get_pixel(x0 + 1, y0);
-                let p01 = rgb.get_pixel(x0, y0 + 1);
-                let p11 = rgb.get_pixel(x0 + 1, y0 + 1);
-                let mut o = [0u8; 3];
-                for i in 0..3 {
-                    let v = (p00[i] as f32) * (1.0 - fx) * (1.0 - fy)
-                        + (p10[i] as f32) * fx * (1.0 - fy)
-                        + (p01[i] as f32) * (1.0 - fx) * fy
-                        + (p11[i] as f32) * fx * fy;
-                    o[i] = v.clamp(0.0, 255.0) as u8;
-                }
-                image::Rgb(o)
-            };
-            out.put_pixel(x, y, px);
+            let o = x * 3;
+            if sx < 0.0 || sy < 0.0 || sx >= wf - 1.0 || sy >= hf - 1.0 {
+                row[o] = 255;
+                row[o + 1] = 255;
+                row[o + 2] = 255;
+                continue;
+            }
+            let x0 = sx as usize;
+            let y0 = sy as usize;
+            let fx = sx - x0 as f32;
+            let fy = sy - y0 as f32;
+            let i00 = y0 * stride + x0 * 3;
+            let i10 = i00 + 3;
+            let i01 = i00 + stride;
+            let i11 = i01 + 3;
+            // f32 быстрее целочисленной версии с u64-весами (замер: 17,5 против
+            // 20,1 мс на кадре 1280x720 — docs/CONTEXT.md §0.10).
+            let w00 = (1.0 - fx) * (1.0 - fy);
+            let w10 = fx * (1.0 - fy);
+            let w01 = (1.0 - fx) * fy;
+            let w11 = fx * fy;
+            for k in 0..3 {
+                let v = src[i00 + k] as f32 * w00
+                    + src[i10 + k] as f32 * w10
+                    + src[i01 + k] as f32 * w01
+                    + src[i11 + k] as f32 * w11;
+                row[o + k] = v.clamp(0.0, 255.0) as u8;
+            }
         }
     }
     DynamicImage::ImageRgb8(out)
@@ -487,7 +511,14 @@ fn estimate_skew_deg(img: &DynamicImage) -> Option<f64> {
     const WIDTH: u32 = 320;
     const BIN: f32 = 2.0;
     const MIN_DARK: usize = 64;
-    let rgb = img.to_rgb8();
+    let owned;
+    let rgb = match img.as_rgb8() {
+        Some(r) => r,
+        None => {
+            owned = img.to_rgb8();
+            &owned
+        }
+    };
     let (w0, h0) = rgb.dimensions();
     if w0 == 0 || h0 == 0 {
         return None;
@@ -498,9 +529,9 @@ fn estimate_skew_deg(img: &DynamicImage) -> Option<f64> {
         ((h0 as f32 * k).round() as u32).max(1),
     );
     let small = if (w, h) == (w0, h0) {
-        rgb
+        rgb.clone()
     } else {
-        image::imageops::resize(&rgb, w, h, image::imageops::FilterType::Triangle)
+        image::imageops::resize(rgb, w, h, image::imageops::FilterType::Triangle)
     };
     let luma: Vec<f32> = small
         .pixels()
@@ -1134,6 +1165,38 @@ mod tests {
         let got = moved[0].exterior().0[0];
         assert!((got.x - expect.x).abs() < 1e-6 && (got.y - expect.y).abs() < 1e-6, "{got:?} != {expect:?}");
         assert!(moved[0].exterior().0.len() == 5, "рамка остаётся замкнутой");
+    }
+
+    /// Замер стоимости подготовки кадра: поворот с интерполяцией и оценка наклона
+    /// на кадре 1280x720 — их платим на каждом выпрямлении (docs/CONTEXT.md §0.10).
+    #[test]
+    fn frame_ops_are_cheap() {
+        let mut img = RgbImage::new(1280, 720);
+        for (x, y, p) in img.enumerate_pixels_mut() {
+            let v = ((x / 8 + y / 6) % 2) as u8 * 200 + 30;
+            *p = image::Rgb([v, v, v]);
+        }
+        let base = DynamicImage::ImageRgb8(img);
+        let mut rot = f64::MAX;
+        let mut skew = f64::MAX;
+        for i in 0..4 {
+            let t0 = std::time::Instant::now();
+            let out = rotate_arbitrary(&base, 7.0);
+            let ms = t0.elapsed().as_secs_f64() * 1000.0;
+            assert!(out.width() > 1280);
+            if i > 0 {
+                rot = rot.min(ms);
+            }
+            let t0 = std::time::Instant::now();
+            let _ = estimate_skew_deg(&base);
+            let ms = t0.elapsed().as_secs_f64() * 1000.0;
+            if i > 0 {
+                skew = skew.min(ms);
+            }
+        }
+        eprintln!("кадр 1280x720: rotate_arbitrary {rot:.2} мс, estimate_skew_deg {skew:.2} мс");
+        let limit = if cfg!(debug_assertions) { 500.0 } else { 40.0 };
+        assert!(rot < limit, "rotate_arbitrary {rot:.2} мс");
     }
 
     #[test]
