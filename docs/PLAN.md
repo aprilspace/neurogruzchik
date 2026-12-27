@@ -21,14 +21,14 @@ Critical нет, Major — тест выпрямления проверял ко
 долгом с условием пересмотра (нужны реальные фото этикеток). Тесты приложения — 45,
 ядра — 66 + 1.
 
-**Блокер QA (27.12.2026, 06:5x UTC).** Независимый QA раунда 7 по `b6bdfe4` (объём:
-A5.1 + A5.2 + A26 + исправление Major раунда 6) **не запускается**: облачная сессия
+**Блокер QA (27.12.2026, 07:5x UTC).** Независимый QA раунда 7 по `6ff4030` (объём:
+A5.1 + A5.2 + A26 + A1 + исправление Major раунда 6) **не запускается**: облачная сессия
 `scripts/qa_cloud.py` отвечает `ERROR Usage limit reached. Request a quota increase` —
 исчерпан лимит LLM у аккаунта. Локальный путь `scripts/qa_launch.py` недоступен в этом
 сандбоксе («no Agent Server key»), локальные порты 8000/12000 закрыты. Промпт готов и
 лежит в `.agent_tmp/qa_prompt_r7.md`, отчёт должен лечь в `docs/qa/v0.7.3-qa-1.md`.
 Повтор: `echo "PAT: ${OpenHandsCloudFreeDeepSeek:+есть}"; python3 scripts/qa_cloud.py
---sha b6bdfe492c08ccfd1d29fc2ac0f41858e04f118e --title "QA v0.7.3 round 7"
+--sha 6ff40308ca980a914313f8ef203ce2b4b8795071 --title "QA v0.7.3 round 7"
 --prompt-file .agent_tmp/qa_prompt_r7.md --out docs/qa/v0.7.3-qa-1.md`. Пока лимит не
 восстановлен, вердикт по v0.7.3 не выдаётся и тег не ставится; разработка продолжается
 (правило «Developer не ждёт QA»).
