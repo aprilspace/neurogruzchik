@@ -278,6 +278,18 @@ APK 20 448 196 байт, SHA256 `e0e8355e…`). Дальше — **этап A: �
 CTC-декодер, словарь, `PaddleInferenceConfig` — там придётся заменить тензоры tract
 на `ndarray` (`preprocessing.rs:10`, `recognition.rs:19-20`).
 
+Сверка и проверка сборки (28.12.2026): тесты `ocr_port::crop::parity_with_crate`
+сравнивают наш `min_area_quad`/`crop_quad` с крейтом на четырёх полигонах —
+квады совпадают, кропы попиксельно; тестов приложения **55**, на хосте 0
+предупреждений. Сборка под Android проверена локально:
+`cargo check --target aarch64-linux-android --lib --release` → `check_exit=0`,
+`Finished release profile`, NDK 30.0.16248370,
+`CC_aarch64_linux_android = aarch64-linux-android26-clang`. Остались 2 штатных
+android-предупреждения (`run_from_image` не используется вне тестов и FFI-тип
+`AndroidApp`) — оба были и в v0.7.3, к переносу не относятся. Неиспользуемый
+`RecCropMode` из переноса удалён. Зависимость `imageproc` и её влияние на размер —
+`docs/CONTEXT.md` §0.15.
+
 **Шаг 2 (план целиком):** перенести символы в `app/src/ocr_port/` (свой код, MIT-совместимый),
 переключить импорты, оставить тест паритета на эталонных входах. Карта переноса по
 исходникам `pure-onnx-ocr 0.3.2` (файл:строка объявления, размер файла):

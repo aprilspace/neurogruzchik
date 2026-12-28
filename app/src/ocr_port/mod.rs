@@ -6,4 +6,4 @@
 
 pub mod crop;
 
-pub use crop::{crop_quad, min_area_quad, Quad, RecCropMode};
+pub use crop::{crop_quad, min_area_quad};
