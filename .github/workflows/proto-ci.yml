@@ -110,7 +110,14 @@ jobs:
           AAPT=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
           APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
           "$AAPT" dump badging dist/proto-arm64.apk | head -n 25
-          "$APKSIGNER" verify --verbose --print-certs dist/proto-arm64.apk | head -n 15
+          CERTS=$("$APKSIGNER" verify --verbose --print-certs dist/proto-arm64.apk)
+          echo "$CERTS" | head -n 15
+          echo "$CERTS" | grep -q "Verifies"
+          # Подпись — только CN=NeuroGruzchik Release, без исключений и для прототипа.
+          if ! echo "$CERTS" | grep -q "CN=NeuroGruzchik Release"; then
+            echo "::error::Прототип подписан не CN=NeuroGruzchik Release."
+            exit 1
+          fi
           unzip -l dist/proto-arm64.apk | grep -E 'lib/|\.dex' || true
           sha256sum dist/proto-arm64.apk | tee dist/SHA256SUMS.txt
           echo "size=$(stat -c %s dist/proto-arm64.apk)" >> "$GITHUB_OUTPUT"

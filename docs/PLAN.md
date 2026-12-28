@@ -1,9 +1,11 @@
 # План разработки
 
-Статус на 2026-12-27 (этапы A5.1/A5.2 + A1): **v0.7.3 готовится к публикации** —
-независимый QA раунд 10 дал READY по `3e6049…` (`docs/qa/v0.7.3-qa-4.md`), раунд 11
-подтвердил релизный код `3a35e2d` (версия 0.7.3, `docs/qa/v0.7.3-qa-5.md`) — открытых
-замечаний по продукту нет, релиз публикуется.
+Статус на 2026-12-28: **v0.7.3 опубликован** — обычный Release с ченжлогом, тег
+`v0.7.3` на `caed7c6`, прогон `52197485907`, APK подписан `CN=NeuroGruzchik Release`,
+QA `READY` в `docs/qa/v0.7.3-qa-10.md` по `b70cc21`. Следующий этап — **A0.4**: убрать
+`pure-onnx-ocr` (tract) из APK, первый шаг (инвентаризация API) выполнен, см. раздел
+«A0.4». Ветка `main` = `157e627` на момент записи.
+
 Раунд 6 независимого QA по `145a085` — **NOT READY** (`docs/qa/v0.7.2-final-qa-5.md`):
 Critical нет, Major — тест выпрямления проверял копию формулы, а не прод-функцию,
 поэтому перепутанный знак поворота кропа проходил мимо тестов. Закрыто: знак вынесен в
@@ -234,6 +236,28 @@ APK 20 448 196 байт, SHA256 `e0e8355e…`). Дальше — **этап A: �
 препроцессоры детектора и распознавателя, постпроцессор DB, кропер и CTC-декодер
 (лицензия MIT) в свой модуль, убрать зависимость, снять новую сборку и записать
 экономию APK в `docs/CONTEXT.md`.
+
+**Шаг 1 (сделан 28.12.2026): инвентаризация API.** Приложение использует 21 символ
+крейта — переносить нужно ровно их, остальное не нужно:
+- препроцессор детектора: `DetPreProcessor`, `DetPreProcessorConfig`, `DetLimitType`,
+  `PreprocessedDetInput`, `ColorOrder`;
+- постобработка детектора: `DetPostProcessor`, `DetPostProcessorConfig`,
+  `DetPolygonUnclipper`, `DetPolygonUnclipperConfig`, `min_area_quad`, `Polygon`;
+- кропер: `crop_quad`;
+- препроцессор распознавателя: `RecPreProcessor`, `RecPreProcessorConfig`,
+  `RecInferenceOutput`, `PaddleInferenceConfig`, `RecDictionary`;
+- постобработка распознавателя: `RecPostProcessor`, `RecPostProcessorConfig`,
+  `DecodedSequence`, `OcrResult`;
+- тестовое: `OcrEngine`, `OcrEngineBuilder` (нужны только для сверки движков
+  `engine_parity_with_tract` — эта сверка переезжает в отдельный dev-крейт или
+  удаляется вместе с tract).
+Точки входа в коде: `app/src/ocr_ort.rs` (18 символов), `app/src/ocr.rs` (`OcrResult`).
+Прямых обращений к `tract_onnx` в `app/` и `core/` нет — зависимость держится только
+через `pure-onnx-ocr`.
+**Шаг 2:** перенести символы в `app/src/ocr_port/` (свой код, MIT-совместимый),
+переключить импорты, оставить тест паритета на эталонных входах.
+**Шаг 3:** убрать `pure-onnx-ocr` и `tract-onnx` из `app/Cargo.toml`, собрать локально,
+записать размер `.so` до/после в `docs/CONTEXT.md`.
 
 ### A1–A32. Что ещё заменяем по скорости
 
