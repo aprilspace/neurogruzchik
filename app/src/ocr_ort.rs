@@ -13,8 +13,9 @@ use ndarray::{Array2, Array3, Axis};
 use geo_types::{Coord, LineString};
 use ort::session::Session;
 use ort::value::{TensorRef, Value};
+use crate::ocr_port::{crop_quad, min_area_quad};
 use pure_onnx_ocr::{
-    crop_quad, min_area_quad, ColorOrder, DetLimitType, DetPolygonUnclipper,
+    ColorOrder, DetLimitType, DetPolygonUnclipper,
     DetPolygonUnclipperConfig, DetPostProcessor, DetPostProcessorConfig, DetPreProcessor,
     DetPreProcessorConfig, OcrResult, PaddleInferenceConfig, RecDictionary, RecInferenceOutput,
     RecPostProcessor, RecPostProcessorConfig, RecPreProcessor, RecPreProcessorConfig,

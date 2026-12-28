@@ -6,6 +6,10 @@ cd "$(dirname "$0")/.." || exit 1
 
 if [ -z "${OpenHandsCloudFreeDeepSeek:-}" ]; then
   echo "ОТКАЗ: нет секрета OpenHandsCloudFreeDeepSeek — push невозможен."
+  echo "Причина обычно в том, что имя секрета не попало в текст команды: секрет"
+  echo "экспортируется только при упоминании имени (AGENTS.md §0.2, инцидент 26.12.2026)."
+  echo "Запускать так:"
+  echo '  echo "PAT: ${OpenHandsCloudFreeDeepSeek:+есть}"; bash scripts/push_main.sh'
   echo "Проверить все способы: scripts/check_access.sh (AGENTS.md §0.2)."
   exit 1
 fi

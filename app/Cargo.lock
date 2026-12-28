@@ -3424,6 +3424,7 @@ dependencies = [
  "geo-types",
  "i-slint-core",
  "image",
+ "imageproc",
  "jni 0.21.1",
  "ndarray",
  "neurocore",

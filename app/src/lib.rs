@@ -13,6 +13,7 @@ mod camera;
 mod image_ops;
 mod ocr;
 mod ocr_ort;
+mod ocr_port;
 mod photo;
 mod scanner;
 
