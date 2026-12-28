@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Ченжлог релиза: коммиты от предыдущего тега до указанного, сгруппированные по типу."""
+
+import argparse
+import subprocess
+import sys
+
+GROUPS = [
+    ("feat", "Новое"),
+    ("perf", "Скорость и память"),
+    ("fix", "Исправления"),
+    ("refactor", "Внутреннее устройство"),
+    ("docs", "Документация"),
+    ("test", "Тесты"),
+    ("ci", "Сборка и CI"),
+    ("revert", "Откаты"),
+    ("chore", "Прочее"),
+]
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True)
+
+
+def previous_tag(tag):
+    out = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", f"{tag}^")
+    if out.returncode != 0:
+        return ""
+    return out.stdout.strip()
+
+
+def tag_exists(tag):
+    return git("rev-parse", "--verify", "--quiet", f"refs/tags/{tag}").returncode == 0
+
+
+def commits(prev, tag):
+    spec = f"{prev}..{tag}" if prev else tag
+    out = git("log", "--no-merges", "--pretty=%s", spec)
+    if out.returncode != 0:
+        return []
+    return [line.strip() for line in out.stdout.splitlines() if line.strip()]
+
+
+def group(subject):
+    head = subject.split(":", 1)[0]
+    kind = head.split("(", 1)[0].strip().lower()
+    for prefix, title in GROUPS:
+        if kind == prefix:
+            return title
+    return GROUPS[-1][1]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--tag", required=True, help="релизный тег, например v0.7.3")
+    parser.add_argument("--previous", default="", help="предыдущий тег (по умолчанию ищется сам)")
+    args = parser.parse_args()
+
+    if not tag_exists(args.tag):
+        print(f"тег {args.tag} не найден — ченжлог не построить", file=sys.stderr)
+        return 1
+
+    prev = args.previous or previous_tag(args.tag)
+    subjects = commits(prev, args.tag)
+    if not subjects:
+        print("### Что изменилось\n\nСписок изменений пуст.", end="\n")
+        return 0
+
+    by_group = {}
+    for subject in subjects:
+        by_group.setdefault(group(subject), []).append(subject)
+
+    print("### Что изменилось" + (f" с {prev}" if prev else ""))
+    print()
+    for _, title in GROUPS:
+        items = by_group.get(title)
+        if not items:
+            continue
+        print(f"**{title}**")
+        print()
+        for subject in items:
+            print(f"- {subject}")
+        print()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

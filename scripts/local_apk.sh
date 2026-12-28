@@ -6,15 +6,23 @@ cd "$(dirname "$0")/.." || exit 1
 . scripts/dev_env.sh >/dev/null 2>&1
 . scripts/android_env.sh || exit 1
 
-# Постоянный релизный ключ: если он есть в окружении (те же имена, что в CI),
-# локальная сборка подписывается им, а не локальным dev-ключом.
+# Абсолютное правило (владелец, 27.12.2026): любой APK подписывается ключом
+# CN=NeuroGruzchik Release. Других ключей для сборки APK не существует, поэтому без
+# постоянного ключа сборка не начинается: молча подписать отладочным ключом нельзя.
+KS="${ANDROID_LOCAL_ROOT:-$HOME/build/android}/release-permanent.keystore"
 if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
-  KS="${ANDROID_LOCAL_ROOT:-$HOME/build/android}/release-permanent.keystore"
   printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS" || exit 1
-  export CARGO_APK_RELEASE_KEYSTORE="$KS"
-  export CARGO_APK_RELEASE_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
-  echo "== подпись постоянным релизным ключом"
+elif [ -n "${ANDROID_KEYSTORE_PATH:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
+  KS="$ANDROID_KEYSTORE_PATH"
 fi
+if [ ! -f "$KS" ] || [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
+  echo "ОШИБКА: нет постоянного ключа CN=NeuroGruzchik Release." >&2
+  echo "Нужен ANDROID_KEYSTORE_BASE64 (или ANDROID_KEYSTORE_PATH) и ANDROID_KEYSTORE_PASSWORD." >&2
+  echo "Без него APK не собирается: отладочная подпись запрещена владельцем." >&2
+  exit 1
+fi
+export CARGO_APK_RELEASE_KEYSTORE="$KS"
+export CARGO_APK_RELEASE_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
 
 bash scripts/fetch_ort_android.sh || exit 1
 
@@ -27,6 +35,13 @@ APK="$HOME/build/neurogruzchik/release/apk/neurogruzchik.apk"
 [ -f "$APK" ] || { echo "APK не найден"; exit 1; }
 cp "$APK" "$HOME/build/dist/neurogruzchik-arm64-v8a.apk"
 APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
-"$APKSIGNER" verify --print-certs "$HOME/build/dist/neurogruzchik-arm64-v8a.apk" | head -5
+CERTS="$("$APKSIGNER" verify --print-certs "$HOME/build/dist/neurogruzchik-arm64-v8a.apk")" || {
+  echo "ОШИБКА: APK не проверяется apksigner" >&2; exit 1; }
+printf '%s\n' "$CERTS" | head -5
+if ! printf '%s' "$CERTS" | grep -q 'CN=NeuroGruzchik Release'; then
+  rm -f "$HOME/build/dist/neurogruzchik-arm64-v8a.apk"
+  echo "ОШИБКА: подпись не CN=NeuroGruzchik Release, APK удалён" >&2
+  exit 1
+fi
 (cd "$HOME/build/dist" && sha256sum neurogruzchik-arm64-v8a.apk | tee SHA256SUMS.txt)
 echo "APK: $HOME/build/dist/neurogruzchik-arm64-v8a.apk"

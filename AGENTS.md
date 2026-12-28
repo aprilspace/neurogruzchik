@@ -352,21 +352,31 @@ APK собирается `cargo-apk2`.
    66 + 1 и `app` 48 за секунды против 2 мин 05 с на раннере. Подпись локальной сборки —
    `CN=NeuroGruzchik Local`; при наличии `ANDROID_KEYSTORE_BASE64` и
    `ANDROID_KEYSTORE_PASSWORD` в окружении `local_apk.sh` подписывает постоянным
-   релизным ключом. Правки, влияющие на сборку (NDK, `Cargo.toml`, workflow, модели),
+   релизным ключом, а без него сборка **отказывается** работать: подписать APK другим
+   ключом нельзя. Правки, влияющие на сборку (NDK, `Cargo.toml`, workflow, модели),
    проверяются локальной сборкой до merge.
 2. Публикация Release — только вручную (`workflow_dispatch`):
    `publish_release=true`, `release_tag=vX.Y.Z` (обязателен). Workflow создаёт тег
    на собранном коммите, если его нет, и **не двигает** существующий; требует
    постоянный ключ подписи; загружает `neurogruzchik-arm64-v8a.apk` и `SHA256SUMS.txt`.
    Проверка SHA256 перед загрузкой обязательна (`SHA256SUMS.txt` сверяется локально).
-3. Подпись — **постоянный** ключ `CN=NeuroGruzchik Release` из секретов
-   `ANDROID_KEYSTORE_BASE64` и `ANDROID_KEYSTORE_PASSWORD`. Без них release запрещён
-   (ephemeral-ключ допустим только для обычной CI-сборки без публикации).
+3. **Подпись — только `CN=NeuroGruzchik Release`, абсолютно для всех APK, без
+   исключений** (правило владельца, 27.12.2026). Ключ лежит в секретах
+   `ANDROID_KEYSTORE_BASE64` и `ANDROID_KEYSTORE_PASSWORD`. Отладочный, локальный,
+   ephemeral и любой другой ключ запрещён: APK с другой подписью не собирается и не
+   публикуется. `scripts/local_apk.sh` без постоянного ключа завершается ошибкой и не
+   оставляет файл; после сборки подпись проверяется через `apksigner` и APK удаляется,
+   если DN не `CN=NeuroGruzchik Release`.
 4. Артефакт `find app/target -name '*.apk'` обязан исключать `*unaligned*` — иначе в релиз
    может попасть неподписанный APK (уже случалось, см. `docs/CONTEXT.md`).
 5. Никогда не удалять тег существующего опубликованного релиза без необходимости:
    удаление тега через API превращает Release в draft без тега (проверено).
-6. **Релиз — только при крупных изменениях** (правило владельца, 27.12.2026): полностью
+6. **Только Release, никогда Pre-release и не draft** (правило владельца, 27.12.2026).
+   Любая публикация выкладывается как обычный Release. Тело релиза **обязано** содержать
+   ченжлог: он генерируется `scripts/changelog.py --tag <тег>` из коммитов между
+   предыдущим тегом и релизным, шаг «Generate changelog for release» кладёт его в
+   `dist/RELEASE_NOTES.md`, публикация идёт с `body_path`. Релиз без ченжлога — дефект.
+7. **Релиз — только при крупных изменениях** (правило владельца, 27.12.2026): полностью
    завершённый блок оптимизации, новый функционал, заметное изменение поведения или
    интерфейса. Мелкие правки тестов, комментариев, документации и одиночные исправления
    релизом не оформляются — они копятся в `main` и входят в следующий крупный релиз.
@@ -565,8 +575,9 @@ APK собирается `cargo-apk2`.
   установка заняла меньше минуты).
 - Замеры (27.12.2026, 4 ядра): холодная сборка APK 456 с (338 крейтов под arm64
   впервые), тёплая — **11 с**; `scripts/dev_test.sh` — ядро 66 + 1 и `app` 48 за секунды.
-  Публикация: `gh release create <tag> apk SHA256SUMS --prerelease` запускается из
-  каталога репозитория (`gh` требует git-репозиторий в рабочем каталоге).
+  Публикация: только обычный Release, никогда `--prerelease` и никогда draft; тело —
+  ченжлог из `scripts/changelog.py --tag <tag>`; команда запускается из каталога
+  репозитория (`gh` требует git-репозиторий в рабочем каталоге).
 - Порядок проверки собранного APK: `aapt2 dump badging` (package, versionName,
   `native-code: 'arm64-v8a'`), `apksigner verify --print-certs`, наличие `lib/*.so`,
   строки интерфейса внутри `.so` (`grep -a "Отсеки и полки"`).
@@ -574,6 +585,11 @@ APK собирается `cargo-apk2`.
   (`contents=write` → 403 `Resource not accessible by integration`). Push и релиз — через
   PAT из секрета `$OpenHandsCloudFreeDeepSeek` со сбросом цепочки helper:
   `git -c credential.helper= -c credential.helper='!f() { echo "username=aprilspace"; echo "password=$OpenHandsCloudFreeDeepSeek"; }; f' push origin main`.
+- **Локальный релизный APK требует постоянного ключа в окружении.** Он есть только в
+  секретах GitHub, поэтому по умолчанию релизная сборка идёт в CI по кнопке
+  (`publish_release=true`, `release_tag=vX.Y.Z`). Локально `scripts/local_apk.sh`
+  работает, если владелец положил ключ: `ANDROID_KEYSTORE_BASE64` или
+  `ANDROID_KEYSTORE_PATH` плюс `ANDROID_KEYSTORE_PASSWORD`.
 - Релиз в GitHub (`publish_release=true` + тег) требует: доступ на запись в репозиторий,
   секреты `ANDROID_KEYSTORE_BASE64`/`ANDROID_KEYSTORE_PASSWORD` и QA-отчёт `READY`
   в `docs/qa/` по тому же SHA (проверяет `scripts/release_guard.py`).

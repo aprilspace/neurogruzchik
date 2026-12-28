@@ -45,16 +45,9 @@ if [ ! -d "$ANDROID_NDK_HOME" ] || [ ! -d "$SDK/platforms/android-35" ]; then
     "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;$NDK_VERSION" || exit 1
 fi
 
-# Ключ подписи. Постоянный ключ CI лежит в секретах GitHub; локально используется
-# стабильный ключ из ~/build/android, чтобы локальные сборки обновляли друг друга.
-if [ ! -f "$ROOT/release.keystore" ]; then
-  echo "== release keystore"
-  "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$ROOT/release.keystore" \
-    -alias neurogruzchik -keyalg RSA -keysize 2048 -validity 3650 \
-    -storepass neuropass -keypass neuropass \
-    -dname "CN=NeuroGruzchik Local, OU=Dev, O=NeuroGruzchik, L=Moscow, C=RU" || exit 1
-fi
-
-export CARGO_APK_RELEASE_KEYSTORE="$ROOT/release.keystore"
-export CARGO_APK_RELEASE_KEYSTORE_PASSWORD=neuropass
+# Подпись. Релизный ключ — только CN=NeuroGruzchik Release из секретов GitHub
+# (ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD); локальных «релизных» ключей
+# не бывает. Здесь подпись не настраивается: обычные сборки для разработки cargo-apk2
+# подписывает отладочным ключом, а релизный APK собирается только scripts/local_apk.sh
+# при наличии постоянного ключа либо в CI по кнопке.
 echo "Android env ready: JAVA_HOME=$JAVA_HOME ANDROID_HOME=$ANDROID_HOME NDK=$NDK_VERSION"
