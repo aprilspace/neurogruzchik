@@ -230,7 +230,8 @@ jobs:
             echo "Tag $RELEASE_TAG already points to this commit."
           else
             git tag "$RELEASE_TAG" "$GITHUB_SHA"
-            git push origin "refs/tags/$RELEASE_TAG"
+            # Локальный pre-push hook требует PAT и в CI не нужен: пуш идёт токеном Actions.
+            git push --no-verify origin "refs/tags/$RELEASE_TAG"
           fi
 
       - name: Generate changelog for release
