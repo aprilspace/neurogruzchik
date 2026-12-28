@@ -15,20 +15,23 @@ if [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] ||
   exit 1
 fi
 
-. scripts/dev_env.sh >/dev/null 2>&1
-. scripts/android_env.sh || exit 1
-
 KS_DIR="${ANDROID_LOCAL_ROOT:-$HOME/build/android}"
+mkdir -p "$KS_DIR"
 if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
   KS="$KS_DIR/release-permanent.keystore"
   TMP="$(mktemp "$KS_DIR/release-permanent.XXXXXX")" || exit 1
-  if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$TMP"; then
+  if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$TMP" 2>/dev/null ||
+     [ ! -s "$TMP" ]; then
     rm -f "$TMP"; echo "ОШИБКА: ANDROID_KEYSTORE_BASE64 не декодируется" >&2; exit 1
   fi
   mv "$TMP" "$KS" || { rm -f "$TMP"; exit 1; }
 else
   KS="$ANDROID_KEYSTORE_PATH"
 fi
+
+. scripts/dev_env.sh >/dev/null 2>&1
+. scripts/android_env.sh || exit 1
+
 if ! "$JAVA_HOME/bin/keytool" -list -keystore "$KS" \
      -storepass "$ANDROID_KEYSTORE_PASSWORD" >/dev/null 2>&1; then
   echo "ОШИБКА: ключ $KS не читается паролем ANDROID_KEYSTORE_PASSWORD" >&2

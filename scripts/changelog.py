@@ -2,6 +2,7 @@
 """Ченжлог релиза: коммиты от предыдущего тега до указанного, сгруппированные по типу."""
 
 import argparse
+import re
 import subprocess
 import sys
 
@@ -22,12 +23,18 @@ def git(*args):
     return subprocess.run(["git", *args], capture_output=True, text=True)
 
 
+RELEASE_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+$")
+
+
 def previous_tag(tag):
-    out = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*", f"{tag}^")
+    """Ближайший релизный тег-предок: теги вида v0.7.3-local пропускаем и идём дальше."""
+    out = git("tag", "--merged", f"{tag}^", "--sort=-creatordate")
     if out.returncode != 0:
         return ""
-    found = out.stdout.strip()
-    return "" if "-" in found.removeprefix("v") else found
+    for name in out.stdout.split():
+        if RELEASE_TAG_RE.match(name):
+            return name
+    return ""
 
 
 def tag_exists(tag):

@@ -573,7 +573,7 @@ Google — вход в аккаунт, конвертация фото в Google
   со сбросом цепочки credential-helper (`AGENTS.md` §0.2).
 - APK собран локально: `~/build/dist/neurogruzchik-arm64-v8a.apk`, 20 538 308 байт,
   SHA256 `32fadc0718bf0c7f0486fab62c622760af9697cc493d503cfd85529a0bee2604`,
-  подпись проверена `apksigner` (CN=NeuroGruzchik Local), `aapt2 badging`: package
+  подпись проверена `apksigner` (CN=NeuroGruzchik Local — историческая запись; текущее правило: только CN=NeuroGruzchik Release), `aapt2 badging`: package
   `com.aprilspace.neurogruzchik`, versionName `0.7.0`, targetSdk 35, arm64-v8a.
 - Хостовые тесты: ядро 57, приложение 29 — все прошли. CI на push собирает APK заново
   постоянным ключом.
