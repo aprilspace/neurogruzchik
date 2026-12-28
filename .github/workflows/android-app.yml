@@ -97,25 +97,20 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
+          # Подпись — только CN=NeuroGruzchik Release (правило владельца, 27.12.2026).
+          # Ephemeral, отладочный и локальный ключи запрещены: без постоянного ключа
+          # сборка APK не начинается, а не подписывается «чем попало».
           KS="$RUNNER_TEMP/release.keystore"
-          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS"
-            echo "Using PERMANENT release signing keystore from repository secrets"
-            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "SIGNING_KEY=permanent" >> "$GITHUB_ENV"
-          else
-            if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.publish_release }}" = "true" ]; then
-              echo "::error::Publishing a release requires permanent signing secrets (ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD)."
-              exit 1
-            fi
-            echo "::warning::Permanent signing secret is not configured; falling back to an EPHEMERAL key (updates will be impossible)."
-            keytool -genkeypair -v -keystore "$KS" \
-              -alias neurogruzchik -keyalg RSA -keysize 2048 -validity 3650 \
-              -storepass neuropass -keypass neuropass \
-              -dname "CN=NeuroGruzchik CI, OU=Dev, O=NeuroGruzchik, L=Moscow, C=RU"
-            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=neuropass" >> "$GITHUB_ENV"
-            echo "SIGNING_KEY=ephemeral" >> "$GITHUB_ENV"
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ] || [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
+            echo "::error::Нет постоянного ключа CN=NeuroGruzchik Release: нужны секреты ANDROID_KEYSTORE_BASE64 и ANDROID_KEYSTORE_PASSWORD."
+            exit 1
           fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS"
+          if ! keytool -list -keystore "$KS" -storepass "$ANDROID_KEYSTORE_PASSWORD" >/dev/null 2>&1; then
+            echo "::error::Ключ не читается: проверьте ANDROID_KEYSTORE_BASE64 и пароль."
+            exit 1
+          fi
+          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
           echo "CARGO_APK_RELEASE_KEYSTORE=$KS" >> "$GITHUB_ENV"
 
       - name: Run core unit + app-integration tests
@@ -187,9 +182,7 @@ jobs:
           CERTS=$("$APKSIGNER" verify --verbose --print-certs dist/neurogruzchik-arm64-v8a.apk)
           echo "$CERTS" | head -n 15
           echo "$CERTS" | grep -q "Verifies"
-          if [ "${SIGNING_KEY:-ephemeral}" = "permanent" ]; then
-            echo "$CERTS" | grep -q "CN=NeuroGruzchik Release"
-          fi
+          echo "$CERTS" | grep -q "CN=NeuroGruzchik Release"
           unzip -l dist/neurogruzchik-arm64-v8a.apk | grep -E 'lib/|res/mipmap' | head -n 20 || true
           (cd dist && sha256sum neurogruzchik-arm64-v8a.apk | tee SHA256SUMS.txt)
           echo "size=$(stat -c %s dist/neurogruzchik-arm64-v8a.apk)" >> "$GITHUB_OUTPUT"
@@ -214,11 +207,7 @@ jobs:
             echo "::error::release_tag must look like vX.Y.Z, got: $RELEASE_TAG"
             exit 1
           fi
-          if [ "${SIGNING_KEY:-}" != "permanent" ]; then
-            echo "::error::Refusing to publish a release signed with an ephemeral key."
-            exit 1
-          fi
-          echo "Release tag: $RELEASE_TAG, signing key: permanent"
+          echo "Release tag: $RELEASE_TAG, signing key: permanent (CN=NeuroGruzchik Release)"
 
       - name: Require independent QA report (READY) for this commit
         if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true

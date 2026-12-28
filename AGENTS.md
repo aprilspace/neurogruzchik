@@ -349,11 +349,11 @@ APK собирается `cargo-apk2`.
    **только по запросу владельца** через `workflow_dispatch`, триггера по тегу нет.
    Замеры локально (4 ядра, 27.12.2026): холодная сборка `scripts/local_apk.sh` — 456 с
    (338 крейтов под arm64 впервые), тёплая — **11 с**; `scripts/dev_test.sh` — ядро
-   66 + 1 и `app` 48 за секунды против 2 мин 05 с на раннере. Подпись локальной сборки —
-   `CN=NeuroGruzchik Local`; при наличии `ANDROID_KEYSTORE_BASE64` и
-   `ANDROID_KEYSTORE_PASSWORD` в окружении `local_apk.sh` подписывает постоянным
-   релизным ключом, а без него сборка **отказывается** работать: подписать APK другим
-   ключом нельзя. Правки, влияющие на сборку (NDK, `Cargo.toml`, workflow, модели),
+   66 + 1 и `app` 48 за секунды против 2 мин 05 с на раннере. Подпись — только
+   `CN=NeuroGruzchik Release`: `local_apk.sh` берёт ключ из `ANDROID_KEYSTORE_BASE64`
+   (или `ANDROID_KEYSTORE_PATH`) и `ANDROID_KEYSTORE_PASSWORD`, проверяет его
+   `keytool`, а без ключа **отказывается** работать ещё до установки Android-среды.
+   Правки, влияющие на сборку (NDK, `Cargo.toml`, workflow, модели),
    проверяются локальной сборкой до merge.
 2. Публикация Release — только вручную (`workflow_dispatch`):
    `publish_release=true`, `release_tag=vX.Y.Z` (обязателен). Workflow создаёт тег

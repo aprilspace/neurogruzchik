@@ -365,8 +365,9 @@
 - `scripts/dev_bootstrap.sh` — ставит тулчейн после перезапуска контейнера.
 - `scripts/dev_test.sh` — тесты ядра и приложения с логами.
 - `scripts/dev_host_deps.sh` — локальный shim `pkg-config` + fontconfig без root.
-- `scripts/android_env.sh` — JDK 17 + Android SDK/NDK + ключ подписи в `~/build/android`
-  (без root, вне рабочей копии; ставится один раз, ~3 ГБ).
+- `scripts/android_env.sh` — JDK 17 + Android SDK/NDK в `~/build/android` (без root, вне
+  рабочей копии; ставится один раз, ~3 ГБ). Ключей подписи не создаёт: APK подписывается
+  только `CN=NeuroGruzchik Release` из секретов GitHub или переменных окружения.
 - `scripts/local_apk.sh` — релизный APK `arm64-v8a` локально тем же `cargo apk2`, что в
   CI; результат в `~/build/dist` с `SHA256SUMS.txt`. Нужен, когда GitHub Actions
   недоступны (нет доступа на запись в репозиторий, лимиты, офлайн).

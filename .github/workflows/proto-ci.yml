@@ -75,15 +75,22 @@ jobs:
           fi
           cargo apk2 --version
 
-      - name: Generate CI signing keystore
+      - name: Prepare signing keystore (CN=NeuroGruzchik Release)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
-          keytool -genkeypair -v -keystore "$RUNNER_TEMP/release.keystore" \
-            -alias neurogruzchik -keyalg RSA -keysize 2048 -validity 3650 \
-            -storepass neuropass -keypass neuropass \
-            -dname "CN=NeuroGruzchik CI, OU=Dev, O=NeuroGruzchik, L=Moscow, C=RU"
-          echo "CARGO_APK_RELEASE_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
-          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=neuropass" >> "$GITHUB_ENV"
+          # Правило владельца: APK подписывается только CN=NeuroGruzchik Release.
+          # Прототип — тоже APK, поэтому ключей «для прототипа» не бывает.
+          KS="$RUNNER_TEMP/release.keystore"
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ] || [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
+            echo "::error::Нет постоянного ключа CN=NeuroGruzchik Release (секреты ANDROID_KEYSTORE_*)."
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS"
+          echo "CARGO_APK_RELEASE_KEYSTORE=$KS" >> "$GITHUB_ENV"
+          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
 
       - name: Build prototype APK (arm64-v8a)
         working-directory: proto

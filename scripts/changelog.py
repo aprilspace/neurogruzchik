@@ -23,10 +23,11 @@ def git(*args):
 
 
 def previous_tag(tag):
-    out = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", f"{tag}^")
+    out = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*", f"{tag}^")
     if out.returncode != 0:
         return ""
-    return out.stdout.strip()
+    found = out.stdout.strip()
+    return "" if "-" in found.removeprefix("v") else found
 
 
 def tag_exists(tag):
@@ -43,7 +44,7 @@ def commits(prev, tag):
 
 def group(subject):
     head = subject.split(":", 1)[0]
-    kind = head.split("(", 1)[0].strip().lower()
+    kind = head.split("(", 1)[0].split("+", 1)[0].strip().lower()
     for prefix, title in GROUPS:
         if kind == prefix:
             return title
@@ -63,8 +64,11 @@ def main():
     prev = args.previous or previous_tag(args.tag)
     subjects = commits(prev, args.tag)
     if not subjects:
-        print("### Что изменилось\n\nСписок изменений пуст.", end="\n")
-        return 0
+        print(
+            f"пустой диапазон {prev or '<начало>'}..{args.tag}: ченжлог не построить",
+            file=sys.stderr,
+        )
+        return 1
 
     by_group = {}
     for subject in subjects:

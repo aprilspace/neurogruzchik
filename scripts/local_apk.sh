@@ -3,22 +3,35 @@
 # Результат копируется в ~/build/dist/ вместе с SHA256.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-. scripts/dev_env.sh >/dev/null 2>&1
-. scripts/android_env.sh || exit 1
 
-# Абсолютное правило (владелец, 27.12.2026): любой APK подписывается ключом
-# CN=NeuroGruzchik Release. Других ключей для сборки APK не существует, поэтому без
-# постоянного ключа сборка не начинается: молча подписать отладочным ключом нельзя.
-KS="${ANDROID_LOCAL_ROOT:-$HOME/build/android}/release-permanent.keystore"
-if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
-  printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS" || exit 1
-elif [ -n "${ANDROID_KEYSTORE_PATH:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
-  KS="$ANDROID_KEYSTORE_PATH"
-fi
-if [ ! -f "$KS" ] || [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
+# Абсолютное правило (владелец, 27.12.2026): APK подписывается только ключом
+# CN=NeuroGruzchik Release. Проверяем наличие ключа ДО установки Android-среды,
+# чтобы отказ не стоил трёх гигабайт скачивания.
+if [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] ||
+   { [ -z "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -z "${ANDROID_KEYSTORE_PATH:-}" ]; }; then
   echo "ОШИБКА: нет постоянного ключа CN=NeuroGruzchik Release." >&2
   echo "Нужен ANDROID_KEYSTORE_BASE64 (или ANDROID_KEYSTORE_PATH) и ANDROID_KEYSTORE_PASSWORD." >&2
   echo "Без него APK не собирается: отладочная подпись запрещена владельцем." >&2
+  exit 1
+fi
+
+. scripts/dev_env.sh >/dev/null 2>&1
+. scripts/android_env.sh || exit 1
+
+KS_DIR="${ANDROID_LOCAL_ROOT:-$HOME/build/android}"
+if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+  KS="$KS_DIR/release-permanent.keystore"
+  TMP="$(mktemp "$KS_DIR/release-permanent.XXXXXX")" || exit 1
+  if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$TMP"; then
+    rm -f "$TMP"; echo "ОШИБКА: ANDROID_KEYSTORE_BASE64 не декодируется" >&2; exit 1
+  fi
+  mv "$TMP" "$KS" || { rm -f "$TMP"; exit 1; }
+else
+  KS="$ANDROID_KEYSTORE_PATH"
+fi
+if ! "$JAVA_HOME/bin/keytool" -list -keystore "$KS" \
+     -storepass "$ANDROID_KEYSTORE_PASSWORD" >/dev/null 2>&1; then
+  echo "ОШИБКА: ключ $KS не читается паролем ANDROID_KEYSTORE_PASSWORD" >&2
   exit 1
 fi
 export CARGO_APK_RELEASE_KEYSTORE="$KS"

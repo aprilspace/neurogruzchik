@@ -45,9 +45,8 @@ if [ ! -d "$ANDROID_NDK_HOME" ] || [ ! -d "$SDK/platforms/android-35" ]; then
     "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;$NDK_VERSION" || exit 1
 fi
 
-# Подпись. Релизный ключ — только CN=NeuroGruzchik Release из секретов GitHub
-# (ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD); локальных «релизных» ключей
-# не бывает. Здесь подпись не настраивается: обычные сборки для разработки cargo-apk2
-# подписывает отладочным ключом, а релизный APK собирается только scripts/local_apk.sh
-# при наличии постоянного ключа либо в CI по кнопке.
+# Подпись. Ключей для APK два и оба не здесь: постоянный CN=NeuroGruzchik Release
+# (секреты GitHub либо переменные окружения для scripts/local_apk.sh) и ничего больше.
+# android_env.sh ключей не создаёт: APK собирается только scripts/local_apk.sh или CI,
+# оба пути отказываются работать без постоянного ключа.
 echo "Android env ready: JAVA_HOME=$JAVA_HOME ANDROID_HOME=$ANDROID_HOME NDK=$NDK_VERSION"
