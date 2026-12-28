@@ -4,7 +4,8 @@
 `v0.7.3` на `caed7c6`, прогон `52197485907`, APK подписан `CN=NeuroGruzchik Release`,
 QA `READY` в `docs/qa/v0.7.3-qa-10.md` по `b70cc21`. Следующий этап — **A0.4**: убрать
 `pure-onnx-ocr` (tract) из APK, первый шаг (инвентаризация API) выполнен, см. раздел
-«A0.4». Ветка `main` = `157e627` на момент записи.
+«A0.4». Актуальный SHA ветки — `git ls-remote origin main`, в документе он не
+дублируется: строка устаревает в момент публикации.
 
 Раунд 6 независимого QA по `145a085` — **NOT READY** (`docs/qa/v0.7.2-final-qa-5.md`):
 Critical нет, Major — тест выпрямления проверял копию формулы, а не прод-функцию,
@@ -153,6 +154,10 @@ APK 20 448 196 байт, SHA256 `e0e8355e…`). Дальше — **этап A: �
 - После раунда 16 (NOT READY: M1 — CI собирал APK с ephemeral-ключом `CN=NeuroGruzchik CI`
   и не проверял DN; M2 — документация называла `CN=NeuroGruzchik Local` нормой) ephemeral
   ключ из CI удалён, DN проверяется безусловно, тексты исправлены.
+- **Следующий релиз требует нового раунда QA на актуальном SHA.** `157e627` и `7ad0781`
+  меняли `.github/`, а `scripts/release_guard.py` считает `.github` продуктовым кодом
+  (`PROTECTED_PATHS = app, core, proto, .github`), поэтому отчёт раунда 17
+  (`reviewed_sha b70cc21`) релиз на любом коммите ≥ `157e627` не подтверждает.
 - **v0.7.3 опубликован 28.12.2026** обычным Release с ченжлогом: тег `v0.7.3` на
   `caed7c6`, прогон `52197485907`, APK подписан `CN=NeuroGruzchik Release`, SHA-256
   `280ac5d8…dd04e` совпадает с `SHA256SUMS.txt`. Первый прогон (`52195632664`) упал на
@@ -237,8 +242,13 @@ APK 20 448 196 байт, SHA256 `e0e8355e…`). Дальше — **этап A: �
 (лицензия MIT) в свой модуль, убрать зависимость, снять новую сборку и записать
 экономию APK в `docs/CONTEXT.md`.
 
-**Шаг 1 (сделан 28.12.2026): инвентаризация API.** Приложение использует 21 символ
-крейта — переносить нужно ровно их, остальное не нужно:
+**Шаг 1 (сделан 28.12.2026): инвентаризация API.** Приложение использует 25 разных
+символов крейта (посчитано скриптом по импортам): 24 в `app/src/ocr_ort.rs` — 18 в
+`use`-блоке строк 16–21, `Polygon` на строке 23, `PreprocessedDetInput` на 205,
+`DecodedSequence` на 240 и 252, `OcrEngineBuilder` на 481, `OcrEngine` на 508,
+`DetInferenceSession` на 668 и 739; и ещё `Point` в `app/src/ocr.rs` на 1024
+(`OcrResult` на 13 и `Polygon` на 1432 там же, но это те же символы). Переносить нужно
+прод-символы, остальное не нужно:
 - препроцессор детектора: `DetPreProcessor`, `DetPreProcessorConfig`, `DetLimitType`,
   `PreprocessedDetInput`, `ColorOrder`;
 - постобработка детектора: `DetPostProcessor`, `DetPostProcessorConfig`,
@@ -248,16 +258,40 @@ APK 20 448 196 байт, SHA256 `e0e8355e…`). Дальше — **этап A: �
   `RecInferenceOutput`, `PaddleInferenceConfig`, `RecDictionary`;
 - постобработка распознавателя: `RecPostProcessor`, `RecPostProcessorConfig`,
   `DecodedSequence`, `OcrResult`;
-- тестовое: `OcrEngine`, `OcrEngineBuilder` (нужны только для сверки движков
-  `engine_parity_with_tract` — эта сверка переезжает в отдельный dev-крейт или
-  удаляется вместе с tract).
-Точки входа в коде: `app/src/ocr_ort.rs` (18 символов), `app/src/ocr.rs` (`OcrResult`).
+- тестовое, удаляется вместе с tract: `OcrEngine`, `OcrEngineBuilder`,
+  `DetInferenceSession` — они живут только в тестах `engine_parity_with_tract`,
+  `detection_*_bench` и `tract_engine()`. Тест паритета на эталонных входах
+  переписывается на эталонные строки/боксы (ожидаемые значения фиксируются до удаления
+  крейта), после чего эти символы из кода уходят;
+- `Point` и `Polygon` переносить не надо: это ре-экспорт `geo_types`
+  (`src/lib.rs:42`), а `geo_types` уже прямая зависимость приложения.
+
 Прямых обращений к `tract_onnx` в `app/` и `core/` нет — зависимость держится только
 через `pure-onnx-ocr`.
 **Шаг 2:** перенести символы в `app/src/ocr_port/` (свой код, MIT-совместимый),
-переключить импорты, оставить тест паритета на эталонных входах.
+переключить импорты, оставить тест паритета на эталонных входах. Карта переноса по
+исходникам `pure-onnx-ocr 0.3.2` (файл:строка объявления, размер файла):
+
+| Символ | Источник | Файл, строк |
+|---|---|---|
+| `DetLimitType`, `DetPreProcessorConfig`, `PreprocessedDetInput`, `DetPreProcessor` | `src/preprocessing.rs:20,32,83,110` | 877 |
+| `RecPreProcessorConfig`, `RecPreProcessor` | `src/preprocessing.rs:254,365` | — |
+| `DetPostProcessorConfig`, `DetPostProcessor`, `DetPolygonUnclipperConfig`, `DetPolygonUnclipper` | `src/postprocessing.rs:22,73,259,280` | 979 |
+| `min_area_quad`, `crop_quad` | `src/crop.rs:36,65` | 309 |
+| `DecodedSequence` | `src/ctc.rs:71` | 419 |
+| `RecInferenceOutput`, `RecPostProcessorConfig`, `RecPostProcessor` | `src/recognition.rs:24,299,345` | 510 |
+| `RecDictionary` | `src/dictionary.rs:82` | 461 |
+| `ColorOrder`, `PaddleInferenceConfig` | `src/paddle_config.rs:22,44` | 860 |
+| `OcrResult` | `src/engine.rs:334` | — |
+| `Point`, `Polygon` | `geo_types` (ре-экспорт, `src/lib.rs:42`) | 0 |
+
+Итого под перенос ≈4,4 тыс. строк исходников крейта; в наш модуль войдёт только
+используемое подмножество (`paddle_config.rs` нужен лишь для `ColorOrder` и части
+`PaddleInferenceConfig`, `preprocessing.rs` — для детектора и распознавателя).
 **Шаг 3:** убрать `pure-onnx-ocr` и `tract-onnx` из `app/Cargo.toml`, собрать локально,
-записать размер `.so` до/после в `docs/CONTEXT.md`.
+записать размер `.so` до/после в `docs/CONTEXT.md`. Базовая точка «до» — опубликованный
+APK v0.7.3: 32 400 401 байт целиком, `versionName` 0.7.3, `arm64-v8a`, подпись
+`CN=NeuroGruzchik Release`, SHA-256 `280ac5d8…dd04e`.
 
 ### A1–A32. Что ещё заменяем по скорости
 
