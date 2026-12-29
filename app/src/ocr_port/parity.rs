@@ -91,3 +91,74 @@ fn paddle_config_matches_crate_on_our_model_yml() {
         );
     }
 }
+
+#[test]
+fn det_preprocess_matches_crate() {
+    use crate::ocr_port::preprocessing::{DetPreProcessor, DetPreProcessorConfig};
+    use image::{DynamicImage, Rgb, RgbImage};
+
+    let image = DynamicImage::ImageRgb8(RgbImage::from_fn(300, 200, |x, y| {
+        Rgb([(x % 256) as u8, (y % 256) as u8, ((x * y) % 256) as u8])
+    }));
+    let ours = DetPreProcessor::new(DetPreProcessorConfig::default())
+        .process(&image)
+        .expect("наш препроцессор");
+    let theirs = pure_onnx_ocr::DetPreProcessor::new(pure_onnx_ocr::DetPreProcessorConfig::default())
+        .process(&image)
+        .expect("препроцессор крейта");
+    let their_view = theirs
+        .tensor
+        .to_plain_array_view::<f32>()
+        .expect("плоский вид тензора крейта");
+
+    assert_eq!(ours.tensor.shape(), their_view.shape());
+    let a = ours.tensor.as_slice().expect("наш тензор непрерывен");
+    let b = their_view
+        .as_slice()
+        .expect("тензор крейта непрерывен");
+    assert_eq!(a, b, "вход детектора отличается");
+    assert_eq!(ours.inverse_scale(), theirs.inverse_scale());
+}
+
+#[test]
+fn db_boxes_match_crate() {
+    use crate::ocr_port::postprocessing::{
+        DetPolygonUnclipper, DetPolygonUnclipperConfig, DetPostProcessor, DetPostProcessorConfig,
+    };
+    use ndarray::Array2;
+
+    // Синтетическая карта вероятностей: два прямоугольных пятна на пустом фоне.
+    let (h, w) = (64usize, 96usize);
+    let mut map = Array2::<f32>::zeros((h, w));
+    for y in 10..24 {
+        for x in 12..48 {
+            map[(y, x)] = 0.9;
+        }
+    }
+    for y in 40..52 {
+        for x in 55..85 {
+            map[(y, x)] = 0.75;
+        }
+    }
+
+    let ours = DetPostProcessor::new(DetPostProcessorConfig::default())
+        .db_boxes(
+            &map,
+            &DetPolygonUnclipper::new(DetPolygonUnclipperConfig::default()),
+        )
+        .expect("наши боксы");
+    let theirs = pure_onnx_ocr::DetPostProcessor::new(pure_onnx_ocr::DetPostProcessorConfig::default())
+        .db_boxes(
+            &map,
+            &pure_onnx_ocr::DetPolygonUnclipper::new(
+                pure_onnx_ocr::DetPolygonUnclipperConfig::default(),
+            ),
+        )
+        .expect("боксы крейта");
+
+    assert_eq!(ours.len(), theirs.len(), "число боксов");
+    for (a, b) in ours.iter().zip(theirs.iter()) {
+        assert_eq!(a.quad, b.quad, "квад бокса");
+        assert_eq!(a.score, b.score, "счёт бокса");
+    }
+}

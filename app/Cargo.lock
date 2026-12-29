@@ -3423,6 +3423,7 @@ dependencies = [
  "camera-rs",
  "geo-types",
  "i-slint-core",
+ "i_overlay",
  "image",
  "imageproc",
  "jni 0.21.1",

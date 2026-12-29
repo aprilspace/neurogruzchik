@@ -6,8 +6,11 @@
 
 pub mod crop;
 pub mod ctc;
+pub mod imgproc;
 pub mod dictionary;
 pub mod paddle_config;
+pub mod postprocessing;
+pub mod preprocessing;
 
 #[cfg(test)]
 mod parity;
