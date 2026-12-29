@@ -56,7 +56,7 @@ triggers:
 
 ## Инварианты репозитория
 
-- `scripts/check_android_deps.py` в CI: `neurocore`, `image`, `pure-onnx-ocr` обязаны быть
+- `scripts/check_android_deps.py` в CI: `neurocore`, `image`, `geo-types`, `imageproc` обязаны быть
   в общих `[dependencies]`, иначе Android-сборка не видит их (случай `ce56ad5`).
 - `.githooks/pre-push` выполняется после авторизации, поэтому 403 сам не ловит;
   основная защита — helper, который без секрета падает с объяснением.

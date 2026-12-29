@@ -1,4 +1,4 @@
-//! Перенесено из `pure-onnx-ocr` 0.3.2 (`src/imgproc.rs`, лицензия MIT) в рамках A0.4.
+//! Перенесено из `pure-onnx-ocr` 0.3.2 (`src/imgproc.rs`, лицензия Apache-2.0) в рамках A0.4.
 //! Билинейное изменение размера для препроцессоров OCR.
 
 //! Image resampling that matches OpenCV, which PaddleOCR uses.

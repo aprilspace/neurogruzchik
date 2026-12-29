@@ -1,4 +1,4 @@
-//! Перенесено из `pure-onnx-ocr` 0.3.2 (`src/src/preprocessing.rs`, лицензия MIT) в рамках A0.4:
+//! Перенесено из `pure-onnx-ocr` 0.3.2 (`src/preprocessing.rs`, лицензия Apache-2.0) в рамках A0.4:
 //! крейт тянет `tract-onnx` ради инференса. Здесь тензоры tract заменены на
 //! `ndarray` (препроцессор) и убран метод, принимавший результат инференса крейта.
 //! Поведение сохранено; после шага 3 крейт удаляется из зависимостей.
@@ -119,18 +119,6 @@ impl DetPreProcessor {
     /// Stores resize and normalization settings for subsequent images.
     pub fn new(config: DetPreProcessorConfig) -> Self {
         Self { config }
-    }
-
-    /// Model input `(width, height)` for an image of `width` x `height`.
-    pub(crate) fn resized_dims(&self, width: u32, height: u32) -> (u32, u32) {
-        let (w, h, _) = compute_resized_dims(
-            width,
-            height,
-            self.config.limit_side_len,
-            self.config.limit_type,
-            self.config.max_side_limit,
-        );
-        (w, h)
     }
 
     /// Resizes and normalizes an image, retaining the scales needed to map
@@ -517,12 +505,6 @@ impl RecPreProcessor {
             valid_widths,
             max_width,
         })
-    }
-
-    /// Width of a batch whose crops all fit the minimum width (most text
-    /// lines): the shape of the recognition plan used most often.
-    pub(crate) fn min_batch_width(&self) -> u32 {
-        self.batch_width(1)
     }
 
     /// Computes the batch tensor width for the widest desired crop width.

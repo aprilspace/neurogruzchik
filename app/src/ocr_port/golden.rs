@@ -186,3 +186,27 @@ fn min_area_quad_matches_reference() {
         assert_eq!(quad, expected);
     }
 }
+
+const CROP_QUAD_SUM: u64 = 1_356_750;
+const CROP_QUAD_CORNER: [u8; 3] = [20, 30, 20];
+const CROP_QUAD_LAST: [u8; 3] = [198, 177, 158];
+
+#[test]
+fn crop_quad_matches_reference() {
+    use crate::ocr_port::crop::crop_quad;
+    use image::{Rgb, RgbImage};
+
+    // Косой градиент: любое изменение порядка сэмплирования или поворота
+    // сдвигает пиксели, поэтому сумма и контрольные точки ловят регрессию.
+    let image = RgbImage::from_fn(120, 80, |x, y| {
+        Rgb([(x * 2) as u8, (y * 3) as u8, ((x + y) % 256) as u8])
+    });
+    let quad = [(10.0, 10.0), (100.0, 10.0), (100.0, 60.0), (10.0, 60.0)];
+    let crop = crop_quad(&image, &quad).expect("кроп");
+
+    assert_eq!(crop.dimensions(), (90, 50));
+    let sum: u64 = crop.as_raw().iter().map(|v| *v as u64).sum();
+    assert_eq!(sum, CROP_QUAD_SUM, "сумма пикселей кропа: {sum}");
+    assert_eq!(crop.get_pixel(0, 0).0, [CROP_QUAD_CORNER[0], CROP_QUAD_CORNER[1], CROP_QUAD_CORNER[2]]);
+    assert_eq!(crop.get_pixel(89, 49).0, [CROP_QUAD_LAST[0], CROP_QUAD_LAST[1], CROP_QUAD_LAST[2]]);
+}

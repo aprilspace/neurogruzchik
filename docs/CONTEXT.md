@@ -1028,9 +1028,10 @@ minSdk 26 (Android 8.0), targetSdk 35, ABI `arm64-v8a`, метка «Нейро�
 ## 0.16. A0.4 шаг 3: `pure-onnx-ocr` и `tract-onnx` удалены из APK (29.12.2026)
 
 Крейт `pure-onnx-ocr` убран из `app/Cargo.toml`, вместе с ним из графа ушёл
-`tract-onnx` (`tract-linalg`, `tract-hir`, `tract-data`, `tract-nnef`, `tract-pulse`,
-`tract-extra`, `tract-rt`). Своя реализация — `app/src/ocr_port/` (MIT-перенос из
-`pure-onnx-ocr 0.3.2`): `crop`, `ctc`, `dictionary`, `engine` (тип `OcrResult`),
+`tract-onnx` и ещё восемь крейтов `tract-*` (`tract-core`, `tract-data`, `tract-extra`,
+`tract-hir`, `tract-linalg`, `tract-nnef`, `tract-onnx-opl`, `tract-transformers`).
+Своя реализация — `app/src/ocr_port/` (перенос из `pure-onnx-ocr 0.3.2`, лицензия
+**Apache-2.0**, а не MIT — см. §0.17): `crop`, `ctc`, `dictionary`, `engine` (тип `OcrResult`),
 `imgproc`, `paddle_config`, `postprocessing`, `preprocessing`, `recognition`.
 Инференс остаётся на ONNX Runtime (`ort`), как и был.
 
@@ -1060,3 +1061,37 @@ CI-регрессия того же шага: `scripts/check_android_deps.py` т
 Список обновлён на `neurocore`, `image`, `geo-types`, `imageproc` — те зависимости,
 которые Android-сборка обязана видеть в обычной секции. Прогон `52429726483` упал
 именно на этом шаге; исправление — коммит `b8f3445`+1.
+
+## 0.17. A0.4: лицензия перенесённого кода — Apache-2.0 (29.12.2026)
+
+Независимый QA (`docs/qa/a0.4-qa-1.md`, вердикт NOT READY) поймал ошибку: перенос из
+`pure-onnx-ocr 0.3.2` помечен в заголовках и в §0.16 как MIT, а на самом деле крейт
+под **Apache-2.0** (`license = "Apache-2.0"` в его `Cargo.toml` и `Cargo.toml.orig`,
+`README_en.md:346` — «Licensed under Apache-2.0»). Файлов `LICENSE*` в пакете нет,
+MIT не заявлен нигде.
+
+Исправлено: заголовки всех девяти перенесённых файлов (`app/src/ocr_port/*.rs`)
+указывают Apache-2.0, `docs/PLAN.md` — тоже; добавлен `THIRD_PARTY_NOTICES.md`
+с атрибуцией и требованием приложить текст Apache-2.0 при распространении APK.
+Сам проект остаётся MIT (`app/Cargo.toml:7`), Apache-2.0-код используется как
+сторонний компонент — это совместимо, но требует сохранения уведомлений.
+
+Заодно закрыто остальное из того же отчёта QA:
+- добавлен эталон `golden::crop_quad_matches_reference` (попиксельно: размеры,
+  сумма пикселей, два контрольных пикселя) — раньше попиксельная сверка `crop_quad`
+  с крейтом была снята без замены;
+- исправлен список `tract-*` в §0.16 (было перечислено 8 крейтов, из них два
+  (`tract-pulse`, `tract-rt`) в графе отсутствовали, а три (`tract-core`,
+  `tract-onnx-opl`, `tract-transformers`) пропущены);
+- исправлены пути в заголовках (`src/src/<файл>.rs` → `src/<файл>.rs`);
+- убраны устаревшие упоминания крейта: `.agents/skills/neurogruzchik-protocol/SKILL.md`,
+  комментарий в `app/Cargo.toml`, `README.md`;
+- удалены мёртвые помощники `DetPreProcessor::resized_dims` и
+  `RecPreProcessor::min_batch_width` — их использовали только inline-тесты апстрима,
+  из-за них android-сборка давала два предупреждения `dead_code`;
+- удалена пустая секция `[target.'cfg(not(target_os = "android"))'.dev-dependencies]`
+  в `app/Cargo.toml`.
+
+Тесты приложения: 83. QA отдельно отметил, что его собственный замер `.so` дал
+22 376 568 Б против 23 049 664 Б у разработчика — расхождение окружения сборки
+(версии rustc), порядок и направление сокращения те же.

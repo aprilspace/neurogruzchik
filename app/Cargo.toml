@@ -17,7 +17,7 @@ slint = { version = "1.19.1", default-features = false, features = ["std", "comp
 neurocore = { path = "../core" }
 image = "0.25"
 # Инференс: ONNX Runtime загружается из lib/arm64-v8a/libonnxruntime.so
-# (load-dynamic), пре/постобработка — из pure-onnx-ocr. Числа: docs/CONTEXT.md §0.5–0.6.
+# (load-dynamic), пре/постобработка — своя, app/src/ocr_port/. Числа: docs/CONTEXT.md §0.5–0.6.
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-31"] }
 ndarray = "0.17"
 geo-types = "0.7"
@@ -37,8 +37,6 @@ slint = { version = "1.19.1", features = ["backend-android-activity-06"] }
 camera-rs = { version = "0.5.1", default-features = false, features = ["backend-camera2", "runtime-tokio", "blocking", "convert-rgb"] }
 jni = "0.21"
 
-# Эталонный движок для сверки на хосте (APK его не содержит).
-[target.'cfg(not(target_os = "android"))'.dev-dependencies]
 
 [build-dependencies]
 slint-build = "1.19.1"
