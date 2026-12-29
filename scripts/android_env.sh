@@ -49,4 +49,13 @@ fi
 # (секреты GitHub либо переменные окружения для scripts/local_apk.sh) и ничего больше.
 # android_env.sh ключей не создаёт: APK собирается только scripts/local_apk.sh или CI,
 # оба пути отказываются работать без постоянного ключа.
+# Кросс-компилятор для C/C++ зависимостей (camera-rs собирает свой NDK-мост):
+# без CC/CXX cargo check под android падает на build-script крейта.
+TC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+export CC_aarch64_linux_android="$TC/aarch64-linux-android26-clang"
+export CXX_aarch64_linux_android="$TC/aarch64-linux-android26-clang++"
+export AR_aarch64_linux_android="$TC/llvm-ar"
+export CXXSTDLIB_aarch64_linux_android=c++_static
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TC/aarch64-linux-android26-clang"
+
 echo "Android env ready: JAVA_HOME=$JAVA_HOME ANDROID_HOME=$ANDROID_HOME NDK=$NDK_VERSION"

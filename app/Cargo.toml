@@ -1,6 +1,6 @@
 [package]
 name = "neurogruzchik"
-version = "0.7.3"
+version = "0.8.0"
 edition = "2021"
 publish = false
 description = "Нейрогрузчик — пеший сборщик рулонов ткани (Rust + Slint, без Kotlin/Java-кода приложения)"
@@ -15,7 +15,9 @@ crate-type = ["cdylib"]
 # fontconfig/X11 и сборка идёт на любой машине. Android-бэкенд — только под target.
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-18", "image-default-formats", "renderer-software"] }
 neurocore = { path = "../core" }
-image = "0.25"
+# Только форматы, которые реально открываются в приложении (галерея: jpg/png/webp/bmp).
+# Остальные декодеры (gif/tiff/ico/hdr/…) не линкуются (этап A, A8).
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
 # Инференс: ONNX Runtime загружается из lib/arm64-v8a/libonnxruntime.so
 # (load-dynamic), пре/постобработка — своя, app/src/ocr_port/. Числа: docs/CONTEXT.md §0.5–0.6.
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-31"] }

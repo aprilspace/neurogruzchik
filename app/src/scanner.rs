@@ -110,6 +110,8 @@ impl ScannerHub {
             ui.set_scan_support("".into());
             ui.set_scan_status("Наведите камеру на этикетку...".into());
         }
+        // Движок разогревается, пока человек целится камерой (этап A, A14).
+        self.ocr.prewarm();
         self.start_camera(true);
     }
 

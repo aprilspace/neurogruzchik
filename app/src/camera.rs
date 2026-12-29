@@ -122,7 +122,13 @@ fn run_camera(
         if !need_preview && !need_ocr {
             continue;
         }
-        let (rot_rgb, rw, rh) = rotate_rgb(&rgb_buf, w, h, rot);
+        // При повороте 0° буфер отдаётся без копии: кадр 720p — это 2,7 МБ,
+        // которые иначе копируются на каждый проход (этап A, A27).
+        let (rot_rgb, rw, rh) = if rot % 360 == 0 {
+            (std::mem::take(&mut rgb_buf), w, h)
+        } else {
+            rotate_rgb(&rgb_buf, w, h, rot)
+        };
         if need_preview {
             last_preview = now;
             // Человеку показываем кадр так, как его видит OCR: ориентацию выбирает программа.

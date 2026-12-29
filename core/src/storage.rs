@@ -117,7 +117,13 @@ impl Storage {
         // WAL и NORMAL: одна синхронизация на транзакцию вместо трёх, запись не
         // блокирует чтение. Потеря при падении процесса — максимум последняя транзакция,
         // при выключении питания — файл остаётся целым.
-        self.conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
+        // WAL + NORMAL — одна синхронизация на транзакцию; кэш страниц 8 МБ и mmap
+        // убирают повторные чтения с флеш-памяти (этап A, A9).
+        self.conn.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+             PRAGMA cache_size=-8000; PRAGMA mmap_size=67108864;
+             PRAGMA temp_store=MEMORY;",
+        )?;
         self.conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS rolls (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);

@@ -313,7 +313,16 @@ impl Territory {
     }
 
     /// Кратчайший путь (по метрам рёбер, закрытые проходы пропускаются) между узлами.
-    fn shortest(&self, from: &str, to: &str) -> Option<(f64, Vec<String>)> {
+    /// Один проход Дейкстры от узла `from`: расстояния до всех узлов и предки.
+    /// Все расстояния «склад → контейнер» считаются одним проходом вместо Дейкстры
+    /// на каждый контейнер (этап A, A22).
+    fn dijkstra_from<'a>(
+        &'a self,
+        from: &'a str,
+    ) -> Option<(
+        std::collections::HashMap<&'a str, f64>,
+        std::collections::HashMap<&'a str, &'a str>,
+    )> {
         use std::collections::{HashMap, HashSet};
         let mut dist: HashMap<&str, f64> = HashMap::new();
         let mut prev: HashMap<&str, &str> = HashMap::new();
@@ -325,7 +334,7 @@ impl Territory {
             return None;
         }
         dist.insert(from, 0.0);
-        loop {
+        while let Some((cur, cur_d)) = {
             let mut best: Option<(&str, f64)> = None;
             for (id, d) in dist.iter() {
                 if done.contains(*id) || !d.is_finite() {
@@ -335,17 +344,8 @@ impl Territory {
                     best = Some((id, *d));
                 }
             }
-            let (cur, cur_d) = best?;
-            if cur == to {
-                let mut path = vec![cur.to_string()];
-                let mut k = cur;
-                while let Some(p) = prev.get(k) {
-                    path.push(p.to_string());
-                    k = p;
-                }
-                path.reverse();
-                return Some((cur_d, path));
-            }
+            best
+        } {
             done.insert(cur);
             for e in self.edges.iter().filter(|e| !e.closed) {
                 let (a, b) = if e.a == cur {
@@ -365,6 +365,40 @@ impl Territory {
                 }
             }
         }
+        Some((dist, prev))
+    }
+
+    fn shortest(&self, from: &str, to: &str) -> Option<(f64, Vec<String>)> {
+        let (dist, prev) = self.dijkstra_from(from)?;
+        let d = *dist.get(to)?;
+        if !d.is_finite() {
+            return None;
+        }
+        let mut path = vec![to.to_string()];
+        let mut k = to;
+        while let Some(p) = prev.get(k) {
+            path.push(p.to_string());
+            k = p;
+        }
+        path.reverse();
+        Some((d, path))
+    }
+
+    /// Расстояния от склада до входа каждого контейнера, м: один проход Дейкстры
+    /// на всю территорию. Возвращает пустую карту, если склад не соединён с входами.
+    pub fn warehouse_distances_m(&self) -> std::collections::HashMap<String, f64> {
+        let mut out = std::collections::HashMap::new();
+        let Some((dist, _)) = self.dijkstra_from("W") else {
+            return out;
+        };
+        for c in &self.containers {
+            if let Some(d) = dist.get(c.entrance_node.as_str()) {
+                if d.is_finite() {
+                    out.insert(c.id.clone(), *d);
+                }
+            }
+        }
+        out
     }
 
     /// Текущее расстояние от склада до входа контейнера по проходам, м.
@@ -593,6 +627,53 @@ mod tests {
         assert!((after - 30.0).abs() < 0.05, "получено {after}");
         let k02 = t.warehouse_distance_m("К02").unwrap();
         assert!(k02 > after, "2-й дальше 1-го: {k02} vs {after}");
+    }
+
+    #[test]
+    fn bench_warehouse_distances_bulk_vs_per_container() {
+        use std::time::Instant;
+        let t = seed_territory();
+        let rounds = 200;
+        let start = Instant::now();
+        let mut sink = 0.0;
+        for _ in 0..rounds {
+            for c in &t.containers {
+                sink += t.warehouse_distance_m(&c.id).unwrap_or(0.0);
+            }
+        }
+        let per_container = start.elapsed().as_secs_f64() / f64::from(rounds) * 1000.0;
+        let start = Instant::now();
+        for _ in 0..rounds {
+            let d = t.warehouse_distances_m();
+            sink += d.values().sum::<f64>();
+        }
+        let bulk = start.elapsed().as_secs_f64() / f64::from(rounds) * 1000.0;
+        eprintln!(
+            "расстояния: {} контейнеров, по одному {:.3} мс, одним проходом {:.3} мс, выигрыш ×{:.1} (sink {:.0})",
+            t.containers.len(),
+            per_container,
+            bulk,
+            per_container / bulk.max(1e-9),
+            sink
+        );
+    }
+
+    #[test]
+    fn warehouse_distances_match_per_container_queries() {
+        // A22: один проход Дейкстры на всю территорию даёт те же числа, что
+        // запрос на каждый контейнер.
+        let mut t = seed_territory();
+        let all = t.warehouse_distances_m();
+        assert_eq!(all.len(), t.containers.len());
+        for c in &t.containers {
+            let one = t.warehouse_distance_m(&c.id).unwrap();
+            let bulk = all.get(&c.id).copied().unwrap();
+            assert!((one - bulk).abs() < 1e-9, "{}: {} vs {}", c.id, one, bulk);
+        }
+        assert!(t.set_warehouse_distance_m("К05", 120.0));
+        let after = t.warehouse_distances_m();
+        let one = t.warehouse_distance_m("К05").unwrap();
+        assert!((one - after["К05"]).abs() < 1e-9, "после правки: {} vs {}", one, after["К05"]);
     }
 
     #[test]

@@ -175,6 +175,39 @@ fn place_compact(t: &Territory, loc: &Location) -> String {
     }
 }
 
+/// Сигнатура схемы для кэша расстояний: узлы, рёбра и геометрия контейнеров.
+/// Дешевле одного прохода Дейкстры, поэтому считается на каждый пересчёт.
+fn territory_signature(t: &Territory) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |v: u64| {
+        h ^= v;
+        h = h.wrapping_mul(0x100_0000_01b3);
+    };
+    for n in &t.nodes {
+        for b in n.id.as_bytes() {
+            mix(u64::from(*b));
+        }
+        mix(n.x.to_bits());
+        mix(n.y.to_bits());
+    }
+    for e in &t.edges {
+        for b in e.a.as_bytes().iter().chain(e.b.as_bytes()) {
+            mix(u64::from(*b));
+        }
+        mix(e.distance_m.to_bits());
+        mix(u64::from(e.closed));
+    }
+    for c in &t.containers {
+        for b in c.id.as_bytes().iter().chain(c.entrance_node.as_bytes()) {
+            mix(u64::from(*b));
+        }
+        mix(c.x.to_bits());
+        mix(c.y.to_bits());
+        mix(u64::from(c.level));
+    }
+    h
+}
+
 fn place_full(t: &Territory, loc: &Location) -> String {
     let name = t.container_name(&loc.container);
     match loc.storage {
@@ -318,6 +351,13 @@ struct Controller {
     state: AppState,
     ui: Rc<MainWindow>,
     scanner: scanner::ScannerHub,
+    /// Кэш расстояний «склад → контейнер» по сигнатуре схемы (этап A, A22).
+    dist_cache: RefCell<Option<(u64, HashMap<String, f64>)>>,
+    /// Номер последнего показанного экрана: модели других экранов обновляются
+    /// при переходе, а не на каждое действие (этап A, A20/A23).
+    shown_screen: std::cell::Cell<i32>,
+    /// Отложенный пересчёт списка после ввода в поиске (этап A, A21).
+    search_timer: RefCell<Option<slint::Timer>>,
 }
 
 impl Controller {
@@ -327,6 +367,9 @@ impl Controller {
             state: AppState::new(db_path),
             ui: Rc::new(ui),
             scanner,
+            dist_cache: RefCell::new(None),
+            shown_screen: std::cell::Cell::new(0),
+            search_timer: RefCell::new(None),
         }));
         Controller::wire(&c);
         c.borrow().refresh_all();
@@ -464,11 +507,28 @@ impl Controller {
     fn refresh_distances(&self) {
         let ui = &self.ui;
         let t = &self.state.board.territory;
+        // Один проход Дейкстры на всю территорию вместо запроса на каждый контейнер
+        // (этап A, A22); кэш по сигнатуре графа снимает пересчёт при неизменной схеме.
+        let sig = territory_signature(t);
+        let cached = self
+            .dist_cache
+            .borrow()
+            .as_ref()
+            .filter(|(s, _)| *s == sig)
+            .map(|(_, d)| d.clone());
+        let dists = match cached {
+            Some(d) => d,
+            None => {
+                let d = t.warehouse_distances_m();
+                *self.dist_cache.borrow_mut() = Some((sig, d.clone()));
+                d
+            }
+        };
         let rows: Vec<DistRow> = t
             .containers
             .iter()
             .map(|c| {
-                let d = t.warehouse_distance_m(&c.id).unwrap_or(0.0);
+                let d = dists.get(&c.id).copied().unwrap_or(0.0);
                 DistRow {
                     id: c.id.clone().into(),
                     title: format!(
@@ -499,10 +559,9 @@ impl Controller {
                     && (a.y - b.y).abs() < 0.05
                     && (b.x - (a.x + a.w)).abs() < 0.05
                 {
-                    if let (Some(da), Some(db)) = (
-                        t.warehouse_distance_m(&a.id),
-                        t.warehouse_distance_m(&b.id),
-                    ) {
+                    if let (Some(da), Some(db)) =
+                        (dists.get(&a.id).copied(), dists.get(&b.id).copied())
+                    {
                         notes.push(format!("{} → {}: {:.1} м", a.name, b.name, (db - da).abs()));
                     }
                 }
@@ -965,18 +1024,34 @@ impl Controller {
             ui.set_home_route_label("".into());
         }
 
-        // Список роликов (с поиском).
+        // Список роликов (с поиском). Полное место и имя контейнера считаются один раз
+        // на контейнер, а не на каждый ролик (этап A, A21).
         let q = st.search.trim().to_lowercase();
-        let matches = |r: &Roll| -> bool {
-            q.is_empty()
-                || r.id.to_lowercase().contains(&q)
+        let mut place_cache: HashMap<String, String> = HashMap::new();
+        let mut matches = |r: &Roll| -> bool {
+            if q.is_empty() {
+                return true;
+            }
+            if r.id.to_lowercase().contains(&q)
                 || r.name.to_lowercase().contains(&q)
                 || r.color.to_lowercase().contains(&q)
                 || r.batch.to_lowercase().contains(&q)
                 || r.location.container.to_lowercase().contains(&q)
-                || b.territory.container_name(&r.location.container).to_lowercase().contains(&q)
-                || place_full(&b.territory, &r.location).to_lowercase().contains(&q)
                 || r.notes.to_lowercase().contains(&q)
+            {
+                return true;
+            }
+            let place = place_cache
+                .entry(r.location.container.clone())
+                .or_insert_with(|| {
+                    format!(
+                        "{} {}",
+                        b.territory.container_name(&r.location.container),
+                        place_full(&b.territory, &r.location)
+                    )
+                    .to_lowercase()
+                });
+            place.contains(&q)
         };
         let rows: Vec<RollRow> = b
             .rolls
@@ -1777,7 +1852,18 @@ impl Controller {
             ui.on_search_changed(move |t| {
                 let mut s = cc.borrow_mut();
                 s.state.search = t.to_string();
-                s.refresh_all();
+                // Пересчёт через 120 мс после последнего нажатия: список не строится
+                // на каждую букву (этап A, A21).
+                let again = cc.clone();
+                let timer = slint::Timer::default();
+                timer.start(
+                    slint::TimerMode::SingleShot,
+                    std::time::Duration::from_millis(120),
+                    move || {
+                        again.borrow().refresh_all();
+                    },
+                );
+                s.search_timer.replace(Some(timer));
             });
         }
         {

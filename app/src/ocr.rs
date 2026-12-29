@@ -39,6 +39,9 @@ pub struct ScanUpdate {
 pub enum OcrJob {
     Camera { rgb: Vec<u8>, width: u32, height: u32 },
     Photo { path: PathBuf },
+    /// Создать и разогреть движок, не тратя кадр: отправляется при открытии
+    /// экрана сканера (этап A, A14).
+    WarmUp,
 }
 
 #[derive(Clone)]
@@ -54,16 +57,50 @@ impl OcrHandle {
     pub fn submit_photo(&self, path: PathBuf) {
         let _ = self.tx.send(OcrJob::Photo { path });
     }
+
+    /// Разогреть движок заранее: сессия ORT и первый прогон уходят в момент,
+    /// когда человек только целится камерой (этап A, A14).
+    pub fn prewarm(&self) {
+        let _ = self.tx.send(OcrJob::WarmUp);
+    }
+}
+
+/// Число больших ядер: у big.LITTLE равные куски работы на медленных ядрах
+/// только удлиняют барьер (этап A, A29).
+fn big_core_count() -> usize {
+    let mut freqs: Vec<u64> = Vec::new();
+    if let Ok(dir) = std::fs::read_dir("/sys/devices/system/cpu") {
+        for e in dir.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Some(num) = name.strip_prefix("cpu") else { continue };
+            if num.is_empty() || !num.chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            let path = format!("/sys/devices/system/cpu/{name}/cpufreq/cpuinfo_max_freq");
+            if let Ok(text) = std::fs::read_to_string(path) {
+                if let Ok(v) = text.trim().parse::<u64>() {
+                    freqs.push(v);
+                }
+            }
+        }
+    }
+    if freqs.is_empty() {
+        return std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2);
+    }
+    let max = freqs.iter().copied().max().unwrap_or(0);
+    let big = freqs.iter().filter(|f| **f * 5 >= max * 4).count();
+    big.max(1)
 }
 
 fn build_engine() -> Result<OcrOrt, String> {
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(2)
-        .clamp(1, 4);
+    let big = big_core_count();
+    let det_threads = big.clamp(1, 4);
+    let rec_threads = (det_threads / 2).max(1);
     // `ort` при неудачной загрузке библиотеки паникует, а не возвращает ошибку:
     // панику в потоке OCR превращаем в сообщение, иначе сканирование молча виснет.
-    match std::panic::catch_unwind(|| OcrOrt::build(threads)) {
+    match std::panic::catch_unwind(|| OcrOrt::build(det_threads, rec_threads)) {
         Ok(Ok(engine)) => Ok(engine),
         Ok(Err(e)) => Err(format!("Не удалось загрузить OCR-модели: {e}")),
         Err(_) => Err("OCR-движок не загрузился: нет библиотеки ONNX Runtime".to_string()),
@@ -635,20 +672,29 @@ fn estimate_skew_deg(img: &DynamicImage) -> Option<f64> {
     let mean = total as f32 / luma.len().max(1) as f32;
     // Координаты блоков в u16: 4 байта на точку вместо 8, при 57 600 блоках это
     // 230 КБ вместо 460 КБ пика (замер — `frame_ops_are_cheap`).
-    let mut dark: Vec<(u16, u16)> = Vec::new();
+    // Точки не накапливаем целиком: считаем их, затем берём каждую `stride`-ю
+    // сразу в компактный u32 (x<<16|y). Пик — 16 КБ вместо сотен КБ (этап A, A28).
+    let threshold = mean - 12.0;
+    let dark_count = luma
+        .iter()
+        .filter(|v| f32::from(**v) < threshold)
+        .count();
+    if dark_count < MIN_DARK {
+        return None;
+    }
+    let stride = (dark_count / 4000).max(1);
+    let mut dark: Vec<u32> = Vec::with_capacity((dark_count / stride).min(4000) + 1);
+    let mut seen = 0usize;
     for y in 0..h {
         for x in 0..w {
-            if f32::from(luma[(y * w + x) as usize]) < mean - 12.0 {
-                dark.push((x as u16, y as u16));
+            if f32::from(luma[(y * w + x) as usize]) < threshold {
+                if seen % stride == 0 {
+                    dark.push((u32::from(x) << 16) | u32::from(y));
+                }
+                seen += 1;
             }
         }
     }
-    if dark.len() < MIN_DARK {
-        return None;
-    }
-    // Ограничиваем работу на слабых телефонах: не больше ~4000 точек.
-    let stride = (dark.len() / 4000).max(1);
-    let dark: Vec<(u16, u16)> = dark.into_iter().step_by(stride).collect();
     let max_t = h as f32 + w as f32;
     let bins = ((max_t / BIN) as usize).max(2);
     let mut best = (0.0f64, f64::MIN);
@@ -660,9 +706,10 @@ fn estimate_skew_deg(img: &DynamicImage) -> Option<f64> {
         for v in hist.iter_mut() {
             *v = 0.0;
         }
-        for &(x, y) in &dark {
+        for &p in &dark {
+            let (x, y) = ((p >> 16) as f32, (p & 0xffff) as f32);
             // Инвариант вдоль строки с наклоном θ (y вниз): y·cosθ − x·sinθ.
-            let t = -(x as f32) * s + (y as f32) * c + (w as f32 * 0.5);
+            let t = -x * s + y * c + (w as f32 * 0.5);
             let i = (t / BIN) as usize;
             if i < bins {
                 hist[i] += 1.0;
@@ -728,34 +775,39 @@ pub fn frame_hint(img: &DynamicImage) -> Option<&'static str> {
         return Some("Кадр слишком мал");
     }
 
-    let mut sum = 0f64;
-    let mut sum_sq = 0f64;
-    let mut lap_sum = 0f64;
-    let mut lap_sq = 0f64;
+    // Счёт целочисленный и по сырым строкам, без проверок границ на каждый пиксель
+    // (этап A, A5): те же суммы, вчетверо дешевле.
+    let raw = gray.as_raw();
+    let stride = w as usize;
+    let (mut sum, mut sum_sq) = (0u64, 0u64);
+    let (mut lap_sum, mut lap_sq) = (0i64, 0u64);
     let mut lap_n = 0u64;
-    for y in 1..h - 1 {
-        for x in 1..w - 1 {
-            let c = f64::from(gray.get_pixel(x, y)[0]);
+    for y in 1..h as usize - 1 {
+        let row = &raw[y * stride..(y + 1) * stride];
+        let up = &raw[(y - 1) * stride..y * stride];
+        let down = &raw[(y + 1) * stride..(y + 2) * stride];
+        for x in 1..stride - 1 {
+            let c = u64::from(row[x]);
             sum += c;
             sum_sq += c * c;
-            let up = f64::from(gray.get_pixel(x, y - 1)[0]);
-            let down = f64::from(gray.get_pixel(x, y + 1)[0]);
-            let left = f64::from(gray.get_pixel(x - 1, y)[0]);
-            let right = f64::from(gray.get_pixel(x + 1, y)[0]);
-            let lap = 4.0 * c - up - down - left - right;
+            let lap = 4 * i64::from(row[x])
+                - i64::from(up[x])
+                - i64::from(down[x])
+                - i64::from(row[x - 1])
+                - i64::from(row[x + 1]);
             lap_sum += lap;
-            lap_sq += lap * lap;
+            lap_sq += (lap * lap) as u64;
             lap_n += 1;
         }
     }
-    let n = f64::from((w - 2) * (h - 2));
-    if n < 1.0 || lap_n == 0 {
+    if lap_n == 0 {
         return None;
     }
-    let mean = sum / n;
-    let contrast = (sum_sq / n - mean * mean).max(0.0).sqrt();
-    let lap_mean = lap_sum / lap_n as f64;
-    let sharpness = (lap_sq / lap_n as f64 - lap_mean * lap_mean).max(0.0);
+    let n = lap_n as f64;
+    let mean = sum as f64 / n;
+    let contrast = (sum_sq as f64 / n - mean * mean).max(0.0).sqrt();
+    let lap_mean = lap_sum as f64 / n;
+    let sharpness = (lap_sq as f64 / n - lap_mean * lap_mean).max(0.0);
 
     if mean < f64::from(MIN_MEAN) {
         Some("Слишком темно — включите свет")
@@ -971,6 +1023,17 @@ fn process_photo(engine: &OcrOrt, path: &PathBuf) -> ScanUpdate {
 }
 
 /// Запустить фоновый поток OCR. Движок создаётся лениво при первом кадре.
+/// Быстрый хэш кадра: выборка каждого 37-го байта. Нужен только для ответа
+/// «кадр не изменился», точности не требует (этап A, A11).
+fn frame_hash(rgb: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in rgb.iter().step_by(37) {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x100_0000_01b3);
+    }
+    h
+}
+
 pub fn spawn_ocr_worker<F>(on_update: F) -> OcrHandle
 where
     F: Fn(ScanUpdate) + Send + 'static,
@@ -981,23 +1044,37 @@ where
         .spawn(move || {
             let mut engine: Option<OcrOrt> = None;
             let mut engine_err: Option<String> = None;
+            // Кэш последнего удачного ответа: тот же кадр не читается заново (A11).
+            let mut last_hash: Option<u64> = None;
+            let mut last_ok: Option<ScanUpdate> = None;
+            // Watchdog: после кадра дольше 6 с камерные кадры пропускаются 5 с (A32).
+            let mut slow_until: Option<Instant> = None;
             while let Ok(mut job) = rx.recv() {
                 // Забираем только самый свежий кадр, чтобы не копить очередь.
                 while let Ok(next) = rx.try_recv() {
+                    if matches!(next, OcrJob::WarmUp) && !matches!(job, OcrJob::WarmUp) {
+                        continue;
+                    }
                     job = next;
                 }
                 if engine.is_none() && engine_err.is_none() {
                     match build_engine() {
-                        Ok(e) => engine = Some(e),
+                        Ok(e) => {
+                            // Сессия ORT и первый прогон — до первого кадра (A14).
+                            e.warm_up();
+                            engine = Some(e);
+                        }
                         Err(e) => engine_err = Some(e),
                     }
                 }
                 let Some(eng) = engine.as_ref() else {
+                    let source = match job {
+                        OcrJob::Camera { .. } => ScanSource::Camera,
+                        OcrJob::Photo { .. } => ScanSource::Photo,
+                        OcrJob::WarmUp => continue,
+                    };
                     on_update(ScanUpdate {
-                        source: match job {
-                            OcrJob::Camera { .. } => ScanSource::Camera,
-                            OcrJob::Photo { .. } => ScanSource::Photo,
-                        },
+                        source,
                         fields: LabelParse::default(),
                         preview: None,
                         error: engine_err.clone(),
@@ -1006,9 +1083,35 @@ where
                     continue;
                 };
                 let update = match job {
-                    OcrJob::Camera { rgb, width, height } => process_camera(eng, rgb, width, height),
-                    OcrJob::Photo { path } => process_photo(eng, &path),
+                    OcrJob::WarmUp => continue,
+                    OcrJob::Camera { rgb, width, height } => {
+                        if slow_until.map(|t| Instant::now() < t).unwrap_or(false) {
+                            continue;
+                        }
+                        let hash = frame_hash(&rgb);
+                        if last_hash == Some(hash) {
+                            if let Some(prev) = last_ok.as_ref().filter(|u| u.error.is_none()) {
+                                let mut cached = prev.clone();
+                                cached.elapsed_ms = 0;
+                                on_update(cached);
+                                continue;
+                            }
+                        }
+                        last_hash = Some(hash);
+                        let u = process_camera(eng, rgb, width, height);
+                        if u.error.is_none() {
+                            last_ok = Some(u.clone());
+                        }
+                        u
+                    }
+                    OcrJob::Photo { path } => {
+                        last_hash = None;
+                        process_photo(eng, &path)
+                    }
                 };
+                if update.elapsed_ms > 6_000 {
+                    slow_until = Some(Instant::now() + std::time::Duration::from_secs(5));
+                }
                 on_update(update);
             }
         })
@@ -1032,6 +1135,16 @@ mod tests {
             confidence: 0.99,
             bounding_box: Polygon::new(ring.into(), vec![]),
         }
+    }
+
+    #[test]
+    fn frame_hash_detects_changed_frame() {
+        // A11: кэш кадра отвечает «тот же кадр» только при совпадении содержимого.
+        let a = vec![10u8; 720 * 1280 / 4];
+        let mut b = a.clone();
+        assert_eq!(frame_hash(&a), frame_hash(&b));
+        b[37 * 10] = 11;
+        assert_ne!(frame_hash(&a), frame_hash(&b));
     }
 
     #[test]

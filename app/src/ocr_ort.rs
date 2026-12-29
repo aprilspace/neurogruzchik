@@ -34,7 +34,11 @@ const DET_MODEL: &[u8] = include_bytes!("../models/ppocrv6_tiny_det.onnx");
 const DET_YAML: &str = include_str!("../models/ppocrv6_tiny_det.yml");
 const REC_MODEL: &[u8] = include_bytes!("../models/ppocrv6_tiny_rec_cyrillic.onnx");
 const REC_YAML: &str = include_str!("../models/ppocrv6_tiny_rec_cyrillic.yml");
-const DET_LIMIT_SIDE_LEN: u32 = 960;
+/// Детекция идёт на уменьшенной стороне: 640 вместо 960 даёт 2,25× меньше
+/// операций. Если детектор не нашёл ни одной рамки, кадр повторяется в 960
+/// (этап A, A25).
+const DET_LIMIT_SIDE_LEN: u32 = 640;
+const DET_LIMIT_SIDE_LEN_HIRES: u32 = 960;
 
 pub struct OcrOrt {
     det: RefCell<Session>,
@@ -42,6 +46,9 @@ pub struct OcrOrt {
     det_input: String,
     rec_input: String,
     det_pre: DetPreProcessor,
+    /// Конфиг детектора для повторного прохода в полном разрешении (A25).
+    det_cfg: DetPreProcessorConfig,
+    det_pre_hi: RefCell<Option<DetPreProcessor>>,
     det_post: DetPostProcessor,
     unclipper: DetPolygonUnclipper,
     rec_pre: RecPreProcessor,
@@ -49,7 +56,7 @@ pub struct OcrOrt {
 }
 
 impl OcrOrt {
-    pub fn build(threads: usize) -> Result<Self, String> {
+    pub fn build(det_threads: usize, rec_threads: usize) -> Result<Self, String> {
         let det_cfg = PaddleInferenceConfig::from_yaml_str(DET_YAML)
             .map_err(|e| format!("конфиг детектора: {e}"))?;
         let rec_cfg = PaddleInferenceConfig::from_yaml_str(REC_YAML)
@@ -95,7 +102,7 @@ impl OcrOrt {
         };
 
         let env = environment()?;
-        let session = |bytes: &[u8]| -> Result<Session, String> {
+        let session = |bytes: &[u8], threads: usize| -> Result<Session, String> {
             let err = |e: ort::Error| format!("ONNX Runtime: {e}");
             let builder = Session::builder(env).map_err(err)?;
             let builder = builder
@@ -104,8 +111,10 @@ impl OcrOrt {
             let mut builder = builder.with_intra_threads(threads).map_err(|e| err(e.into()))?;
             builder.commit_from_memory(bytes).map_err(|e| err(e.into()))
         };
-        let det = session(DET_MODEL)?;
-        let rec = session(REC_MODEL)?;
+        // Детектор делает в разы больше работы — ему все большие ядра; у распознавателя
+        // мелкие GEMM, параллель почти не окупается (этап A, A29).
+        let det = session(DET_MODEL, det_threads)?;
+        let rec = session(REC_MODEL, rec_threads)?;
         let det_input = det.inputs()[0].name().to_string();
         let rec_input = rec.inputs()[0].name().to_string();
 
@@ -115,11 +124,26 @@ impl OcrOrt {
             det_input,
             rec_input,
             det_pre: DetPreProcessor::new(det_pre_cfg),
+            det_cfg: det_pre_cfg,
+            det_pre_hi: RefCell::new(None),
             det_post: DetPostProcessor::new(det_post_cfg),
             unclipper: DetPolygonUnclipper::new(unclip_cfg),
             rec_pre: RecPreProcessor::new(rec_pre_cfg),
             rec_post: RecPostProcessor::new(dictionary, rec_post_cfg),
         })
+    }
+
+    /// Холостой прогон на синтетическом кадре: арены ORT и веса разогреваются
+    /// до того, как человек навёл камеру (этап A, A14). Результат не нужен.
+    pub fn warm_up(&self) {
+        let mut img = RgbImage::new(320, 96);
+        for (x, y, p) in img.enumerate_pixels_mut() {
+            let v = if ((x / 8) + (y / 8)) % 3 == 0 { 40 } else { 220 };
+            *p = image::Rgb([v, v, v]);
+        }
+        let frame = DynamicImage::ImageRgb8(img);
+        let _ = self.detect(&frame);
+        let _ = self.run_from_image(&frame);
     }
 
     pub fn run_from_image(&self, image: &DynamicImage) -> Result<Vec<OcrResult>, String> {
@@ -187,7 +211,30 @@ impl OcrOrt {
     }
 
     fn detect(&self, image: &DynamicImage) -> Result<Vec<Polygon<f64>>, String> {
-        let pre = self.det_pre.process(image).map_err(|e| format!("детектор: {e}"))?;
+        let boxes = self.detect_with(&self.det_pre, image)?;
+        if !boxes.is_empty() {
+            return Ok(boxes);
+        }
+        // Ничего не нашли на уменьшенной стороне — пробуем полное разрешение.
+        if self.det_cfg.limit_side_len >= DET_LIMIT_SIDE_LEN_HIRES {
+            return Ok(boxes);
+        }
+        if self.det_pre_hi.borrow().is_none() {
+            let mut cfg = self.det_cfg;
+            cfg.limit_side_len = DET_LIMIT_SIDE_LEN_HIRES;
+            *self.det_pre_hi.borrow_mut() = Some(DetPreProcessor::new(cfg));
+        }
+        let hi = self.det_pre_hi.borrow();
+        let pre = hi.as_ref().expect("препроцессор 960");
+        self.detect_with(pre, image)
+    }
+
+    fn detect_with(
+        &self,
+        det_pre: &DetPreProcessor,
+        image: &DynamicImage,
+    ) -> Result<Vec<Polygon<f64>>, String> {
+        let pre = det_pre.process(image).map_err(|e| format!("детектор: {e}"))?;
         let map = self.run_det(&pre)?;
         let boxes = self.det_post.db_boxes(&map, &self.unclipper)
             .map_err(|e| format!("детектор: {e}"))?;
@@ -544,7 +591,7 @@ mod tests {
             return;
         }
         use std::time::Instant;
-        let ort = OcrOrt::build(1).expect("ORT");
+        let ort = OcrOrt::build(1, 1).expect("ORT");
         let img = label_image().to_rgb8();
         let crops: Vec<image::RgbImage> = (0..16)
             .map(|i| {
@@ -583,7 +630,7 @@ mod tests {
             return;
         }
         use std::sync::atomic::Ordering;
-        let engine = OcrOrt::build(1).expect("ORT");
+        let engine = OcrOrt::build(1, 1).expect("ORT");
         let img = label_image();
         let turned = DynamicImage::ImageRgb8(image::imageops::rotate180(&img.to_rgb8()));
         crate::ocr::DETECT_CALLS.store(0, Ordering::Relaxed);
@@ -601,7 +648,7 @@ mod tests {
         if !ort_available() {
             return;
         }
-        let engine = OcrOrt::build(1).expect("ORT");
+        let engine = OcrOrt::build(1, 1).expect("ORT");
         let img = label_image();
         let poly = Polygon::new(
             LineString::from(vec![
@@ -627,7 +674,7 @@ mod tests {
             return;
         }
         use std::time::Instant;
-        let ort = OcrOrt::build(1).expect("ORT");
+        let ort = OcrOrt::build(1, 1).expect("ORT");
         let img = label_image().to_rgb8();
         let crops: Vec<image::RgbImage> = (0..16)
             .map(|i| {
@@ -659,7 +706,7 @@ mod tests {
         let pre = DetPreProcessor::new(DetPreProcessorConfig::default())
             .process(&img)
             .expect("препроцессинг");
-        let ort = OcrOrt::build(1).expect("ORT");
+        let ort = OcrOrt::build(1, 1).expect("ORT");
         let warm = 1;
         let runs = 3;
         let mut ortm = f64::MAX;
