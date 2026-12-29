@@ -2,8 +2,9 @@
 //! распознаватель) на ONNX Runtime (`crate::ocr_ort`). Работает в отдельном потоке.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
 use std::time::Instant;
 
 use geo_types::{Coord, LineString, Polygon};
@@ -42,26 +43,43 @@ pub enum OcrJob {
     /// Создать и разогреть движок, не тратя кадр: отправляется при открытии
     /// экрана сканера (этап A, A14).
     WarmUp,
+    /// Освободить движок (две сессии ORT с весами): уход со сканера, фон,
+    /// долгий простой. Следующий кадр соберёт движок заново.
+    Release,
 }
 
 #[derive(Clone)]
 pub struct OcrHandle {
     tx: Sender<OcrJob>,
+    /// Движок уже освобождён: повторные `release` не засоряют очередь.
+    released: Arc<AtomicBool>,
 }
 
 impl OcrHandle {
+    fn send(&self, job: OcrJob) {
+        self.released.store(false, Ordering::SeqCst);
+        let _ = self.tx.send(job);
+    }
+
     pub fn submit_camera(&self, rgb: Vec<u8>, width: u32, height: u32) {
-        let _ = self.tx.send(OcrJob::Camera { rgb, width, height });
+        self.send(OcrJob::Camera { rgb, width, height });
     }
 
     pub fn submit_photo(&self, path: PathBuf) {
-        let _ = self.tx.send(OcrJob::Photo { path });
+        self.send(OcrJob::Photo { path });
     }
 
     /// Разогреть движок заранее: сессия ORT и первый прогон уходят в момент,
     /// когда человек только целится камерой (этап A, A14).
     pub fn prewarm(&self) {
-        let _ = self.tx.send(OcrJob::WarmUp);
+        self.send(OcrJob::WarmUp);
+    }
+
+    /// Освободить движок: уход со сканера, уход приложения в фон, простой.
+    pub fn release(&self) {
+        if !self.released.swap(true, Ordering::SeqCst) {
+            let _ = self.tx.send(OcrJob::Release);
+        }
     }
 }
 
@@ -1051,7 +1069,19 @@ where
             let mut last_ok: Option<ScanUpdate> = None;
             // Watchdog: после кадра дольше 6 с камерные кадры пропускаются 5 с (A32).
             let mut slow_until: Option<Instant> = None;
-            while let Ok(mut job) = rx.recv() {
+            // Простой дольше 12 с освобождает движок: так он уходит и при уходе
+            // со сканера, и в фоне, и при погашенном экране (A14/A30).
+            const IDLE_RELEASE: std::time::Duration = std::time::Duration::from_secs(12);
+            loop {
+                let mut job = match rx.recv_timeout(IDLE_RELEASE) {
+                    Ok(job) => job,
+                    Err(RecvTimeoutError::Timeout) => {
+                        engine = None;
+                        engine_err = None;
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                };
                 // Забираем только самый свежий кадр, чтобы не копить очередь.
                 while let Ok(next) = rx.try_recv() {
                     if matches!(next, OcrJob::WarmUp) && !matches!(job, OcrJob::WarmUp) {
@@ -1073,7 +1103,7 @@ where
                     let source = match job {
                         OcrJob::Camera { .. } => ScanSource::Camera,
                         OcrJob::Photo { .. } => ScanSource::Photo,
-                        OcrJob::WarmUp => continue,
+                        OcrJob::WarmUp | OcrJob::Release => continue,
                     };
                     on_update(ScanUpdate {
                         source,
@@ -1086,6 +1116,13 @@ where
                 };
                 let update = match job {
                     OcrJob::WarmUp => continue,
+                    OcrJob::Release => {
+                        engine = None;
+                        engine_err = None;
+                        last_ok_hash = None;
+                        last_ok = None;
+                        continue;
+                    }
                     OcrJob::Camera { rgb, width, height } => {
                         if slow_until.map(|t| Instant::now() < t).unwrap_or(false) {
                             continue;
@@ -1118,7 +1155,10 @@ where
             }
         })
         .expect("spawn OCR worker");
-    OcrHandle { tx }
+    OcrHandle {
+        tx,
+        released: Arc::new(AtomicBool::new(false)),
+    }
 }
 
 #[cfg(test)]

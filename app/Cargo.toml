@@ -16,7 +16,9 @@ crate-type = ["cdylib"]
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software"] }
 neurocore = { path = "../core" }
 # Только форматы, которые реально открываются в приложении (галерея: jpg/png/webp/bmp).
-# Остальные декодеры (gif/tiff/ico/hdr/…) не линкуются (этап A, A8).
+# Остальные декодеры крейта `image` (gif/tiff/ico/hdr/…) не линкуются (этап A, A8);
+# чтобы это держалось, у `imageproc` и у `slint`/`i-slint-core` сняты дефолтные фичи
+# форматов — иначе `image/default-formats` включался бы через них.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
 # Инференс: ONNX Runtime загружается из lib/arm64-v8a/libonnxruntime.so
 # (load-dynamic), пре/постобработка — своя, app/src/ocr_port/. Числа: docs/CONTEXT.md §0.5–0.6.

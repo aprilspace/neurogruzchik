@@ -117,6 +117,8 @@ impl ScannerHub {
 
     pub fn leave(&self) {
         self.stop_camera();
+        // Две сессии ORT с весами не должны жить после ухода со сканера (A14).
+        self.ocr.release();
         if let Some(ui) = self.ui.upgrade() {
             ui.set_scan_preview(Image::default());
         }
@@ -129,6 +131,10 @@ impl ScannerHub {
             None => return,
         };
         if screen != 12 {
+            // Ушли с экрана сканера (в том числе кнопкой «назад», минуя leave):
+            // камера уже погашена тиком, движок освобождаем здесь.
+            self.stop_camera();
+            self.ocr.release();
             return;
         }
         if self.photo_mode.load(Ordering::SeqCst) {

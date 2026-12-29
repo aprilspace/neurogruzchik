@@ -151,12 +151,9 @@ fn run_camera(
         }
         if need_ocr {
             last_ocr = now;
-            let frame = match owned {
-                Some(v) => v,
-                // Поворот 0°, но буфер уже израсходован превью-ветвью — единственный
-                // случай, когда копия неизбежна.
-                None => rgb_buf.clone(),
-            };
+            // Буфер забран выше во всех ветках, где нужен OCR-кадр; клон — страховка,
+            // сюда попадать не должны.
+            let frame = owned.unwrap_or_else(|| rgb_buf.clone());
             (cb.on_ocr_frame)(frame, rw, rh);
         }
     }
