@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Проверка, что Android-сборка видит нужные зависимости (регрессия ce56ad5).
 
-`neurocore`, `image`, `pure-onnx-ocr` обязаны быть в обычном `[dependencies]`:
+`neurocore`, `image`, `geo-types`, `imageproc` обязаны быть в обычном `[dependencies]`:
 если объявить их только в `cfg(not(target_os = "android"))`, хост-тесты проходят,
 а APK не собирается (105 ошибок E0433/E0432). Код 0 — всё в порядке.
+
+`pure-onnx-ocr` из списка убран в A0.4: пре/постобработка OCR теперь своя
+(`app/src/ocr_port/`), крейт из зависимостей удалён.
 """
 
 import sys
 import tomllib
 
-REQUIRED = ("neurocore", "image", "pure-onnx-ocr")
+REQUIRED = ("neurocore", "image", "geo-types", "imageproc")
 HOST_ONLY_ALLOWED = ("i-slint-core",)
 
 
