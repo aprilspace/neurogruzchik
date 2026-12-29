@@ -353,9 +353,6 @@ struct Controller {
     scanner: scanner::ScannerHub,
     /// Кэш расстояний «склад → контейнер» по сигнатуре схемы (этап A, A22).
     dist_cache: RefCell<Option<(u64, HashMap<String, f64>)>>,
-    /// Номер последнего показанного экрана: модели других экранов обновляются
-    /// при переходе, а не на каждое действие (этап A, A20/A23).
-    shown_screen: std::cell::Cell<i32>,
     /// Отложенный пересчёт списка после ввода в поиске (этап A, A21).
     search_timer: RefCell<Option<slint::Timer>>,
 }
@@ -368,7 +365,6 @@ impl Controller {
             ui: Rc::new(ui),
             scanner,
             dist_cache: RefCell::new(None),
-            shown_screen: std::cell::Cell::new(0),
             search_timer: RefCell::new(None),
         }));
         Controller::wire(&c);
@@ -1024,10 +1020,13 @@ impl Controller {
             ui.set_home_route_label("".into());
         }
 
-        // Список роликов (с поиском). Полное место и имя контейнера считаются один раз
-        // на контейнер, а не на каждый ролик (этап A, A21).
+        // Список роликов (с поиском). Строка «имя контейнера + полное место» считается
+        // один раз на место (контейнер, тип хранения, секция, уровень, примечание),
+        // а не на каждый ролик (этап A, A21). Ключ обязан включать секцию/уровень/примечание:
+        // ролики в одном контейнере стоят в разных секциях, и поиск по ним ищет место.
         let q = st.search.trim().to_lowercase();
-        let mut place_cache: HashMap<String, String> = HashMap::new();
+        type PlaceKey = (String, StorageKind, u32, u8, String);
+        let mut place_cache: HashMap<PlaceKey, String> = HashMap::new();
         let mut matches = |r: &Roll| -> bool {
             if q.is_empty() {
                 return true;
@@ -1041,13 +1040,20 @@ impl Controller {
             {
                 return true;
             }
+            let loc = &r.location;
             let place = place_cache
-                .entry(r.location.container.clone())
+                .entry((
+                    loc.container.clone(),
+                    loc.storage,
+                    loc.section,
+                    loc.level,
+                    loc.note.clone(),
+                ))
                 .or_insert_with(|| {
                     format!(
                         "{} {}",
-                        b.territory.container_name(&r.location.container),
-                        place_full(&b.territory, &r.location)
+                        b.territory.container_name(&loc.container),
+                        place_full(&b.territory, loc)
                     )
                     .to_lowercase()
                 });

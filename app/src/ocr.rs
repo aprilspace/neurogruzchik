@@ -1045,7 +1045,9 @@ where
             let mut engine: Option<OcrOrt> = None;
             let mut engine_err: Option<String> = None;
             // Кэш последнего удачного ответа: тот же кадр не читается заново (A11).
-            let mut last_hash: Option<u64> = None;
+            // Хэш хранится только для успешного кадра, иначе кэш отдавал бы результат
+            // чужого кадра после неудачного (нашёл QA, C1).
+            let mut last_ok_hash: Option<u64> = None;
             let mut last_ok: Option<ScanUpdate> = None;
             // Watchdog: после кадра дольше 6 с камерные кадры пропускаются 5 с (A32).
             let mut slow_until: Option<Instant> = None;
@@ -1089,23 +1091,23 @@ where
                             continue;
                         }
                         let hash = frame_hash(&rgb);
-                        if last_hash == Some(hash) {
-                            if let Some(prev) = last_ok.as_ref().filter(|u| u.error.is_none()) {
+                        if last_ok_hash == Some(hash) {
+                            if let Some(prev) = last_ok.as_ref() {
                                 let mut cached = prev.clone();
                                 cached.elapsed_ms = 0;
                                 on_update(cached);
                                 continue;
                             }
                         }
-                        last_hash = Some(hash);
                         let u = process_camera(eng, rgb, width, height);
                         if u.error.is_none() {
+                            last_ok_hash = Some(hash);
                             last_ok = Some(u.clone());
                         }
                         u
                     }
                     OcrJob::Photo { path } => {
-                        last_hash = None;
+                        last_ok_hash = None;
                         process_photo(eng, &path)
                     }
                 };

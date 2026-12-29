@@ -122,18 +122,26 @@ fn run_camera(
         if !need_preview && !need_ocr {
             continue;
         }
-        // При повороте 0° буфер отдаётся без копии: кадр 720p — это 2,7 МБ,
-        // которые иначе копируются на каждый проход (этап A, A27).
-        let (rot_rgb, rw, rh) = if rot % 360 == 0 {
-            (std::mem::take(&mut rgb_buf), w, h)
+        // При повороте 0° кадр уходит в OCR без копии. Буфер забираем только когда кадр
+        // действительно нужен распознавателю: иначе превью-кадры (9 раз в секунду)
+        // заново выделяли бы 2,7 МБ (этап A, A27; замечание QA n1).
+        let mut owned: Option<Vec<u8>> = None;
+        let (rw, rh) = if rot % 360 == 0 {
+            if need_ocr {
+                owned = Some(std::mem::take(&mut rgb_buf));
+            }
+            (w, h)
         } else {
-            rotate_rgb(&rgb_buf, w, h, rot)
+            let (v, rw, rh) = rotate_rgb(&rgb_buf, w, h, rot);
+            owned = Some(v);
+            (rw, rh)
         };
+        let rot_rgb: &[u8] = owned.as_deref().unwrap_or(&rgb_buf);
         if need_preview {
             last_preview = now;
             // Человеку показываем кадр так, как его видит OCR: ориентацию выбирает программа.
             let upright = crate::ocr::preferred_rotation() % 360;
-            let (rgba, pw, ph) = downscale_rgba(&rot_rgb, rw, rh, 480);
+            let (rgba, pw, ph) = downscale_rgba(rot_rgb, rw, rh, 480);
             let (rgba, pw, ph) = if upright == 0 {
                 (rgba, pw, ph)
             } else {
@@ -143,7 +151,13 @@ fn run_camera(
         }
         if need_ocr {
             last_ocr = now;
-            (cb.on_ocr_frame)(rot_rgb, rw, rh);
+            let frame = match owned {
+                Some(v) => v,
+                // Поворот 0°, но буфер уже израсходован превью-ветвью — единственный
+                // случай, когда копия неизбежна.
+                None => rgb_buf.clone(),
+            };
+            (cb.on_ocr_frame)(frame, rw, rh);
         }
     }
     let _ = session.close();
