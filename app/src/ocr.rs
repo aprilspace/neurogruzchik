@@ -10,7 +10,7 @@ use geo_types::{Coord, LineString, Polygon};
 use image::imageops::FilterType;
 use image::{DynamicImage, GenericImageView, GrayImage, RgbImage};
 use neurocore::label::{parse_label, LabelLine, LabelParse};
-use pure_onnx_ocr::OcrResult;
+use crate::ocr_port::engine::OcrResult;
 
 use crate::ocr_ort::OcrOrt;
 
@@ -1021,7 +1021,7 @@ mod tests {
     use super::*;
 
     fn boxed_result(pts: Vec<(f64, f64)>, text: &str) -> OcrResult {
-        use pure_onnx_ocr::{Point, Polygon};
+        use geo_types::{Point, Polygon};
         let ring: Vec<Point<f64>> = pts
             .iter()
             .chain(pts.first())
@@ -1429,7 +1429,7 @@ mod tests {
 
     #[test]
     fn geometry_aligns_rotated_boxes() {
-        use pure_onnx_ocr::{Polygon, Point};
+        use geo_types::{Polygon, Point};
         fn boxed(text: &str, cx: f64, cy: f64, angle_deg: f64) -> OcrResult {
             let a = angle_deg.to_radians();
             let (c, s) = (a.cos(), a.sin());

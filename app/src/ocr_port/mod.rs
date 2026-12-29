@@ -8,11 +8,13 @@ pub mod crop;
 pub mod ctc;
 pub mod imgproc;
 pub mod dictionary;
+pub mod engine;
 pub mod paddle_config;
 pub mod postprocessing;
 pub mod preprocessing;
+pub mod recognition;
 
 #[cfg(test)]
-mod parity;
+mod golden;
 
 pub use crop::{crop_quad, min_area_quad};

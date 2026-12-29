@@ -13,15 +13,22 @@ use ndarray::{Array2, Array3, Axis};
 use geo_types::{Coord, LineString};
 use ort::session::Session;
 use ort::value::{TensorRef, Value};
-use crate::ocr_port::{crop_quad, min_area_quad};
-use pure_onnx_ocr::{
-    ColorOrder, DetLimitType, DetPolygonUnclipper,
-    DetPolygonUnclipperConfig, DetPostProcessor, DetPostProcessorConfig, DetPreProcessor,
-    DetPreProcessorConfig, OcrResult, PaddleInferenceConfig, RecDictionary, RecInferenceOutput,
-    RecPostProcessor, RecPostProcessorConfig, RecPreProcessor, RecPreProcessorConfig,
+use crate::ocr_port::crop::{crop_quad, min_area_quad};
+use crate::ocr_port::paddle_config::{ColorOrder, PaddleInferenceConfig};
+use crate::ocr_port::postprocessing::{
+    DetPolygonUnclipper, DetPolygonUnclipperConfig, DetPostProcessor, DetPostProcessorConfig,
 };
-
-use pure_onnx_ocr::Polygon;
+use crate::ocr_port::preprocessing::{
+    DetLimitType, DetPreProcessor, DetPreProcessorConfig, PreprocessedDetInput,
+};
+use crate::ocr_port::recognition::{
+    RecInferenceOutput, RecPostProcessor, RecPostProcessorConfig,
+};
+use crate::ocr_port::dictionary::RecDictionary;
+use crate::ocr_port::preprocessing::{RecPreProcessor, RecPreProcessorConfig};
+use crate::ocr_port::ctc::DecodedSequence;
+use crate::ocr_port::engine::OcrResult;
+use geo_types::Polygon;
 
 const DET_MODEL: &[u8] = include_bytes!("../models/ppocrv6_tiny_det.onnx");
 const DET_YAML: &str = include_str!("../models/ppocrv6_tiny_det.yml");
@@ -62,7 +69,7 @@ impl OcrOrt {
         }
 
         // Постобработка детектора берётся из дефолтов крейта, а не из YAML:
-        // движок на tract работает именно с ними (`det_postprocess_from_model_config`
+        // прежний движок на tract работал именно с ними (`det_postprocess_from_model_config`
         // выключен), и сверка движков требует одинаковых порогов.
         let det_post_cfg = DetPostProcessorConfig::default();
         let unclip_cfg = DetPolygonUnclipperConfig::default();
@@ -74,7 +81,7 @@ impl OcrOrt {
         if let Some(shape) = rec_cfg.rec_image_shape {
             rec_pre_cfg.target_height = shape[1];
             // Ширину полотна берём из модели без самодеятельности: полотно 320 вместо
-            // 640 уже меняет распознанный текст (engine_parity_with_tract), а проверять
+            // 640 уже меняет распознанный текст (сверка движков до A0.4), а проверять
             // такую замену нечем — реальных фото этикеток у агента нет (§0.13, долг).
             rec_pre_cfg.max_width = shape[2];
         }
@@ -203,11 +210,9 @@ impl OcrOrt {
             .collect())
     }
 
-    fn run_det(&self, pre: &pure_onnx_ocr::PreprocessedDetInput) -> Result<Array2<f32>, String> {
-        let view = pre
-            .tensor
-            .to_plain_array_view::<f32>()
-            .map_err(|e| format!("вход детектора: {e}"))?;
+    fn run_det(&self, pre: &PreprocessedDetInput) -> Result<Array2<f32>, String> {
+        // Препроцессор отдаёт ndarray, поэтому вид берём напрямую, без обёртки tract.
+        let view = pre.tensor.view();
         let shape: Vec<usize> = view.shape().to_vec();
         let name = self.det_input.clone();
         let mut session = self.det.borrow_mut();
@@ -238,7 +243,7 @@ impl OcrOrt {
             .map_err(|e| format!("детектор: {e}"))
     }
 
-    fn recognize(&self, crop: &RgbImage) -> Result<pure_onnx_ocr::DecodedSequence, String> {
+    fn recognize(&self, crop: &RgbImage) -> Result<DecodedSequence, String> {
         let mut all = self.recognize_many(std::slice::from_ref(crop))?;
         all.pop()
             .ok_or_else(|| "распознаватель: пустой результат".to_string())
@@ -250,16 +255,13 @@ impl OcrOrt {
     fn recognize_many(
         &self,
         crops: &[RgbImage],
-    ) -> Result<Vec<pure_onnx_ocr::DecodedSequence>, String> {
+    ) -> Result<Vec<DecodedSequence>, String> {
         if crops.is_empty() {
             return Ok(Vec::new());
         }
         let batch = self.rec_pre.process_images(crops)
             .map_err(|e| format!("распознаватель: {e}"))?;
-        let view = batch
-            .tensor
-            .to_plain_array_view::<f32>()
-            .map_err(|e| format!("вход распознавателя: {e}"))?;
+        let view = batch.tensor.view();
         let shape: Vec<usize> = view.shape().to_vec();
         let name = self.rec_input.clone();
         let mut session = self.rec.borrow_mut();
@@ -479,7 +481,6 @@ mod tests {
         );
     }
     use image::{ImageBuffer, Rgb};
-    use pure_onnx_ocr::{DetLimitType, OcrEngineBuilder};
 
     /// Синтетическая «этикетка»: четыре строки штрихов вместо букв.
     /// Шрифта в репозитории нет, детектору и CTC-декодеру форм достаточно.
@@ -504,20 +505,6 @@ mod tests {
             }
         }
         DynamicImage::ImageRgb8(img)
-    }
-
-    fn tract_engine() -> pure_onnx_ocr::OcrEngine {
-        OcrEngineBuilder::new()
-            .det_model_bytes(DET_MODEL.to_vec())
-            .det_config_yaml(DET_YAML)
-            .rec_model_bytes(REC_MODEL.to_vec())
-            .rec_config_yaml(REC_YAML)
-            .det_limit_side_len(DET_LIMIT_SIDE_LEN)
-            .det_limit_type(DetLimitType::Max)
-            .rec_batch_size(1)
-            .inference_threads(1)
-            .build()
-            .expect("tract-движок собирается")
     }
 
     fn ort_available() -> bool {
@@ -659,56 +646,45 @@ mod tests {
     }
 
     /// Скорость в установившемся режиме (после прогрева): числа идут в
-    /// docs/CONTEXT.md §0.5. Холодный первый прогон tract включает компиляцию
-    /// плана под форму входа и для сравнения не годится (замечание QA №2).
+    /// docs/CONTEXT.md §0.5. Замер только по ORT: движок tract удалён (A0.4).
     #[test]
     fn engine_speed_steady_state() {
         if !ort_available() {
             return;
         }
-        use pure_onnx_ocr::{DetInferenceSession, DetPreProcessor, DetPreProcessorConfig};
+        use crate::ocr_port::preprocessing::{DetPreProcessor, DetPreProcessorConfig};
         use std::time::Instant;
 
         let img = label_image();
         let pre = DetPreProcessor::new(DetPreProcessorConfig::default())
             .process(&img)
             .expect("препроцессинг");
-        let tract_det = DetInferenceSession::from_bytes(DET_MODEL).expect("tract-сессия");
         let ort = OcrOrt::build(1).expect("ORT");
         let warm = 1;
         let runs = 3;
-        let mut tram = f64::MAX;
         let mut ortm = f64::MAX;
         for i in 0..=runs {
             let t0 = Instant::now();
-            let _ = tract_det.run(&pre).expect("tract прогон");
-            let t1 = Instant::now();
             let _ = ort.run_det(&pre).expect("ORT прогон");
-            let t2 = Instant::now();
+            let t1 = Instant::now();
             if i >= warm {
-                tram = tram.min((t1 - t0).as_secs_f64() * 1000.0);
-                ortm = ortm.min((t2 - t1).as_secs_f64() * 1000.0);
+                ortm = ortm.min((t1 - t0).as_secs_f64() * 1000.0);
             }
         }
-        eprintln!("детекция (прогрев, лучшее из {runs}): tract {tram:.1} мс, ORT 1 поток {ortm:.1} мс");
+        eprintln!("детекция (прогрев, лучшее из {runs}): ORT 1 поток {ortm:.1} мс");
 
         let crop = image::imageops::crop_imm(&img.to_rgb8(), 40, 30, 400, 60).to_image();
-        let full_tract = tract_engine();
-        let mut tr = f64::MAX;
         let mut or = f64::MAX;
         for i in 0..=runs {
             let t0 = Instant::now();
-            let _ = full_tract.run_from_image(&DynamicImage::ImageRgb8(crop.clone()));
-            let t1 = Instant::now();
             let _ = ort.run_from_image(&DynamicImage::ImageRgb8(crop.clone())).expect("ORT кроп");
-            let t2 = Instant::now();
+            let t1 = Instant::now();
             if i >= warm {
-                tr = tr.min((t1 - t0).as_secs_f64() * 1000.0);
-                or = or.min((t2 - t1).as_secs_f64() * 1000.0);
+                or = or.min((t1 - t0).as_secs_f64() * 1000.0);
             }
         }
         eprintln!(
-            "кроп 400x60, полный конвейер (прогрев, лучшее из {runs}): tract {tr:.1} мс, ORT 1 поток {or:.1} мс"
+            "кроп 400x60, полный конвейер (прогрев, лучшее из {runs}): ORT 1 поток {or:.1} мс"
         );
         // Стоимость распознавания только по готовым рамкам: её платим на повторном
         // проходе после выравнивания наклона (docs/CONTEXT.md §0.8).
@@ -724,83 +700,8 @@ mod tests {
             }
         }
         eprintln!("распознавание 4 кропов без детекции (прогрев, лучшее из {runs}): ORT {rec:.1} мс");
-        // Числа сравнения движков только печатаются: секунды на раннере CI плавают
-        // (QA раунды 12–14). Корректность ORT держит `engine_parity_with_tract`
-        // (сверка результатов), здесь — замер скорости для §0.8.
+        // Числа только печатаются: секунды на раннере CI плавают (QA раунды 12–14),
+        // поэтому утверждений по времени здесь нет — это замер для §0.8.
     }
 
-    #[test]
-    fn engine_parity_with_tract() {
-        if !ort_available() {
-            return;
-        }
-        let img = label_image();
-        // Числовая сверка: один и тот же вход, два рантайма.
-        {
-            use pure_onnx_ocr::{DetInferenceSession, DetPreProcessor, DetPreProcessorConfig};
-            let pre = DetPreProcessor::new(DetPreProcessorConfig::default())
-                .process(&img).expect("препроцессинг");
-            let map_tract = DetInferenceSession::from_bytes(DET_MODEL)
-                .expect("tract-сессия")
-                .run(&pre).expect("tract прогон").probability_map;
-            let ort_engine = OcrOrt::build(1).expect("ORT");
-            let map_ort = {
-                let pre2 = DetPreProcessor::new(DetPreProcessorConfig::default())
-                    .process(&img).expect("препроцессинг");
-                ort_engine.run_det(&pre2).expect("ORT прогон")
-            };
-            let diff = map_tract
-                .iter()
-                .zip(map_ort.iter())
-                .map(|(a, b)| (a - b).abs())
-                .fold(0.0f32, f32::max);
-            let above = |m: &Array2<f32>| m.iter().filter(|v| **v > 0.2).count();
-            eprintln!(
-                "карта детектора: tract max {:.3} выше 0.2 {} / ORT max {:.3} выше 0.2 {}; max|Δ| {:.6}",
-                map_tract.iter().fold(0.0f32, |a, b| a.max(*b)), above(&map_tract),
-                map_ort.iter().fold(0.0f32, |a, b| a.max(*b)), above(&map_ort),
-                diff
-            );
-            assert!(diff < 1e-3, "карты детектора расходятся: max|Δ| {diff}");
-        }
-        let tract = tract_engine().run_from_image(&img).expect("tract распознал");
-        let ort = OcrOrt::build(1)
-            .expect("ORT-движок собирается")
-            .run_from_image(&img)
-            .expect("ORT распознал");
-
-        assert_eq!(
-            tract.len(),
-            ort.len(),
-            "число найденных строк: tract {} / ORT {}",
-            tract.len(),
-            ort.len()
-        );
-        for (i, (a, b)) in tract.iter().zip(ort.iter()).enumerate() {
-            assert_eq!(
-                a.text, b.text,
-                "текст строки {i}: tract {:?} / ORT {:?}",
-                a.text, b.text
-            );
-            assert!(
-                (a.confidence - b.confidence).abs() < 0.05,
-                "уверенность строки {i}: tract {} / ORT {}",
-                a.confidence,
-                b.confidence
-            );
-            for (ca, cb) in a
-                .bounding_box
-                .exterior()
-                .coords()
-                .zip(b.bounding_box.exterior().coords())
-            {
-                assert!(
-                    (ca.x - cb.x).abs() <= 2.0 && (ca.y - cb.y).abs() <= 2.0,
-                    "рамка строки {i}: {:?} против {:?}",
-                    (ca.x, ca.y),
-                    (cb.x, cb.y)
-                );
-            }
-        }
-    }
 }

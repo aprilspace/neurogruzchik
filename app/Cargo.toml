@@ -15,7 +15,6 @@ crate-type = ["cdylib"]
 # fontconfig/X11 и сборка идёт на любой машине. Android-бэкенд — только под target.
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-18", "image-default-formats", "renderer-software"] }
 neurocore = { path = "../core" }
-pure-onnx-ocr = "0.3.2"
 image = "0.25"
 # Инференс: ONNX Runtime загружается из lib/arm64-v8a/libonnxruntime.so
 # (load-dynamic), пре/постобработка — из pure-onnx-ocr. Числа: docs/CONTEXT.md §0.5–0.6.
@@ -40,7 +39,6 @@ jni = "0.21"
 
 # Эталонный движок для сверки на хосте (APK его не содержит).
 [target.'cfg(not(target_os = "android"))'.dev-dependencies]
-tract-onnx = "0.23.9"
 
 [build-dependencies]
 slint-build = "1.19.1"
