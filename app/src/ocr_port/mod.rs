@@ -5,5 +5,11 @@
 //! инференса, затем пре/постобработка с заменой тензоров tract на `ndarray`.
 
 pub mod crop;
+pub mod ctc;
+pub mod dictionary;
+pub mod paddle_config;
+
+#[cfg(test)]
+mod parity;
 
 pub use crop::{crop_quad, min_area_quad};
