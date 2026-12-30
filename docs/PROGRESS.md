@@ -21,3 +21,4 @@
 | 12-30 08:44 | `c9052bc` | защёлки процесса: `docs/STAGE.lock`, `scripts/stage_lock.py`, `.githooks/pre-commit`, отказ релиза (exit 10) и QA (exit 3) при локе |
 | 12-30 08:49 | `1eaeeb0` | защёлки лока опубликованы (1eaeeb0), CI 52673503733 success; черновик Territory-отмены в stash |
 | 12-30 08:52 | `d6cf3a5` | доделаны защёлки: тег-запрет в pre-push, требование тестов при checks=on, аудит лока (находит 9 нарушений 29-30.12) |
+| 12-30 08:58 | `2165122` | ночной привод: очередь docs/QUEUE.md, scripts/night_loop.py (--spawn/--status/--report), сторож простоя 25 мин |
