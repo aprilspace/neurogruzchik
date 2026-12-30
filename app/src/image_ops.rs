@@ -3,13 +3,25 @@
 //! проверять тестами на обычной машине.
 
 /// Поворот RGB-буфера по часовой стрелке на 0/90/180/270 градусов.
+/// Продуктовый код зовёт `rotate_rgb_into` (без аллокации), эта обёртка — для тестов.
+#[cfg(test)]
 pub fn rotate_rgb(rgb: &[u8], w: u32, h: u32, deg: u32) -> (Vec<u8>, u32, u32) {
+    let mut out = Vec::new();
+    let (nw, nh) = rotate_rgb_into(rgb, w, h, deg, &mut out);
+    (out, nw, nh)
+}
+
+/// Тот же поворот, но в переданный буфер: при достаточной ёмкости `out` аллокации нет.
+/// Камера поворачивает так каждый кадр превью (9 раз в секунду), и новая аллокация на
+/// 2,76 МБ за кадр — это ~25 МБ/с мусора (этап A, A12).
+pub fn rotate_rgb_into(rgb: &[u8], w: u32, h: u32, deg: u32, out: &mut Vec<u8>) -> (u32, u32) {
     let deg = deg % 360;
     let (wu, hu) = (w as usize, h as usize);
     match deg {
         90 | 270 => {
             let (nw, nh) = (h, w);
-            let mut out = vec![0u8; nw as usize * nh as usize * 3];
+            out.clear();
+            out.resize(nw as usize * nh as usize * 3, 0);
             for ny in 0..nh as usize {
                 for nx in 0..nw as usize {
                     let (sx, sy) = if deg == 90 {
@@ -22,10 +34,11 @@ pub fn rotate_rgb(rgb: &[u8], w: u32, h: u32, deg: u32) -> (Vec<u8>, u32, u32) {
                     out[di..di + 3].copy_from_slice(&rgb[si..si + 3]);
                 }
             }
-            (out, nw, nh)
+            (nw, nh)
         }
         180 => {
-            let mut out = vec![0u8; rgb.len()];
+            out.clear();
+            out.resize(rgb.len(), 0);
             for ny in 0..hu {
                 for nx in 0..wu {
                     let si = ((hu - 1 - ny) * wu + (wu - 1 - nx)) * 3;
@@ -33,9 +46,13 @@ pub fn rotate_rgb(rgb: &[u8], w: u32, h: u32, deg: u32) -> (Vec<u8>, u32, u32) {
                     out[di..di + 3].copy_from_slice(&rgb[si..si + 3]);
                 }
             }
-            (out, w, h)
+            (w, h)
         }
-        _ => (rgb.to_vec(), w, h),
+        _ => {
+            out.clear();
+            out.extend_from_slice(rgb);
+            (w, h)
+        }
     }
 }
 
@@ -123,6 +140,29 @@ mod tests {
         assert_eq!(out, rgb);
         let (out360, _, _) = rotate_rgb(&rgb, w, h, 360);
         assert_eq!(out360, rgb);
+    }
+
+    #[test]
+    fn rotate_rgb_into_reuses_buffer_without_reallocation() {
+        let (rgb, w, h) = (vec![9u8; 640 * 480 * 3], 640u32, 480u32);
+        let mut out = Vec::new();
+        let (nw, nh) = rotate_rgb_into(&rgb, w, h, 90, &mut out);
+        assert_eq!((nw, nh), (480, 640));
+        assert_eq!(out, rotate_rgb(&rgb, w, h, 90).0);
+        let cap = out.capacity();
+        let ptr = out.as_ptr();
+
+        // Второй и третий кадры идут в тот же буфер: ни новой ёмкости, ни нового адреса.
+        for _ in 0..3 {
+            let (nw, nh) = rotate_rgb_into(&rgb, w, h, 90, &mut out);
+            assert_eq!((nw, nh), (480, 640));
+            assert_eq!(out.capacity(), cap, "буфер не перевыделяется");
+            assert_eq!(out.as_ptr(), ptr, "адрес буфера тот же");
+        }
+        // Другой поворот в тот же буфер тоже без новой ёмкости (кадр меньше).
+        let (nw, nh) = rotate_rgb_into(&rgb, w, h, 180, &mut out);
+        assert_eq!((nw, nh), (640, 480));
+        assert_eq!(out.capacity(), cap);
     }
 
     #[test]

@@ -13,7 +13,7 @@ use camera::{
     RgbConverter, SubscriptionOptions,
 };
 
-use crate::image_ops::{downscale_rgba, rotate_rgb, rotate_rgba};
+use crate::image_ops::{downscale_rgba, rotate_rgb_into, rotate_rgba};
 
 pub struct CameraCallbacks {
     pub on_preview: Box<dyn Fn(Vec<u8>, u32, u32) + Send>,
@@ -74,6 +74,9 @@ fn run_camera(
 
     let mut converter = RgbConverter::new();
     let mut rgb_buf: Vec<u8> = Vec::new();
+    // Буфер поворота переиспользуется между кадрами: при 90° камера поворачивает каждый
+    // кадр превью, и аллокация на 2,76 МБ за кадр давала ~25 МБ/с мусора (этап A, A12).
+    let mut rot_buf: Vec<u8> = Vec::new();
     let mut last_preview = Instant::now()
         .checked_sub(Duration::from_secs(1))
         .unwrap_or_else(Instant::now);
@@ -122,26 +125,31 @@ fn run_camera(
         if !need_preview && !need_ocr {
             continue;
         }
-        // При повороте 0° кадр уходит в OCR без копии. Буфер забираем только когда кадр
-        // действительно нужен распознавателю: иначе превью-кадры (9 раз в секунду)
-        // заново выделяли бы 2,7 МБ (этап A, A27; замечание QA n1).
-        let mut owned: Option<Vec<u8>> = None;
-        let (rw, rh) = if rot % 360 == 0 {
-            if need_ocr {
-                owned = Some(std::mem::take(&mut rgb_buf));
-            }
-            (w, h)
+        // Превью читает повёрнутый кадр на месте, OCR получает свою копию: так кадры
+        // превью (9 раз в секунду) не выделяют память вообще, а платит только OCR
+        // (раз в 900 мс) — этап A, A12 (остаток A27).
+        // Кадр для OCR забирается сразу: превью читает его, пока владение ещё здесь.
+        let (rw, rh, ocr_frame): (u32, u32, Option<Vec<u8>>) = if rot % 360 == 0 {
+            // Поворот 0°: превью читает буфер конвертера, OCR забирает его себе.
+            let taken = if need_ocr {
+                Some(std::mem::take(&mut rgb_buf))
+            } else {
+                None
+            };
+            (w, h, taken)
         } else {
-            let (v, rw, rh) = rotate_rgb(&rgb_buf, w, h, rot);
-            owned = Some(v);
-            (rw, rh)
+            let (rw, rh) = rotate_rgb_into(&rgb_buf, w, h, rot, &mut rot_buf);
+            let copy = if need_ocr { Some(rot_buf.clone()) } else { None };
+            (rw, rh, copy)
         };
-        let rot_rgb: &[u8] = owned.as_deref().unwrap_or(&rgb_buf);
         if need_preview {
             last_preview = now;
             // Человеку показываем кадр так, как его видит OCR: ориентацию выбирает программа.
             let upright = crate::ocr::preferred_rotation() % 360;
-            let (rgba, pw, ph) = downscale_rgba(rot_rgb, rw, rh, 480);
+            let src: &[u8] = ocr_frame
+                .as_deref()
+                .unwrap_or(if rot % 360 == 0 { &rgb_buf } else { &rot_buf });
+            let (rgba, pw, ph) = downscale_rgba(src, rw, rh, 480);
             let (rgba, pw, ph) = if upright == 0 {
                 (rgba, pw, ph)
             } else {
@@ -151,10 +159,10 @@ fn run_camera(
         }
         if need_ocr {
             last_ocr = now;
-            // Буфер забран выше во всех ветках, где нужен OCR-кадр; клон — страховка,
-            // сюда попадать не должны.
-            let frame = owned.unwrap_or_else(|| rgb_buf.clone());
-            (cb.on_ocr_frame)(frame, rw, rh);
+            // `need_ocr` обе ветки выше уже отработали, поэтому кадр есть всегда.
+            if let Some(frame) = ocr_frame {
+                (cb.on_ocr_frame)(frame, rw, rh);
+            }
         }
     }
     let _ = session.close();
