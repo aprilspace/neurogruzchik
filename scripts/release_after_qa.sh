@@ -39,6 +39,13 @@ if [ -z "${OpenHandsCloudFreeDeepSeek:-}" ]; then
   exit 9
 fi
 
+# Лок этапа: пока идёт этап одним проходом без проверок, публикация запрещена.
+# Проверка стоит после PAT, чтобы отказ без PAT остался с кодом 9 (M-4).
+if ! python3 scripts/stage_lock.py --check release; then
+  log "релиз запрещён локом этапа (docs/STAGE.lock) — лок снимает владелец или технадзор"
+  exit 10
+fi
+
 verdict() {
   [ -s "$REPORT" ] || return 1
   head -2 "$REPORT" | grep -q "reviewed_sha: $SHA" || return 1

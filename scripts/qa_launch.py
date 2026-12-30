@@ -211,6 +211,14 @@ def watch_for_errors(base, key, conversation_id, seconds):
 
 
 def main():
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from stage_lock import blocked as lock_blocked
+
+    reason = lock_blocked('qa')
+    if reason:
+        print(f'ОТКАЗ: {reason}', file=sys.stderr)
+        return 3
+
     ap = argparse.ArgumentParser()
     ap.add_argument('--sha', required=True, help='exact commit SHA QA must verify')
     ap.add_argument('--title', required=True)
@@ -293,4 +301,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main() or 0)

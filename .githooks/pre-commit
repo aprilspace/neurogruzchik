@@ -1,0 +1,6 @@
+#!/bin/sh
+# Лок этапа: не даёт закоммитить QA-отчёт или подъём версии, пока идёт этап
+# одним проходом без проверок по ходу (AGENTS.md, «Лок этапа»).
+cd "$(git rev-parse --show-toplevel)" || exit 0
+[ -f scripts/stage_lock.py ] || exit 0
+exec python3 scripts/stage_lock.py --staged
