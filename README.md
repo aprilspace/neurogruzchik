@@ -7,7 +7,8 @@
 Написано на **Rust + Slint** (NativeActivity): нет Java/Kotlin-кода приложения
 и нет Gradle. JNI используется только для системных вызовов Android
 (разрешения, камера, файлы) — см. `app/src/android_glue.rs`.
-Сборка — `cargo-apk2` на GitHub Actions, целевой ABI — **arm64-v8a**, Android 8.0+ (API 26+).
+Сборка — `cargo-apk2` **локально** (`scripts/local_apk.sh`), целевой ABI — **arm64-v8a**, Android 8.0+ (API 26+).
+GitHub Actions APK не собирает: там только тесты и проверки (решение владельца 30.12.2026).
 Package ID: `com.aprilspace.neurogruzchik`.
 
 - **Ядро `neurocore`** (`core/`, без UI) — модели, схема территории, маршрутизация,
@@ -218,58 +219,60 @@ Package ID: `com.aprilspace.neurogruzchik`.
 ### Подпись
 
 Релизный APK подписывается **постоянным** ключом NeuroGruzchik Release
-(PKCS12, RSA 2048, CN=NeuroGruzchik Release). Ключ хранится только в секретах
-GitHub Actions (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`) и
-локально у владельца; в репозиторий он не попадает. Благодаря постоянному ключу
+(PKCS12, RSA 2048, CN=NeuroGruzchik Release). Ключ лежит в окружении сборки
+(`ANDROID_KEYSTORE_BASE64` или `ANDROID_KEYSTORE_PATH` плюс
+`ANDROID_KEYSTORE_PASSWORD`); в репозиторий он не попадает. Благодаря постоянному ключу
 следующие версии можно устанавливать поверх предыдущих (обновление APK).
 
-Если секреты не настроены, workflow предупреждает и собирает APK временным
-ключом — такой APK не предназначен для обновлений. Публикация GitHub Release
-без постоянного ключа запрещена отдельной проверкой в workflow.
+Без постоянного ключа сборка не начинается: `scripts/local_apk.sh` отказывает
+до установки Android-среды. Временная (отладочная) подпись запрещена владельцем —
+такой APK нельзя устанавливать поверх предыдущих версий.
 
 ## Сборка
 
-### Автоматически (GitHub Actions)
+APK собирается **только локально** (решение владельца 30.12.2026, `docs/CONTEXT.md`
+§0.26). GitHub Actions APK не собирает и релизы не публикует: там прогоняются тесты
+ядра и приложения и проверки зависимостей.
 
-Workflow `.github/workflows/android-app.yml` запускается на push в `main`
-(изменения в `app/**`, `core/**`) или вручную (`workflow_dispatch`):
-
-1. JDK 17, Android SDK (platform 35, build-tools 35.0.0, NDK 30.0.16248370);
-2. Rust stable + цель `aarch64-linux-android`, `cargo-apk2`;
-3. подготовка постоянного ключа подписи из секретов;
-4. `cargo test --release` в `core` (66 юнит-тестов + 1 интеграционный тест
-   `core/tests/app_integration.rs`, повторяющий сценарий «как в приложении»)
-   и `cargo test` в `app` (48 тестов: повороты и замеры кадра, геометрия и наклон OCR,
-   хранилище и сохранение, подтверждения, drag, карта);
-5. проверка связности: `app/Cargo.toml` зависит от `neurocore`, `app/src/lib.rs`
-   использует `neurocore::*`, `slint::include_modules!`, `android_main`, без
-   остатков прототипа;
-6. `cargo apk2 build --target aarch64-linux-android --lib --release` в `app`;
-7. выбор **подписанного** APK (промежуточный `*-unaligned.apk` исключён),
-   проверка `aapt2` (package ID, версия, ABI) и `apksigner` (подпись), артефакт `dist/`;
-8. публикация GitHub Release — только при ручном запуске с `publish_release=true`;
-   тег задаётся входом `release_tag` (по умолчанию `v0.2.0`) и переставляется на
-   собранный коммит. Если тег уже существует, правило GitHub «immutable releases»
-   может потребовать повторить публикацию без пересоздания тега.
-
-### Локально (без GitHub Actions)
+### Локально (единственный путь сборки APK)
 
 ```bash
-. scripts/dev_env.sh          # карго и артефакты вне рабочей копии + disk_guard
+. scripts/dev_env.sh          # cargo и артефакты вне рабочей копии + disk_guard
 scripts/local_apk.sh          # ставит JDK/SDK/NDK при первом запуске и собирает APK
 ```
 
-`scripts/local_apk.sh` собирает `arm64-v8a` тем же `cargo apk2`, что и CI, и кладёт
-готовый подписанный APK в `~/build/dist/neurogruzchik-arm64-v8a.apk` вместе с
-`SHA256SUMS.txt`. Первый запуск скачивает JDK 17, Android SDK/NDK (≈3 ГБ) в
+`scripts/local_apk.sh` собирает `arm64-v8a` через `cargo apk2` и кладёт готовый
+подписанный APK в `~/build/dist/neurogruzchik-arm64-v8a.apk` вместе с
+`SHA256SUMS.txt`. Первый запуск скачивает JDK 17 и Android SDK/NDK (≈3 ГБ) в
 `~/build/android` — вне 25-гигабайтного `/workspace`, поэтому место разработки не
 расходуется (см. `docs/CONTEXT.md` §0.3).
 
 Ключ подписи: всегда и только `CN=NeuroGruzchik Release` — другого ключа для APK нет.
-В CI он берётся из секретов `ANDROID_KEYSTORE_BASE64`/`ANDROID_KEYSTORE_PASSWORD`,
-локально — из тех же переменных окружения (или `ANDROID_KEYSTORE_PATH`). Без ключа
-`scripts/local_apk.sh` завершается ошибкой и APK не собирает; после сборки подпись
-проверяется через `apksigner` и при несовпадении DN файл удаляется.
+Ключ берётся из окружения (`ANDROID_KEYSTORE_BASE64` или `ANDROID_KEYSTORE_PATH` плюс
+`ANDROID_KEYSTORE_PASSWORD`). Без ключа `scripts/local_apk.sh` завершается ошибкой и
+APK не собирает; после сборки подпись проверяется через `apksigner`, и при несовпадении
+DN файл удаляется.
+
+Публикация релиза — из локально собранного APK: `scripts/release_guard.py` (отчёт
+независимого QA с вердиктом READY на этот SHA), затем `gh release create` с APK и
+`SHA256SUMS.txt` из `~/build/dist`. Тело релиза — `scripts/changelog.py --tag <tag>`.
+
+### GitHub Actions: тесты и проверки (APK не собирает)
+
+Workflow `.github/workflows/android-app.yml` запускается на push в `main`
+(изменения в `app/**`, `core/**`) или вручную и делает:
+
+1. Rust stable, тесты ядра (`cargo test` в `core`: 75 тестов, включая
+   интеграционный `core/tests/app_integration.rs`) и приложения (`cargo test` в `app`:
+   96 тестов);
+2. проверку связности: `app/Cargo.toml` зависит от `neurocore`, `app/src/lib.rs`
+   использует `neurocore::*`, `slint::include_modules!`, `android_main`, без
+   остатков прототипа;
+3. `scripts/check_android_deps.py` — зависимости, доступные только хосту, не должны
+   попасть в APK.
+
+Шаги сборки APK и публикации релиза в workflow пока остаются, но не используются:
+сборка только локальная. Их удаление — отдельный шаг (docs/QUEUE.md, п. 7).
 
 ## Структура репозитория
 

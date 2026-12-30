@@ -43,9 +43,12 @@ triggers:
   `python3 scripts/qa_cloud.py --prompt-file <промпт> --out docs/qa/<этап>-qa-N.md`.
   Отчёт приходит внутри `finish`; локальный Agent Server (`127.0.0.1:60000`) отвечает 401.
 - Разработчик не пишет `docs/qa/*` и не проводит приёмочный QA.
+- Сборка APK — только локально: `scripts/local_apk.sh` (нужен постоянный ключ в
+  окружении). GitHub Actions APK не собирает (docs/CONTEXT.md §0.26).
 - Релиз только после READY: `python3 scripts/release_guard.py --tag vX.Y.Z --sha <sha>`,
-  затем `gh workflow run android-app.yml -f publish_release=true -f release_tag=vX.Y.Z`
-  с `GH_TOKEN=$OpenHandsCloudFreeDeepSeek`; после — проверить ассеты и SHA256.
+  затем `gh release create vX.Y.Z` с `~/build/dist/neurogruzchik-arm64-v8a.apk` и
+  `SHA256SUMS.txt` (`GH_TOKEN=$OpenHandsCloudFreeDeepSeek`); после — проверить ассеты
+  и SHA256.
 
 ## 6. Итоговый отчёт
 

@@ -205,8 +205,9 @@ git -c credential.helper= -c credential.helper='!f() { echo "username=aprilspace
   <40hex>` дописывает в промпт обязательный `git checkout` этого коммита, а QA сверяет
   `git rev-parse HEAD`. Требовать worktree в облаке запрещено — такого окружения там нет
   (26.12.2026 QA вернул NOT READY по этому ложному предусловию).
-- Релиз — только после READY (`scripts/release_guard.py` и шаг CI); `scripts/check_android_deps.py`
-  в CI ловит зависимости, доступные только хосту.
+- Релиз — только после READY (`scripts/release_guard.py` запускается локально перед
+  публикацией); `scripts/check_android_deps.py` проверяет, что в APK не попали
+  зависимости, доступные только хосту.
 
 ## Железные правила процесса (нарушать нельзя)
 
@@ -231,8 +232,9 @@ git -c credential.helper= -c credential.helper='!f() { echo "username=aprilspace
    → событие с `tool_name=finish` → `observation.content[].text`.
 4. **Релиз только после READY.** Перед публикацией: `python3 scripts/release_guard.py
    --tag vX.Y.Z --sha <коммит>` (код 0 = есть отчёт независимого QA с вердиктом READY
-   для этого коммита). CI делает ту же проверку в шаге «Require independent QA report»,
-   поэтому обойти её нельзя. Отчёт QA коммитится в `docs/qa/` до запуска релиза.
+   для этого коммита). Guard запускается локально перед `gh release create`, и
+   обойти его нельзя: без READY или записи решения владельца он отказывает. Отчёт QA
+   коммитится в `docs/qa/` до публикации релиза.
 5. **Что разработчик может сам:** `cargo test`/`cargo check`, чтение кода, поиск
    дефектов, исправления. Это «самопроверка», а не QA: её результат нельзя выдавать
    за приёмочный отчёт.
@@ -307,7 +309,8 @@ APK собирается `cargo-apk2`.
   SQLite через rusqlite, задания, история). Без UI. Здесь же тесты (`cargo test`).
 - `app/` — приложение: `app/ui/app.slint` (Slint) + `app/src/lib.rs` (контроллер).
 - `proto/` — минимальный прототип (доказательство сборки), в релизный APK **не входит**.
-- `.github/workflows/android-app.yml` — тесты ядра, сборка ARM64 APK, проверки, Release.
+- `.github/workflows/android-app.yml` — тесты ядра и приложения, проверки
+  зависимостей. APK собирается локально, Release публикуется из локального APK.
 
 ## Окружение разработки (важно)
 
@@ -333,14 +336,18 @@ APK собирается `cargo-apk2`.
   `git -c credential.helper= -c credential.helper='!f() { echo "username=aprilspace";
   echo "password=$OpenHandsCloudFreeDeepSeek"; }; f' push origin main`.
   Проверка права записи без побочных эффектов — `push --dry-run` той же командой.
-- Сборка APK — только в GitHub Actions (`ubuntu-latest`, NDK r30, JDK 17, cargo-apk2).
+- **Сборка APK — только локально**: `scripts/local_apk.sh` (JDK 17, SDK/NDK 35,
+  `cargo apk2`). GitHub Actions для сборки APK не используется — решение владельца
+  30.12.2026, `docs/CONTEXT.md` §0.26. Workflow `android-app.yml` остаётся для
+  тестов ядра и приложения и проверок зависимостей, но APK не собирает.
 - Локальный `cargo check`/`cargo test` возможен только если в окружении есть
   переносимый Rust (в прошлом использовались `C:\Apps\w64devkit\bin`, `~/.cargo/bin`,
   `winlibs` для линковки sqlite); если нет — проверять через CI.
 - **Linux-сандбокс без системных библиотек (проверено в v0.6.0).** `rustup` ставится
   без root, ядро тестируется обычно (`cd core && cargo test`). Для `app` сборка падает
-  на `yeslogic-fontconfig-sys` (нет `pkg-config`/`libfontconfig-dev`), а APK всё равно
-  собирает CI. Обход для локальной проверки кода и `.slint`:
+  на `yeslogic-fontconfig-sys` (нет `pkg-config`/`libfontconfig-dev`); APK собирается
+  локально отдельным путём (`scripts/local_apk.sh`, §0.26), хостовая проверка `app`
+  ему не мешает. Обход для локальной проверки кода и `.slint`:
   1. положить в `~/bin` заглушку `pkg-config` (отвечает `2.13.0` на `--modversion`,
      `-lfontconfig` на `--libs`/`--cflags`, код 0 на остальное — с пустым `--libs`
      build-скрипт `yeslogic-fontconfig-sys` падает), поставить `PATH=$HOME/bin:$PATH`;
@@ -368,14 +375,16 @@ APK собирается `cargo-apk2`.
    `keytool`, а без ключа **отказывается** работать ещё до установки Android-среды.
    Правки, влияющие на сборку (NDK, `Cargo.toml`, workflow, модели),
    проверяются локальной сборкой до merge.
-2. Публикация Release — только вручную (`workflow_dispatch`):
-   `publish_release=true`, `release_tag=vX.Y.Z` (обязателен). Workflow создаёт тег
-   на собранном коммите, если его нет, и **не двигает** существующий; требует
-   постоянный ключ подписи; загружает `neurogruzchik-arm64-v8a.apk` и `SHA256SUMS.txt`.
-   Проверка SHA256 перед загрузкой обязательна (`SHA256SUMS.txt` сверяется локально).
+2. Публикация Release — только вручную и только из **локально** собранного APK:
+   `scripts/local_apk.sh` → `scripts/release_guard.py --tag vX.Y.Z --sha <коммит>` →
+   `gh release create vX.Y.Z ~/build/dist/neurogruzchik-arm64-v8a.apk
+   ~/build/dist/SHA256SUMS.txt --title "vX.Y.Z" --notes "$(python3
+   scripts/changelog.py --tag vX.Y.Z)"`. Тег ставится на проверенный коммит и **не
+   двигается**; SHA256 сверяется локально перед загрузкой; никогда `--prerelease` и
+   никогда draft. CI APK не собирает и релиз не публикует (§0.26 в `docs/CONTEXT.md`).
 3. **Подпись — только `CN=NeuroGruzchik Release`, абсолютно для всех APK, без
-   исключений** (правило владельца, 27.12.2026). Ключ лежит в секретах
-   `ANDROID_KEYSTORE_BASE64` и `ANDROID_KEYSTORE_PASSWORD`. Отладочный, локальный,
+   исключений** (правило владельца, 27.12.2026). Ключ лежит в окружении сборки:
+   `ANDROID_KEYSTORE_BASE64` (или `ANDROID_KEYSTORE_PATH`) и `ANDROID_KEYSTORE_PASSWORD`. Отладочный, локальный,
    ephemeral и любой другой ключ запрещён: APK с другой подписью не собирается и не
    публикуется. `scripts/local_apk.sh` без постоянного ключа завершается ошибкой и не
    оставляет файл; после сборки подпись проверяется через `apksigner` и APK удаляется,
@@ -625,7 +634,7 @@ QA-отчёта 29–30.12) зафиксированы в `docs/PLAN.md` как 
 - Если место кончилось: `rm -rf "$CARGO_TARGET_DIR"` и повторить сборку — кэш реестра
   и исходники не страдают. Никогда не удалять рабочую копию ради места.
 
-## Доставка APK без GitHub Actions
+## Сборка и доставка APK (локально, единственный путь)
 
 - `scripts/local_apk.sh` собирает релизный `arm64-v8a` APK локально (JDK 17, SDK/NDK 35,
   `cargo apk2`) и кладёт результат в `~/build/dist` с `SHA256SUMS.txt`; среда ставится
@@ -643,11 +652,13 @@ QA-отчёта 29–30.12) зафиксированы в `docs/PLAN.md` как 
   (`contents=write` → 403 `Resource not accessible by integration`). Push и релиз — через
   PAT из секрета `$OpenHandsCloudFreeDeepSeek` со сбросом цепочки helper:
   `git -c credential.helper= -c credential.helper='!f() { echo "username=aprilspace"; echo "password=$OpenHandsCloudFreeDeepSeek"; }; f' push origin main`.
-- **Локальный релизный APK требует постоянного ключа в окружении.** Он есть только в
-  секретах GitHub, поэтому по умолчанию релизная сборка идёт в CI по кнопке
-  (`publish_release=true`, `release_tag=vX.Y.Z`). Локально `scripts/local_apk.sh`
-  работает, если владелец положил ключ: `ANDROID_KEYSTORE_BASE64` или
-  `ANDROID_KEYSTORE_PATH` плюс `ANDROID_KEYSTORE_PASSWORD`.
-- Релиз в GitHub (`publish_release=true` + тег) требует: доступ на запись в репозиторий,
-  секреты `ANDROID_KEYSTORE_BASE64`/`ANDROID_KEYSTORE_PASSWORD` и QA-отчёт `READY`
-  в `docs/qa/` по тому же SHA (проверяет `scripts/release_guard.py`).
+- **Релизный APK требует постоянного ключа в окружении сборки.** Сборка идёт
+  локально, поэтому ключ должен быть в окружении: `ANDROID_KEYSTORE_BASE64` или
+  `ANDROID_KEYSTORE_PATH` плюс `ANDROID_KEYSTORE_PASSWORD`. Без ключа
+  `scripts/local_apk.sh` отказывает до установки Android-среды, чтобы отказ не
+  стоил трёх гигабайт скачивания. Ключ кладёт владелец; в репозиторий и в секреты
+  GitHub он не переносится.
+- Релиз в GitHub требует: доступ на запись в репозиторий, локально собранный
+  подписанный APK из `~/build/dist` с `SHA256SUMS.txt` и QA-отчёт `READY` в
+  `docs/qa/` по тому же SHA (`scripts/release_guard.py --tag vX.Y.Z --sha <коммит>`
+  запускается локально перед `gh release create`).

@@ -162,9 +162,11 @@ Developer **не проводит приёмочный QA и не пишет `do
 
 - `scripts/release_guard.py --tag vX.Y.Z --sha <коммит>` — код 0 только если в `docs/qa/`
   есть отчёт с вердиктом **READY** для этого коммита. Проверяет и человек, и CI.
-- Шаг CI «Require independent QA report (READY) for this commit» в
-  `.github/workflows/android-app.yml` — при `publish_release=true` релиз не создаётся
-  без такого отчёта, тег не ставится, обойти шаг нельзя.
+- С 30.12.2026 APK собирается и релиз публикуется локально, поэтому второй
+  предохранитель — обязательный запуск `release_guard.py` перед `gh release create`
+  (AGENTS.md, железное правило 4). Шаг «Require independent QA report (READY)» в
+  `.github/workflows/android-app.yml` остался от прежнего порядка и не используется
+  (docs/QUEUE.md, п. 7).
 
 Если локального Agent Server нет (сандбокс без Agent Canvas), QA поднимается отдельной
 облачной сессией (`POST /api/v1/app-conversations`) на точном SHA и получает полный
@@ -182,7 +184,8 @@ Developer **не проводит приёмочный QA и не пишет `do
 2. после отчёта меняются только `docs/` и `scripts/` — сторож эти пути не защищает;
 3. порядок шагов: ремонт кода → QA по этому SHA (READY) → коммит с отчётом и
    `docs/PLAN.md` → push → `release_guard.py --sha <коммит> --report <файл отчёта>` →
-   тег на этот коммит → CI-релиз с `publish_release=true`.
+   `scripts/local_apk.sh` → тег на этот коммит → `gh release create` с локальным APK
+   и `SHA256SUMS.txt`.
 
 Обратный порядок отвергнут на практике: правка `core/` после READY даёт отказ сторожа
 «код менялся после QA» (раунд 4 v0.7.2), а тег на проверенный SHA без отчёта в дереве —

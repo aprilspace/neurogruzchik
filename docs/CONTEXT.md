@@ -368,9 +368,9 @@
 - `scripts/android_env.sh` — JDK 17 + Android SDK/NDK в `~/build/android` (без root, вне
   рабочей копии; ставится один раз, ~3 ГБ). Ключей подписи не создаёт: APK подписывается
   только `CN=NeuroGruzchik Release` из секретов GitHub или переменных окружения.
-- `scripts/local_apk.sh` — релизный APK `arm64-v8a` локально тем же `cargo apk2`, что в
-  CI; результат в `~/build/dist` с `SHA256SUMS.txt`. Нужен, когда GitHub Actions
-  недоступны (нет доступа на запись в репозиторий, лимиты, офлайн).
+- `scripts/local_apk.sh` — релизный APK `arm64-v8a` локально тем же `cargo apk2`, что
+  раньше запускал CI; результат в `~/build/dist` с `SHA256SUMS.txt`. С 30.12.2026 это
+  **единственный** путь сборки APK (§0.26).
 - Зависимости приложения `neurocore`, `image`, `pure-onnx-ocr` объявлены **без** условия
   по target: Android-сборка их тоже видит. Условным остаётся только `i-slint-core`
   (`image-decoders` нужен лишь на хосте) и android-бэкенд `slint`/`camera-rs`/`jni`.
@@ -418,7 +418,7 @@
 Standalone Android-приложение для комплектовщика роликов ткани, работающего пешком.
 Rust + Slint (`backend-android-activity-06`, `NativeActivity`), без Java/Kotlin-кода
 приложения и без Gradle. JNI — только системные вызовы Android (`app/src/android_glue.rs`).
-APK собирается `cargo-apk2` на GitHub Actions. Package ID `com.aprilspace.neurogruzchik`,
+APK собирается `cargo-apk2` на GitHub Actions. *(Устарело 30.12.2026: APK собирается только локально, см. §0.26.)* Package ID `com.aprilspace.neurogruzchik`,
 minSdk 26 (Android 8.0), targetSdk 35, ABI `arm64-v8a`, метка «Нейрогрузчик».
 
 Репозиторий: https://github.com/aprilspace/neurogruzchik (публичный, владелец `aprilspace`).
@@ -443,7 +443,7 @@ minSdk 26 (Android 8.0), targetSdk 35, ABI `arm64-v8a`, метка «Нейро�
 ## 3. Собранное окружение и как работать
 
 - Пользователь: Windows + OpenHands Agent Canvas; Git есть (`C:\Program Files\Git\cmd\git.exe`).
-  Локально нет Rust/Cargo, Android SDK/NDK, Gradle, ADB, Docker — APK собирается только в CI.
+  Локально нет Rust/Cargo, Android SDK/NDK, Gradle, ADB, Docker — APK собирается только в CI. *(Устарело 30.12.2026: APK собирается только локально, см. §0.26.)*
   Работа возможна и из Linux-сандбокса OpenHands (там есть git, gh, python, node; Rust и NDK —
   нет, APK тоже только в CI).
 - **Права на запись (проверять до начала работы, см. `AGENTS.md` §0.2).**
@@ -478,7 +478,8 @@ minSdk 26 (Android 8.0), targetSdk 35, ABI `arm64-v8a`, метка «Нейро�
 
 - Постоянный ключ: PKCS12, RSA 2048, `CN=NeuroGruzchik Release`. Хранится в секретах
   репозитория: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`.
-- Workflow `android-app.yml`:
+- Workflow `android-app.yml` *(описание до 30.12.2026; с этого дня workflow APK не
+  собирает и релизы не публикует — §0.26)*:
   - push в `main` при изменениях `app/**`, `core/**`, workflow → сборка без релиза;
   - `workflow_dispatch` с `publish_release=true` → проверка постоянного ключа, перестановка
     тега на собранный коммит, `softprops/action-gh-release` (overwrite_files), ассеты
@@ -1044,7 +1045,7 @@ minSdk 26 (Android 8.0), targetSdk 35, ABI `arm64-v8a`, метка «Нейро�
 
 Базовая точка APK v0.7.3 — 32 400 401 Б; ожидаемый APK после A0.4 ≈ 27,8 МБ
 (32 400 401 − 4 589 754). Это оценка по сжатому `.so`, а не замер APK: локальная
-сборка APK требует постоянного ключа, его в песочнице нет. Фактический размер APK
+сборка APK требует постоянного ключа, его в песочнице нет. *(Устарело 30.12.2026: APK собирается только локально, см. §0.26.)* Фактический размер APK
 фиксируется при следующем релизе.
 
 Сборка стала быстрее: холодная сборка `.so` под arm64 — 12 мин 06 с с tract и
@@ -1396,3 +1397,40 @@ integration», публикация 0.8.0 прошла повторным зап
 
 Тесты модуля отпечатков (3): изменение строки ролика меняет отпечаток, фильтр и отметки
 меняют отпечаток, правка расстояния меняет отпечаток схемы.
+
+## 0.26. Сборка APK — только локальная (решение владельца, 30.12.2026)
+
+Владелец распорядился: **«СБОРКА ТОЛЬКО ЛОКАЛЬНАЯ»**. До этого решения APK собирался
+в GitHub Actions (`ubuntu-latest`, NDK r30, JDK 17), а локальный `scripts/local_apk.sh`
+был запасным путём «на случай недоступности Actions». Теперь наоборот: единственный
+путь сборки — локальный, Actions для сборки не используется.
+
+Что это меняет по существу:
+
+- **Источник APK.** Релизный APK берётся из `~/build/dist` (его кладёт
+  `scripts/local_apk.sh` вместе с `SHA256SUMS.txt`), а не из артефакта прогона.
+  Проверки перед публикацией те же: `aapt2 dump badging` (package, versionName,
+  `native-code: 'arm64-v8a'`), `apksigner verify --print-certs` (DN
+  `CN=NeuroGruzchik Release`), наличие `lib/*.so`, строки интерфейса внутри `.so`.
+- **Ключ подписи.** Он нужен в окружении сборки: `ANDROID_KEYSTORE_BASE64` или
+  `ANDROID_KEYSTORE_PATH` плюс `ANDROID_KEYSTORE_PASSWORD`. Без ключа
+  `scripts/local_apk.sh` отказывает **до** установки Android-среды, чтобы отказ не
+  стоил трёх гигабайт скачивания. Временная подпись по-прежнему запрещена.
+- **Среда.** `scripts/android_env.sh` ставит JDK 17 и SDK/NDK 35 в `~/build/android`
+  (overlay, не `/workspace`): первый запуск ≈3 ГБ, холодная сборка 456 с, тёплая — 11 с
+  (замеры 27.12.2026, 4 ядра). В текущей песочнице ни JDK, ни SDK/NDK, ни ключа нет —
+  локальная сборка начнётся, когда владелец положит ключ в окружение (или скажет,
+  где он лежит); до этого APK не собирается нигде, и это ожидаемое состояние, а не сбой.
+- **Тесты.** Тесты ядра и приложения остаются в GitHub Actions (`.github/workflows/
+  android-app.yml`): push в `main` прогоняет `cargo test` в `core` (75) и `app` (96)
+  и `scripts/check_android_deps.py`. Шаги сборки APK и публикации релиза в workflow
+  пока остаются, но не используются; их удаление — отдельный шаг (`docs/QUEUE.md`, п. 7).
+- **Релиз.** `scripts/release_guard.py` запускается локально перед `gh release create`
+  (отчёт независимого QA с вердиктом READY на этот SHA либо запись решения владельца
+  в `docs/RELEASE_OWNER_OK.md`). Тег ставится на проверенный коммит, тело релиза —
+  `scripts/changelog.py --tag <tag>`, никогда `--prerelease` и никогда draft.
+
+Риск, который принимается осознанно: сборка на машине разработчика не воспроизводима
+один в один (версии JDK/NDK заданы скриптом, но ОС и CPU другие), а артефакт нельзя
+пересобрать из истории Actions. Компенсация — проверки APK после сборки (badging,
+подпись, ABI, строки интерфейса) и `SHA256SUMS.txt` рядом с файлом.
