@@ -40,8 +40,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CODE: ${{ steps.check.outputs.code }}
         run: |
-          body="$(printf 'Код проверки: %s\n\n```\n%s\n```\n\nВетка: %s\n' \
-            "$CODE" "$(cat status.txt)" "${GITHUB_REF_NAME}")"
+          # Отпечаток без меняющегося возраста простоя: один issue, один комментарий
+          # на новое состояние, а не сообщение каждые 15 минут.
+          fingerprint="$(git rev-parse --short HEAD)|$(grep '^ВЕРДИКТ' status.txt || true)"
+          body="$(printf 'Отпечаток: %s\nКод проверки: %s\n\n```\n%s\n```\n\nВетка: %s\n' \
+            "$fingerprint" "$CODE" "$(cat status.txt)" "${GITHUB_REF_NAME}")"
           gh label create supervision --color d93f0b \
             --description "Найдено надзором: простой или нарушение лока" 2>/dev/null || true
           issue=$(gh issue list --state open --limit 100 --json number,title \
@@ -50,11 +53,24 @@ jobs:
             gh issue create --title "Надзор: простой или нарушение лока" --label supervision --body "$body"
           else
             last=$(gh issue view "$issue" --json comments --jq '.comments[-1].body // ""')
-            if [ "$last" = "$body" ]; then
+            last_fp=$(printf '%s' "$last" | sed -n 's/^Отпечаток: //p' | head -1)
+            if [ "$last_fp" = "$fingerprint" ]; then
               echo "состояние не изменилось — не комментирую"
             else
               gh issue comment "$issue" --body "$body"
             fi
+          fi
+
+      - name: Закрыть issue, когда всё в порядке
+        if: steps.check.outputs.code == '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          issue=$(gh issue list --state open --limit 100 --json number,title \
+            --jq '[.[] | select(.title | startswith("Надзор:"))][0].number // empty')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "Проверка снова в норме ($(git rev-parse --short HEAD)), закрываю."
+            gh issue close "$issue"
           fi
 
       - name: Отметить провал прогона
