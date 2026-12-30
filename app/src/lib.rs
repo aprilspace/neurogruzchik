@@ -19,7 +19,6 @@ mod scanner;
 
 use neurocore::model::*;
 use neurocore::route::Route;
-use neurocore::undo::TerritorySnapshot;
 use neurocore::{validate_location, Board, Storage, TakeUndo, UndoStack};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::cell::RefCell;
@@ -143,11 +142,6 @@ impl AppState {
 
     fn record_take(&mut self, undo: TakeUndo) {
         self.undo.record_take(undo);
-    }
-
-    /// Запомнить правку схемы (расстояния, отсеки/полки). `before` — снимок до правки.
-    fn record_territory(&mut self, before: TerritorySnapshot) -> bool {
-        self.undo.record_territory(before, &self.board)
     }
 
     /// Отменить верхний шаг стека. Возвращает подпись отменённого шага.
@@ -780,14 +774,12 @@ impl Controller {
         bays: Option<u32>,
         shelves: Option<u32>,
     ) -> bool {
-        let before = TerritorySnapshot::capture(&self.state.board);
         match self.state.board.set_container_params(ids, bays, shelves) {
             Ok(0) => {
                 self.toast("Не выбран ни один контейнер");
                 false
             }
             Ok(n) => {
-                self.state.record_territory(before);
                 self.state.persist();
                 let mut what = Vec::new();
                 if let Some(b) = bays {
@@ -2985,7 +2977,6 @@ impl Controller {
                     s.refresh_distances();
                     return;
                 }
-                let before = TerritorySnapshot::capture(&s.state.board);
                 let ok = s
                     .state
                     .board
@@ -3007,7 +2998,6 @@ impl Controller {
                     s.refresh_distances();
                     return;
                 }
-                s.state.record_territory(before);
                 s.state.persist();
                 s.after_territory_change();
                 let actual = s
@@ -3031,14 +3021,12 @@ impl Controller {
                     .warehouse_distance_m(&id)
                     .unwrap_or(0.0);
                 let target = (cur + delta as f64).max(1.0);
-                let before = TerritorySnapshot::capture(&s.state.board);
                 let ok = s.state.board.territory.set_warehouse_distance_m(&id, target);
                 if !ok {
                     s.toast("Дальше уменьшать некуда: минимум пути до контейнера");
                     s.refresh_distances();
                     return;
                 }
-                s.state.record_territory(before);
                 s.state.persist();
                 s.after_territory_change();
             });
@@ -3053,13 +3041,11 @@ impl Controller {
                     s.refresh_distances();
                     return;
                 }
-                let before = TerritorySnapshot::capture(&s.state.board);
                 if !s.state.board.territory.set_stairs_m(m) {
                     s.toast("Длина лестницы должна быть больше нуля");
                     s.refresh_distances();
                     return;
                 }
-                s.state.record_territory(before);
                 s.state.persist();
                 s.after_territory_change();
                 let actual = s.state.board.territory.stairs_m().unwrap_or(m);
@@ -3432,19 +3418,6 @@ mod tests {
         assert_eq!(st.undo_step(now + 1).as_deref(), Some("перемещение Р-003"));
         assert_eq!(st.board.roll("Р-003").unwrap().location, before);
         assert_eq!(st.board.roll("Р-003").unwrap().status, RollStatus::AtPlace);
-    }
-
-    /// Правка отсеков/полок отменяется через AppState.
-    #[test]
-    fn app_undo_step_restores_container_params() {
-        let mut st = fresh_state();
-        let before_snapshot = TerritorySnapshot::capture(&st.board);
-        let old = st.board.territory.container("К01").unwrap().clone();
-        st.board.set_container_params(&["К01".to_string()], Some(5), Some(4)).unwrap();
-        assert!(st.record_territory(before_snapshot));
-        assert_eq!(st.undo_step(1_700_000_000).as_deref(), Some("отсеки и полки"));
-        let c = st.board.territory.container("К01").unwrap();
-        assert_eq!((c.sections, c.shelves), (old.sections, old.shelves));
     }
 
     /// Кнопка в верхней строке связана с колбэком `undo()`.

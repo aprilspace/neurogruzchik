@@ -8,60 +8,6 @@
 use crate::board::{Board, TakeUndo};
 use crate::model::{Location, RollStatus};
 
-/// Снимок правок схемы: расстояния рёбер и параметры отсеков/полок контейнеров.
-/// Хранится только разница с состоянием после шага, поэтому шаг — это несколько
-/// десятков байт, а не копия всей территории.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TerritorySnapshot {
-    pub edges: Vec<(String, f64)>,
-    pub containers: Vec<(String, u32, u32)>,
-}
-
-impl TerritorySnapshot {
-    /// Полный снимок: вызывается до правки, результат отдаётся в `record_territory`.
-    pub fn capture(board: &Board) -> Self {
-        Self {
-            edges: board.territory.edges.iter().map(|e| (e.id.clone(), e.distance_m)).collect(),
-            containers: board.territory.containers.iter().map(|c| (c.id.clone(), c.sections, c.shelves)).collect(),
-        }
-    }
-
-    /// Оставляет только то, что действительно изменилось после шага.
-    pub fn changed_since(&self, board: &Board) -> Self {
-        let edges = self
-            .edges
-            .iter()
-            .filter(|(id, d)| {
-                board
-                    .territory
-                    .edges
-                    .iter()
-                    .find(|e| &e.id == id)
-                    .is_some_and(|e| (e.distance_m - d).abs() > 1e-9)
-            })
-            .cloned()
-            .collect();
-        let containers = self
-            .containers
-            .iter()
-            .filter(|(id, bays, shelves)| {
-                board
-                    .territory
-                    .containers
-                    .iter()
-                    .find(|c| &c.id == id)
-                    .is_some_and(|c| c.sections != *bays || c.shelves != *shelves)
-            })
-            .cloned()
-            .collect();
-        Self { edges, containers }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.edges.is_empty() && self.containers.is_empty()
-    }
-}
-
 /// Обратимый шаг пользователя.
 #[derive(Clone, Debug, PartialEq)]
 pub enum UndoStep {
@@ -69,17 +15,13 @@ pub enum UndoStep {
     Moved { roll_id: String, from: Location, status: RollStatus },
     /// «Забрал»: возврат статуса и снятие отметки «собран» в заданиях.
     Taken(TakeUndo),
-    /// Правка схемы: прежние расстояния рёбер и параметры отсеков/полок.
-    Territory(TerritorySnapshot),
 }
 
 impl UndoStep {
-    /// Ролик шага; правка схемы ролика не касается.
-    pub fn roll_id(&self) -> Option<&str> {
+    pub fn roll_id(&self) -> &str {
         match self {
-            UndoStep::Moved { roll_id, .. } => Some(roll_id),
-            UndoStep::Taken(u) => Some(&u.roll_id),
-            UndoStep::Territory(_) => None,
+            UndoStep::Moved { roll_id, .. } => roll_id,
+            UndoStep::Taken(u) => &u.roll_id,
         }
     }
 
@@ -88,11 +30,6 @@ impl UndoStep {
         match self {
             UndoStep::Moved { roll_id, .. } => format!("перемещение {roll_id}"),
             UndoStep::Taken(u) => format!("забрал {}", u.roll_id),
-            UndoStep::Territory(snap) => match (snap.edges.is_empty(), snap.containers.is_empty()) {
-                (false, true) => "расстояния".to_string(),
-                (true, false) => "отсеки и полки".to_string(),
-                _ => "схема склада".to_string(),
-            },
         }
     }
 }
@@ -139,13 +76,13 @@ impl UndoStack {
     }
 
     pub fn top_roll_id(&self) -> Option<&str> {
-        self.steps.last().and_then(|s| s.roll_id())
+        self.steps.last().map(|s| s.roll_id())
     }
 
     /// Убирает самый новый шаг по ролику: действие отменили другим путём
     /// (например, кнопкой «Забрал»), и повторная отмена не должна его трогать.
     pub fn discard(&mut self, roll_id: &str) -> bool {
-        match self.steps.iter().rposition(|s| s.roll_id() == Some(roll_id)) {
+        match self.steps.iter().rposition(|s| s.roll_id() == roll_id) {
             Some(i) => {
                 self.steps.remove(i);
                 true
@@ -172,17 +109,6 @@ impl UndoStack {
         self.push(UndoStep::Taken(undo));
     }
 
-    /// Запоминает правку схемы. `before` — снимок до правки. Возвращает false, если
-    /// правка ничего не изменила: пустой шаг в стек не попадает.
-    pub fn record_territory(&mut self, before: TerritorySnapshot, board: &Board) -> bool {
-        let changed = before.changed_since(board);
-        if changed.is_empty() {
-            return false;
-        }
-        self.push(UndoStep::Territory(changed));
-        true
-    }
-
     /// Отменяет верхний шаг. Возвращает подпись отменённого шага, либо None, если
     /// отменять нечего или шаг уже неприменим (ролик удалён, статус разошёлся).
     pub fn undo(&mut self, board: &mut Board, now: i64) -> Option<String> {
@@ -192,30 +118,9 @@ impl UndoStack {
                 board.restore_roll_location(roll_id, from.clone(), *status, now)
             }
             UndoStep::Taken(u) => board.undo_take_roll(u, now),
-            UndoStep::Territory(snap) => restore_territory(board, snap),
         };
         applied.then(|| step.label())
     }
-}
-
-/// Возврат расстояний и параметров отсеков/полок к снимку. Места не проверяются:
-/// правка была допустимой, отмена возвращает прежнее состояние схемы как есть.
-fn restore_territory(board: &mut Board, snap: &TerritorySnapshot) -> bool {
-    let mut changed = false;
-    for (id, distance) in &snap.edges {
-        if let Some(e) = board.territory.edges.iter_mut().find(|e| &e.id == id) {
-            e.distance_m = *distance;
-            changed = true;
-        }
-    }
-    for (id, bays, shelves) in &snap.containers {
-        if let Some(c) = board.territory.containers.iter_mut().find(|c| &c.id == id) {
-            c.sections = *bays;
-            c.shelves = *shelves;
-            changed = true;
-        }
-    }
-    changed
 }
 
 #[cfg(test)]
@@ -354,47 +259,6 @@ mod tests {
         assert_eq!(stack.len(), 2);
         assert_eq!(stack.top_roll_id(), Some("Р-002"));
         assert!(!stack.discard("Р-009"));
-    }
-
-    #[test]
-    fn undo_restores_container_shelves_and_bays() {
-        let mut board = fresh_board();
-        let mut stack = UndoStack::default();
-        let before = TerritorySnapshot::capture(&board);
-        let old = board.territory.container("К01").unwrap().clone();
-        board
-            .set_container_params(&["К01".to_string()], Some(5), Some(4))
-            .unwrap();
-        assert_eq!(board.territory.container("К01").unwrap().sections, 5);
-        assert!(stack.record_territory(before, &board));
-
-        assert_eq!(stack.undo(&mut board, NOW).as_deref(), Some("отсеки и полки"));
-        let c = board.territory.container("К01").unwrap();
-        assert_eq!((c.sections, c.shelves), (old.sections, old.shelves));
-    }
-
-    #[test]
-    fn undo_restores_warehouse_distance() {
-        let mut board = fresh_board();
-        let mut stack = UndoStack::default();
-        let before = TerritorySnapshot::capture(&board);
-        let was = board.territory.warehouse_distance_m("К05").unwrap();
-        assert!(board.territory.set_warehouse_distance_m("К05", was + 15.0));
-        assert!(stack.record_territory(before, &board));
-        assert!((board.territory.warehouse_distance_m("К05").unwrap() - was).abs() > 1.0);
-
-        assert_eq!(stack.undo(&mut board, NOW).as_deref(), Some("расстояния"));
-        let back = board.territory.warehouse_distance_m("К05").unwrap();
-        assert!((back - was).abs() < 0.05, "было {was}, стало {back}");
-    }
-
-    #[test]
-    fn unchanged_territory_records_no_step() {
-        let mut board = fresh_board();
-        let mut stack = UndoStack::default();
-        let before = TerritorySnapshot::capture(&board);
-        assert!(!stack.record_territory(before, &board), "пустая правка не попадает в стек");
-        assert!(stack.is_empty());
     }
 
     #[test]
