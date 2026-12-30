@@ -195,34 +195,39 @@ Worktree QA остаётся в `C:\tmp\conversation-worktrees\<qa-conversation-
 и не мешает основной работе. Удалять его можно только когда отчёт получен и сохранён:
 `git worktree remove <путь>` (из основной папки `neurogruzchik/`).
 
-### Гашение песочницы QA после финального отчёта (требование владельца 30.12.2026)
+### Остановка песочницы QA после финального отчёта (требование владельца 30.12.2026)
 
 Песочница QA-диалога держит квоту после того, как отчёт уже получен. Квоту нельзя
 поднять, поэтому каждая неиспользованная песочница — это отнятый прогон надзора.
 
-Правило: получил финальный отчёт QA — сразу погасил песочницу этого QA-диалога.
-Делается из диалога разработки, отдельный диалог для этого не нужен.
+Правило: получил финальный отчёт QA — сразу сделал **Stop Sandbox** этого QA-диалога.
+`pause` не подходит: он оставляет песочницу живой (`PAUSED`) и квоту не освобождает.
+Делается из диалога разработки, отдельный диалог не нужен.
 
 Порядок (app server, `Authorization: Bearer $OPENHANDS_API_KEY`):
 
 ```bash
-# 1. Отчёт получен: execution_status = finished/error/stuck, вердикт и reviewed_sha сняты.
-# 2. Взять sandbox_id и sandbox_status QA-диалога:
+# 1. Отчёт получен: execution_status = finished/error/stuck, вердикт и reviewed_sha сняты,
+#    файл docs/qa/<этап>-qa-N.md сохранён.
+# 2. Взять sandbox_id QA-диалога:
 curl -s -H "Authorization: Bearer $OPENHANDS_API_KEY" \
   "https://app.all-hands.dev/api/v1/app-conversations?ids=<qa_conversation_id>"
 #    в ответе: "sandbox_id": "...", "sandbox_status": "RUNNING"
 
-# 3. Погасить песочницу:
-curl -s -X POST -H "Authorization: Bearer $OPENHANDS_API_KEY" \
-  "https://app.all-hands.dev/api/v1/sandboxes/<sandbox_id>/pause"
+# 3. Stop Sandbox — удалить песочницу:
+curl -s -X DELETE -H "Authorization: Bearer $OPENHANDS_API_KEY" \
+  "https://app.all-hands.dev/api/v1/sandboxes/<sandbox_id>"
+#    ответ: {"success": true}
 
-# 4. Проверить: sandbox_status должен стать PAUSED (MISSING — песочницы уже нет).
+# 4. Проверить: песочницы нет в списке, у диалога sandbox_status = MISSING
+curl -s -H "Authorization: Bearer $OPENHANDS_API_KEY" \
+  "https://app.all-hands.dev/api/v1/sandboxes/search?limit=100" | grep -c "<sandbox_id>"
 ```
 
-Условия, при которых гасить нельзя: отчёт ещё не сохранён в `docs/qa/<этап>-qa-N.md`,
-либо QA вернул NOT READY и по замечаниям нужен повторный проход — тогда песочница нужна
-для продолжения в том же диалоге.
+Остановка необратима: рабочая копия QA-диалога пропадает вместе с песочницей. Поэтому
+не останавливать, пока отчёт не сохранён в `docs/qa/<этап>-qa-N.md`, и не останавливать,
+если QA вернул NOT READY и по замечаниям нужен повторный проход в том же диалоге.
 
-Проверено на живом API 30.12.2026: в записи диалога есть `sandbox_id` и `sandbox_status`,
-в записи песочницы — `status` (`RUNNING`/`PAUSED`); `POST /api/v1/sandboxes/{id}/pause`
-переводит её в `PAUSED`.
+Проверено на живом API 30.12.2026: `DELETE /api/v1/sandboxes/<id>` вернул
+`{"success": true}`, песочница исчезла из `sandboxes/search` (было 18, стало 17,
+`PAUSED` 17 → 16). Отдельного `POST .../stop` в API v1 нет: Stop Sandbox — это `DELETE`.
