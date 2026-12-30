@@ -20,6 +20,11 @@ on:
         required: false
         default: ""
         type: string
+      owner_approved:
+        description: "Публикация без независимого QA по решению владельца: нужен docs/RELEASE_OWNER_OK.md со строкой owner_approved: <тег>"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -211,9 +216,17 @@ jobs:
 
       - name: Require independent QA report (READY) for this commit
         if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+        env:
+          OWNER_APPROVED: ${{ inputs.owner_approved }}
         run: |
           set -euo pipefail
-          python3 scripts/release_guard.py --tag "${RELEASE_TAG}" --sha "${GITHUB_SHA}"
+          if [ "${OWNER_APPROVED}" = "true" ]; then
+            # Решение владельца: файл привязан к тегу, без него guard откажет.
+            python3 scripts/release_guard.py --tag "${RELEASE_TAG}" --sha "${GITHUB_SHA}" \
+              --owner-approved docs/RELEASE_OWNER_OK.md
+          else
+            python3 scripts/release_guard.py --tag "${RELEASE_TAG}" --sha "${GITHUB_SHA}"
+          fi
 
       - name: Create release tag on built commit
         if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true

@@ -138,15 +138,45 @@ def report_matches(text: str, commit: str) -> bool:
     return check_report(text, commit)[0]
 
 
+def owner_approval(path: str, tag: str):
+    """Решение владельца о релизе без независимого QA (owner_approved: <тег>).
+
+    Единственный законный путь обойти требование READY: файл решения лежит в
+    репозитории, привязан к тегу и содержит формулировку владельца. Молчаливого
+    флага «пропустить QA» нет — без файла и без строки с тегом guard отказывает.
+    """
+    if not tag:
+        return False, 'нужен --tag: решение владельца привязано к тегу'
+    if not os.path.exists(path):
+        return False, f'нет файла решения владельца {path}'
+    try:
+        text = open(path, encoding='utf-8').read()
+    except OSError as e:
+        return False, f'{path}: {e}'
+    if f'owner_approved: {tag}' not in text:
+        return False, f'в {path} нет строки `owner_approved: {tag}`'
+    return True, ''
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description='Проверить QA-отчёт перед релизом')
     parser.add_argument('--tag', default='', help='релизный тег, например v0.6.1')
     parser.add_argument('--sha', default='', help='коммит релиза (по умолчанию HEAD)')
     parser.add_argument('--report', default='', help='конкретный файл отчёта')
     parser.add_argument('--dir', default='docs/qa', help='папка с отчётами QA')
+    parser.add_argument('--owner-approved', default='',
+                        help='файл решения владельца о релизе без QA (owner_approved: <тег>)')
     args = parser.parse_args()
 
     sha = args.sha or git_head()
+    if args.owner_approved:
+        ok, why = owner_approval(args.owner_approved, args.tag)
+        if ok:
+            print(f'ВНИМАНИЕ: релиз {args.tag} идёт БЕЗ независимого QA по решению '
+                  f'владельца ({args.owner_approved}) — это не проверенный релиз')
+            return 0
+        print(f'ОТКАЗ: {why}', file=sys.stderr)
+        return 1
     paths = [args.report] if args.report else sorted(glob.glob(os.path.join(args.dir, '*.md')))
     if not paths:
         print(f'ОТКАЗ: нет ни одного QA-отчёта в {args.dir}/', file=sys.stderr)

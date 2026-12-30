@@ -107,6 +107,16 @@ fn run_camera(
         if w == 0 || h == 0 {
             continue;
         }
+        // Нужен ли кадр вообще — решается ДО конверсии (A24): при 30 кадр/с,
+        // превью 9 раз в секунду и OCR раз в 900 мс, больше половины кадров
+        // не нужна: конверсия YUV→RGB (единственная работа на кадр в этом цикле) для них не делается.
+        let rot = rotation.load(Ordering::SeqCst);
+        let now = Instant::now();
+        let need_preview = now.duration_since(last_preview) >= Duration::from_millis(110);
+        let need_ocr = now.duration_since(last_ocr) >= Duration::from_millis(900);
+        if !need_preview && !need_ocr {
+            continue;
+        }
         let conv_req = ConversionRequest::new(w, h).map_err(|e| friendly_err(&e))?;
         let need = conv_req.output_len().map_err(|e| friendly_err(&e))?;
         if rgb_buf.len() != need {
@@ -115,14 +125,6 @@ fn run_camera(
         if let Err(e) = converter.convert_into(frame.as_ref(), conv_req, &mut rgb_buf) {
             // Битую конверсию пропускаем, камера продолжает работать.
             let _ = e;
-            continue;
-        }
-
-        let rot = rotation.load(Ordering::SeqCst);
-        let now = Instant::now();
-        let need_preview = now.duration_since(last_preview) >= Duration::from_millis(110);
-        let need_ocr = now.duration_since(last_ocr) >= Duration::from_millis(900);
-        if !need_preview && !need_ocr {
             continue;
         }
         // Превью читает повёрнутый кадр на месте, OCR получает свою копию: так кадры

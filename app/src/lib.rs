@@ -15,12 +15,13 @@ mod ocr;
 mod ocr_ort;
 pub mod ocr_port;
 mod photo;
+mod refresh_sig;
 mod scanner;
 
 use neurocore::model::*;
 use neurocore::route::Route;
 use neurocore::{validate_location, Board, Storage, TakeUndo, UndoStack};
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -391,6 +392,16 @@ struct Controller {
     dist_cache: RefCell<Option<(u64, HashMap<String, f64>)>>,
     /// Отложенный пересчёт списка после ввода в поиске (этап A, A21).
     search_timer: RefCell<Option<slint::Timer>>,
+    /// Что уже построено и по каким данным (этап A: A20, A23, A4).
+    built: RefCell<BuiltSigs>,
+}
+
+/// Отпечатки построенных моделей: совпадение отпечатка значит, что перестраивать
+/// нечего. `None` — модель ещё не строилась (этап A, A20).
+#[derive(Default)]
+struct BuiltSigs {
+    rolls: refresh_sig::Built,
+    rolls_model: Option<Rc<VecModel<RollRow>>>,
 }
 
 impl Controller {
@@ -402,9 +413,10 @@ impl Controller {
             scanner,
             dist_cache: RefCell::new(None),
             search_timer: RefCell::new(None),
+            built: RefCell::new(BuiltSigs::default()),
         }));
         Controller::wire(&c);
-        c.borrow().refresh_all();
+        c.borrow().refresh_startup();
         if c.borrow().state.storage.schema_replaced {
             c.borrow().toast(
                 "Схема склада обновлена: контейнеры 1–4 в ряд, 5–8 над ними. Проверьте на карте",
@@ -986,6 +998,16 @@ impl Controller {
 
     /// Полностью обновляет все данные UI из состояния.
     fn refresh_all(&self) {
+        self.refresh_all_inner(true);
+    }
+
+    /// Первичное построение (A20): список роликов не строится,
+    /// пока не открыт его экран или не выполнено первое действие.
+    fn refresh_startup(&self) {
+        self.refresh_all_inner(false);
+    }
+
+    fn refresh_all_inner(&self, with_rolls: bool) {
         let ui = &self.ui;
         let st = &self.state;
         let b = &st.board;
@@ -1060,61 +1082,16 @@ impl Controller {
             ui.set_home_route_label("".into());
         }
 
-        // Список роликов (с поиском). Строка «имя контейнера + полное место» считается
-        // один раз на место (контейнер, тип хранения, секция, уровень, примечание),
-        // а не на каждый ролик (этап A, A21). Ключ обязан включать секцию/уровень/примечание:
-        // ролики в одном контейнере стоят в разных секциях, и поиск по ним ищет место.
-        let q = st.search.trim().to_lowercase();
-        type PlaceKey = (String, StorageKind, u32, u8, String);
-        let mut place_cache: HashMap<PlaceKey, String> = HashMap::new();
-        let mut matches = |r: &Roll| -> bool {
-            if q.is_empty() {
-                return true;
+        // Список роликов (A23): перестраивается только при изменении
+        // данных — фильтра, отметок, роликов или схемы (подпись места берётся из схемы).
+        if with_rolls {
+            let q = st.search.trim().to_lowercase();
+            let tsig = refresh_sig::territory_sig(&b.territory);
+            let sig = refresh_sig::rolls_sig(&b.rolls, &st.selected, &q, tsig);
+            if self.built.borrow().rolls.needs_build(sig) {
+                self.refresh_rolls(&q, sig);
             }
-            if r.id.to_lowercase().contains(&q)
-                || r.name.to_lowercase().contains(&q)
-                || r.color.to_lowercase().contains(&q)
-                || r.batch.to_lowercase().contains(&q)
-                || r.location.container.to_lowercase().contains(&q)
-                || r.notes.to_lowercase().contains(&q)
-            {
-                return true;
-            }
-            let loc = &r.location;
-            let place = place_cache
-                .entry((
-                    loc.container.clone(),
-                    loc.storage,
-                    loc.section,
-                    loc.level,
-                    loc.note.clone(),
-                ))
-                .or_insert_with(|| {
-                    format!(
-                        "{} {}",
-                        b.territory.container_name(&loc.container),
-                        place_full(&b.territory, loc)
-                    )
-                    .to_lowercase()
-                });
-            place.contains(&q)
-        };
-        let rows: Vec<RollRow> = b
-            .rolls
-            .iter()
-            .filter(|r| matches(r))
-            .map(|r| self.roll_row(r, st.selected.contains(&r.id)))
-            .collect();
-        let shown = rows.len();
-        ui.set_rolls(ModelRc::new(VecModel::from(rows)));
-        ui.set_rolls_info(
-            format!(
-                "Показано {} из {}. «Забрал» - отметить ролик выданным (кнопка «Отмена» - отменить), «+» - отметить для задания.",
-                shown,
-                b.rolls.len()
-            )
-            .into(),
-        );
+        }
 
         // Экран заданий.
         let mut trows: Vec<TextRow> = Vec::new();
@@ -1160,6 +1137,119 @@ impl Controller {
             self.refresh_route();
         }
         self.refresh_confirm_labels();
+    }
+
+    /// Строит модель списка роликов с поиском и запоминает её отпечаток.
+    fn refresh_rolls(&self, q: &str, sig: u64) {
+        let ui = &self.ui;
+        let st = &self.state;
+        let b = &st.board;
+        // Список роликов (с поиском). Строка «имя контейнера + полное место» считается
+        // один раз на место (контейнер, тип хранения, секция, уровень, примечание),
+        // а не на каждый ролик (этап A, A21). Ключ обязан включать секцию/уровень/примечание:
+        // ролики в одном контейнере стоят в разных секциях, и поиск по ним ищет место.
+        type PlaceKey = (String, StorageKind, u32, u8, String);
+        let mut place_cache: HashMap<PlaceKey, String> = HashMap::new();
+        let mut matches = |r: &Roll| -> bool {
+            if q.is_empty() {
+                return true;
+            }
+            if r.id.to_lowercase().contains(q)
+                || r.name.to_lowercase().contains(q)
+                || r.color.to_lowercase().contains(q)
+                || r.batch.to_lowercase().contains(q)
+                || r.location.container.to_lowercase().contains(q)
+                || r.notes.to_lowercase().contains(q)
+            {
+                return true;
+            }
+            let loc = &r.location;
+            let place = place_cache
+                .entry((
+                    loc.container.clone(),
+                    loc.storage,
+                    loc.section,
+                    loc.level,
+                    loc.note.clone(),
+                ))
+                .or_insert_with(|| {
+                    format!(
+                        "{} {}",
+                        b.territory.container_name(&loc.container),
+                        place_full(&b.territory, loc)
+                    )
+                    .to_lowercase()
+                });
+            place.contains(q)
+        };
+        let rows: Vec<RollRow> = b
+            .rolls
+            .iter()
+            .filter(|r| matches(r))
+            .map(|r| self.roll_row(r, st.selected.contains(&r.id)))
+            .collect();
+        let shown = rows.len();
+        let model = Rc::new(VecModel::from(rows));
+        ui.set_rolls(ModelRc::from(
+            model.clone() as Rc<dyn slint::Model<Data = RollRow>>
+        ));
+        ui.set_rolls_info(
+            format!(
+                "Показано {} из {}. «Забрал» - отметить ролик выданным (кнопка «Отмена» - отменить), «+» - отметить для задания.",
+                shown,
+                b.rolls.len()
+            )
+            .into(),
+        );
+
+        let mut built = self.built.borrow_mut();
+        built.rolls_model = Some(model);
+        built.rolls.set(sig);
+    }
+
+    /// Обновляет одну строку списка роликов вместо перестроения всего списка (A4):
+    /// при 5 тыс. роликов это одна строка вместо 5 тыс. Отпечаток после правки
+    /// соответствует построенному, поэтому следующий `refresh_all` список не тронет.
+    fn patch_roll_row(&self, roll_id: &str) {
+        let model = match self.built.borrow().rolls_model.clone() {
+            Some(m) => m,
+            None => return,
+        };
+        let st = &self.state;
+        let b = &st.board;
+        let row = match b.roll(roll_id) {
+            Some(r) => r,
+            None => return,
+        };
+        let q = st.search.trim().to_lowercase();
+        // Строка должна остаться в выборке: иначе её место в модели уже неверно.
+        let visible = q.is_empty()
+            || row.id.to_lowercase().contains(&q)
+            || row.name.to_lowercase().contains(&q)
+            || row.color.to_lowercase().contains(&q)
+            || row.batch.to_lowercase().contains(&q)
+            || row.location.container.to_lowercase().contains(&q)
+            || row.notes.to_lowercase().contains(&q)
+            || place_full(&b.territory, &row.location)
+                .to_lowercase()
+                .contains(&q);
+        if !visible {
+            return;
+        }
+        let new_row = self.roll_row(row, st.selected.contains(roll_id));
+        for i in 0..model.row_count() {
+            let same = model
+                .row_data(i)
+                .map(|r| r.id == new_row.id)
+                .unwrap_or(false);
+            if same {
+                model.set_row_data(i, new_row);
+                let tsig = refresh_sig::territory_sig(&b.territory);
+                let sig = refresh_sig::rolls_sig(&b.rolls, &st.selected, &q, tsig);
+                self.built.borrow_mut().rolls.set(sig);
+                return;
+            }
+        }
     }
 
     fn refresh_map(&self) {
@@ -1829,6 +1919,7 @@ impl Controller {
                 self.state.undos.remove(roll_id);
                 // Шаг уже отменён вручную: со стека он снимается, иначе «Отменить» потратит на него ход.
                 self.state.undo.discard(roll_id);
+                self.patch_roll_row(roll_id);
                 self.after_change();
                 self.toast(&format!("Отметка «Забрал» отменена: {}", roll_id));
             } else {
@@ -1837,6 +1928,7 @@ impl Controller {
         } else if let Some(u) = self.state.board.take_roll(roll_id, now) {
             self.state.record_take(u.clone());
             self.state.undos.insert(roll_id.to_string(), u);
+            self.patch_roll_row(roll_id);
             self.after_change();
             self.toast(&format!(
                 "Забрал {} - выдан, история и задание обновлены (кнопка «Отмена» - отменить)",
@@ -2652,6 +2744,7 @@ impl Controller {
                 s.apply_card_fields();
                 if s.state.board.change_status(&id, status, "из карточки ролика", neurocore::now_ts()) {
                     s.state.persist();
+                    s.patch_roll_row(&id);
                     s.refresh_all();
                     s.refresh_detail();
                     s.toast(&format!("Статус: {}", status.label()));
