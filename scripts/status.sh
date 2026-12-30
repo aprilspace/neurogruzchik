@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Одна команда для технадзора: пять строк состояния и код выхода.
+#   0 — норма, 4 — нарушение лока, 5 — простой, 2 — ошибка проверки.
+# Используется автоматизацией как единственное действие: «запусти и решай по коду».
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 2
+STALL_MIN="${STALL_MIN:-25}"
+
+sha_line=$(git log -1 --format='%h %s' 2>/dev/null) || { echo "ОШИБКА: git log не работает"; exit 2; }
+age_min=$(python3 - <<'PY'
+import subprocess, time
+ts = subprocess.run(['git','log','-1','--format=%ct'], capture_output=True, text=True).stdout.strip()
+print(int((time.time() - int(ts)) / 60) if ts else -1)
+PY
+)
+
+if python3 scripts/test_stage_lock.py >/tmp/status_lock_tests.log 2>&1; then
+  tests_line="все проверки лока прошли"
+  tests_ok=1
+else
+  tests_line="ПРОВАЛ: $(tail -1 /tmp/status_lock_tests.log)"
+  tests_ok=0
+fi
+
+python3 scripts/lock_audit.py >/tmp/status_audit.log 2>&1
+audit_code=$?
+
+stall="нет (${age_min} мин)"
+[ "$age_min" -gt "$STALL_MIN" ] && stall="ДА (${age_min} мин без коммита)"
+
+if [ "$tests_ok" -eq 0 ] || [ "$audit_code" -eq 4 ]; then
+  verdict="нарушение"
+  code=4
+elif [ "$age_min" -gt "$STALL_MIN" ]; then
+  verdict="простой"
+  code=5
+else
+  verdict="норма"
+  code=0
+fi
+
+echo "SHA: $sha_line"
+echo "ТЕСТЫ ЛОКА: $tests_line"
+echo "АУДИТ: код $audit_code"
+echo "ПРОСТОЙ: $stall"
+echo "ВЕРДИКТ: $verdict"
+[ "$code" -eq 4 ] && tail -5 /tmp/status_audit.log
+exit "$code"

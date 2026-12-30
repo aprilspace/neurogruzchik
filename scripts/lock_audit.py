@@ -35,6 +35,12 @@ def main():
         print('лок снят (checks=on) — аудит не требуется')
         return 0
     since = args.since or lock.get('since', '')
+    # Нарушения до установки лока (три релиза и четыре QA-отчёта 29–30.12) уже
+    # зафиксированы в docs/PLAN.md: аудит считает только то, что случилось после.
+    base = lock.get('audit_from', '')
+    rng = f'{base}..HEAD' if base else f'--since={since} 00:00'
+    def log_range(*extra):
+        return git('log', *([rng] if base else [rng]), *extra)
     if not since:
         print('ОТКАЗ: в docs/STAGE.lock нет поля since', file=sys.stderr)
         return 2
@@ -42,19 +48,25 @@ def main():
     problems = []
     tags = [t for t in git('tag', '--list', '--sort=creatordate').split() if t]
     for tag in tags:
-        date = git('log', '-1', '--format=%ad', '--date=short', tag).strip()
-        if date and date >= since:
-            problems.append(f'тег {tag} создан {date} при активном локе (since {since})')
+        if base:
+            newer = git('rev-list', f'{base}..{tag}').strip()
+            if not newer:
+                continue
+            date = git('log', '-1', '--format=%ad', '--date=short', tag).strip()
+            problems.append(f'тег {tag} создан {date} при активном локе')
+        else:
+            date = git('log', '-1', '--format=%ad', '--date=short', tag).strip()
+            if date and date >= since:
+                problems.append(f'тег {tag} создан {date} при активном локе (since {since})')
 
-    qa_files = [f for f in git(
-        'log', f'--since={since} 00:00', '--diff-filter=A', '--name-only',
-        '--format=', '--', 'docs/qa/',
+    qa_files = [f for f in log_range(
+        '--diff-filter=A', '--name-only', '--format=', '--', 'docs/qa/',
     ).split() if f]
     for f in sorted(set(qa_files)):
         problems.append(f'добавлен QA-отчёт {f} при активном локе')
 
     for cargo in ('app/Cargo.toml', 'core/Cargo.toml'):
-        diff = git('log', f'--since={since} 00:00', '-U0', '--format=', '-p', '--', cargo)
+        diff = log_range('-U0', '--format=', '-p', '--', cargo)
         for line in diff.splitlines():
             if line.startswith('+') and not line.startswith('+++') and line.startswith('+version'):
                 problems.append(f'подъём версии в {cargo} при активном локе: {line[1:]}')

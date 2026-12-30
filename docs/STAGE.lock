@@ -10,4 +10,5 @@ release=blocked
 version=blocked
 qa_report=blocked
 since=2026-12-29
+audit_from=1eaeeb0
 owner=владелец (решение 29.12.2026)
