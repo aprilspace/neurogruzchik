@@ -1052,6 +1052,55 @@ fn frame_hash(rgb: &[u8]) -> u64 {
     h
 }
 
+/// Состояние воркера OCR: движок, ошибка сборки и кэш последнего удачного кадра.
+/// Освобождение одно на все пути (`release`): и явный `Release`, и простой 12 с дают
+/// ровно одно и то же состояние. Иначе после простоя движок уже выгружен, а кэш кадра
+/// жив — первая отдача шла бы из кэша (нашёл QA, M-2).
+struct EngineSlot {
+    engine: Option<OcrOrt>,
+    engine_err: Option<String>,
+    last_ok_hash: Option<u64>,
+    last_ok: Option<ScanUpdate>,
+}
+
+impl EngineSlot {
+    fn new() -> Self {
+        Self {
+            engine: None,
+            engine_err: None,
+            last_ok_hash: None,
+            last_ok: None,
+        }
+    }
+
+    fn release(&mut self) {
+        *self = Self::new();
+    }
+
+    fn needs_build(&self) -> bool {
+        self.engine.is_none() && self.engine_err.is_none()
+    }
+
+    /// Ответ на этот же кадр из кэша (A11). Хэш пишется только для успешного кадра,
+    /// поэтому чужой результат после неудачного кадра не отдаётся (C1).
+    fn cached(&self, hash: u64) -> Option<ScanUpdate> {
+        if self.last_ok_hash == Some(hash) {
+            self.last_ok.as_ref().map(|prev| {
+                let mut cached = prev.clone();
+                cached.elapsed_ms = 0;
+                cached
+            })
+        } else {
+            None
+        }
+    }
+
+    fn remember(&mut self, hash: u64, update: &ScanUpdate) {
+        self.last_ok_hash = Some(hash);
+        self.last_ok = Some(update.clone());
+    }
+}
+
 pub fn spawn_ocr_worker<F>(on_update: F) -> OcrHandle
 where
     F: Fn(ScanUpdate) + Send + 'static,
@@ -1060,13 +1109,7 @@ where
     std::thread::Builder::new()
         .name("ng-ocr".to_string())
         .spawn(move || {
-            let mut engine: Option<OcrOrt> = None;
-            let mut engine_err: Option<String> = None;
-            // Кэш последнего удачного ответа: тот же кадр не читается заново (A11).
-            // Хэш хранится только для успешного кадра, иначе кэш отдавал бы результат
-            // чужого кадра после неудачного (нашёл QA, C1).
-            let mut last_ok_hash: Option<u64> = None;
-            let mut last_ok: Option<ScanUpdate> = None;
+            let mut slot = EngineSlot::new();
             // Watchdog: после кадра дольше 6 с камерные кадры пропускаются 5 с (A32).
             let mut slow_until: Option<Instant> = None;
             // Простой дольше 12 с освобождает движок: так он уходит и при уходе
@@ -1076,8 +1119,7 @@ where
                 let mut job = match rx.recv_timeout(IDLE_RELEASE) {
                     Ok(job) => job,
                     Err(RecvTimeoutError::Timeout) => {
-                        engine = None;
-                        engine_err = None;
+                        slot.release();
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -1089,17 +1131,23 @@ where
                     }
                     job = next;
                 }
-                if engine.is_none() && engine_err.is_none() {
+                // Release до сборки движка: иначе движок строился бы только для того,
+                // чтобы сразу упасть в ветке Release (QA N-1).
+                if matches!(job, OcrJob::Release) {
+                    slot.release();
+                    continue;
+                }
+                if slot.needs_build() {
                     match build_engine() {
                         Ok(e) => {
                             // Сессия ORT и первый прогон — до первого кадра (A14).
                             e.warm_up();
-                            engine = Some(e);
+                            slot.engine = Some(e);
                         }
-                        Err(e) => engine_err = Some(e),
+                        Err(e) => slot.engine_err = Some(e),
                     }
                 }
-                let Some(eng) = engine.as_ref() else {
+                let Some(eng) = slot.engine.as_ref() else {
                     let source = match job {
                         OcrJob::Camera { .. } => ScanSource::Camera,
                         OcrJob::Photo { .. } => ScanSource::Photo,
@@ -1109,42 +1157,33 @@ where
                         source,
                         fields: LabelParse::default(),
                         preview: None,
-                        error: engine_err.clone(),
+                        error: slot.engine_err.clone(),
                         elapsed_ms: 0,
                     });
                     continue;
                 };
                 let update = match job {
                     OcrJob::WarmUp => continue,
-                    OcrJob::Release => {
-                        engine = None;
-                        engine_err = None;
-                        last_ok_hash = None;
-                        last_ok = None;
-                        continue;
-                    }
+                    // До этой ветки Release не доходит: он обрабатывается сразу после
+                    // получения задания, без сборки движка (QA N-1).
+                    OcrJob::Release => continue,
                     OcrJob::Camera { rgb, width, height } => {
                         if slow_until.map(|t| Instant::now() < t).unwrap_or(false) {
                             continue;
                         }
                         let hash = frame_hash(&rgb);
-                        if last_ok_hash == Some(hash) {
-                            if let Some(prev) = last_ok.as_ref() {
-                                let mut cached = prev.clone();
-                                cached.elapsed_ms = 0;
-                                on_update(cached);
-                                continue;
-                            }
+                        if let Some(cached) = slot.cached(hash) {
+                            on_update(cached);
+                            continue;
                         }
                         let u = process_camera(eng, rgb, width, height);
                         if u.error.is_none() {
-                            last_ok_hash = Some(hash);
-                            last_ok = Some(u.clone());
+                            slot.remember(hash, &u);
                         }
                         u
                     }
                     OcrJob::Photo { path } => {
-                        last_ok_hash = None;
+                        slot.last_ok_hash = None;
                         process_photo(eng, &path)
                     }
                 };
@@ -1164,6 +1203,40 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn slot_update(elapsed_ms: u128) -> ScanUpdate {
+        ScanUpdate {
+            source: ScanSource::Camera,
+            fields: LabelParse::default(),
+            preview: None,
+            error: None,
+            elapsed_ms,
+        }
+    }
+
+    #[test]
+    fn release_clears_engine_and_frame_cache() {
+        let mut slot = EngineSlot::new();
+        slot.engine_err = Some("нет библиотеки".to_string());
+        slot.remember(42, &slot_update(7));
+        assert_eq!(slot.cached(42).map(|u| u.elapsed_ms), Some(0));
+
+        // Простой 12 с и явный Release идут одним путём (M-2): кэш не переживает движок.
+        slot.release();
+        assert!(slot.cached(42).is_none());
+        assert!(slot.engine_err.is_none());
+        assert!(slot.needs_build());
+    }
+
+    #[test]
+    fn cache_hit_only_for_same_hash() {
+        let mut slot = EngineSlot::new();
+        slot.remember(7, &slot_update(9));
+        assert!(slot.cached(8).is_none());
+        assert_eq!(slot.cached(7).map(|u| u.elapsed_ms), Some(0));
+        // Неудачный кадр не перезаписывает кэш: чужой результат не отдаётся (C1).
+        assert!(slot.cached(8).is_none());
+    }
 
     fn boxed_result(pts: Vec<(f64, f64)>, text: &str) -> OcrResult {
         use geo_types::{Point, Polygon};

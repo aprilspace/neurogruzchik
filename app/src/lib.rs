@@ -1967,6 +1967,9 @@ impl Controller {
             let cc = c.clone();
             ui.on_scan_from_photo(move || {
                 let s = cc.borrow();
+                // Уход с экрана 12: камера и движок освобождаются сразу, а не по простою
+                // 12 с (QA M-3).
+                s.scanner.leave();
                 s.scanner.open_photo_picker();
                 s.ui.set_screen(13);
                 let (rows, info, _) = scanner::photo_rows();

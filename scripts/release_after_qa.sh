@@ -87,15 +87,26 @@ git -c credential.helper= \
     -c credential.helper='!f() { echo "username=aprilspace"; echo "password=$OpenHandsCloudFreeDeepSeek"; }; f' \
     push origin "$TAG" || { log "не удалось запушить тег $TAG"; exit 5; }
 
+# Публикация требует права Actions: write. У штатного $GITHUB_TOKEN его нет: 30.12.2026
+# dispatch с ним дал HTTP 403 «Resource not accessible by integration», прогон пошёл
+# только с PAT (D-1). Поэтому gh запускается с PAT, а пустой секрет виден сразу.
+REL_TOKEN="${OpenHandsCloudFreeDeepSeek:-${GITHUB_TOKEN:-}}"
+if [ -z "${OpenHandsCloudFreeDeepSeek:-}" ]; then
+  log "секрет \$OpenHandsCloudFreeDeepSeek пуст — публикация пойдёт штатным токеном (ожидаем HTTP 403)"
+fi
 if command -v gh >/dev/null 2>&1; then
-  gh workflow run android-app.yml --ref "$TAG" -f publish_release=true -f release_tag="$TAG" \
-    || { log "не удалось запустить CI-релиз"; exit 6; }
+  if ! GH_TOKEN="$REL_TOKEN" gh workflow run android-app.yml --ref "$TAG" \
+       -f publish_release=true -f release_tag="$TAG"; then
+    log "не удалось запустить CI-релиз: нужен PAT с правом Actions: write в \$OpenHandsCloudFreeDeepSeek (штатный токен получает HTTP 403)"
+    exit 6
+  fi
   log "CI-релиз запущен; следи: gh run list --workflow android-app.yml"
   sleep 30
-  run_id=$(gh run list --workflow android-app.yml --limit 1 --json databaseId --jq '.[0].databaseId')
-  gh run watch "$run_id" --exit-status >> /tmp/release_ci.log 2>&1 \
+  run_id=$(GH_TOKEN="$REL_TOKEN" gh run list --workflow android-app.yml --limit 1 \
+    --json databaseId --jq '.[0].databaseId')
+  GH_TOKEN="$REL_TOKEN" gh run watch "$run_id" --exit-status >> /tmp/release_ci.log 2>&1 \
     && log "CI зелёный, релиз $TAG опубликован" \
     || { log "CI упал, смотри /tmp/release_ci.log"; exit 7; }
-  gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.size)"' \
+  GH_TOKEN="$REL_TOKEN" gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.size)"' \
     | tee -a /tmp/release_assets.txt
 fi
