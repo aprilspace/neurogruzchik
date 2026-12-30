@@ -5,7 +5,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from stage_lock import blocked, read_lock  # noqa: E402
+from stage_lock import blocked, fresh_tests_stamp, needs_tests, read_lock  # noqa: E402
 
 LOCK_ACTIVE = """stage=A
 checks=off
@@ -39,6 +39,22 @@ def main():
         cases.append(('checks=on: QA разрешён', blocked('qa', inactive) is None))
         cases.append(('файла лока нет — всё разрешено', blocked('release', missing) is None))
         cases.append(('разбор ключей', read_lock(active).get('stage') == 'A'))
+
+        stamp = with_lock('')
+        fresh = with_lock('')
+        with open(stamp, 'w', encoding='utf-8') as f:
+            f.write(str(int(__import__('time').time())))
+        with open(fresh, 'w', encoding='utf-8') as f:
+            f.write('1')
+        product = ['core/src/undo.rs']
+        cases.append(('лок активен: тесты не требуются', needs_tests(product, active, stamp) is None))
+        none_stamp = os.path.join(tempfile.mkdtemp(), 'нет-отметки')
+        cases.append(('checks=on без отметки: тесты нужны', needs_tests(product, inactive, none_stamp) is not None))
+        cases.append(('checks=on со свежей отметкой: не нужны', needs_tests(product, inactive, stamp) is None))
+        cases.append(('старая отметка не считается', fresh_tests_stamp(fresh, max_age=1) is False))
+        cases.append(('docs-коммит не требует тестов', needs_tests(['docs/PLAN.md'], inactive, stamp) is None))
+        os.unlink(stamp)
+        os.unlink(fresh)
     finally:
         os.unlink(active)
         os.unlink(inactive)

@@ -8,6 +8,22 @@
 # чужого read-only токена здесь уже не перехватить. Основная защита — helper
 # scripts/git_credential_pat.sh (он не отдаёт read-only токен молча), а этот хук
 # ловит второй случай: учётные данные взялись из кэша, а цепочка helper потеряна.
+# Лок этапа: тег не пушится, пока публикация релиза заблокирована (docs/STAGE.lock).
+refs="$(mktemp)"
+cat > "$refs"
+has_tag=0
+while read -r lref _lsha _rref _rsha; do
+  case "$lref" in refs/tags/*) has_tag=1 ;; esac
+done < "$refs"
+if [ "$has_tag" = 1 ] && [ -f scripts/stage_lock.py ]; then
+  if ! python3 scripts/stage_lock.py --check release; then
+    rm -f "$refs"
+    echo "pre-push: тег не отправлен — релиз заблокирован локом этапа." >&2
+    exit 1
+  fi
+fi
+rm -f "$refs"
+
 url="${2:-}"
 case "$url" in
   *github.com*neurogruzchik*) ;;

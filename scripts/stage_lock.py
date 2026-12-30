@@ -52,6 +52,42 @@ def blocked(what, path=LOCK):
     return None
 
 
+TESTS_MAX_AGE_S = 30 * 60
+
+
+def stamp_path():
+    git_dir = subprocess.run(
+        ['git', 'rev-parse', '--git-dir'], capture_output=True, text=True, check=False
+    ).stdout.strip() or '.git'
+    return os.path.join(git_dir, 'tests_ok_stamp')
+
+
+def fresh_tests_stamp(path=None, max_age=TESTS_MAX_AGE_S):
+    """Отметка об успешном прогоне тестов не старше `max_age` секунд."""
+    import time
+
+    path = path or stamp_path()
+    try:
+        with open(path, encoding='utf-8') as f:
+            ts = int(f.read().strip())
+    except (OSError, ValueError):
+        return False
+    return 0 <= (time.time() - ts) <= max_age
+
+
+def needs_tests(files, lock_path=LOCK, stamp=None, max_age=TESTS_MAX_AGE_S):
+    """При снятом локе (checks=on) коммит кода требует свежего прогона тестов."""
+    lock = read_lock(lock_path)
+    if lock and lock.get('checks', '').lower() in ('off', 'false', 'no', '0'):
+        return None
+    product = [f for f in files if f.startswith(('app/src/', 'core/src/'))]
+    if not product:
+        return None
+    if fresh_tests_stamp(stamp, max_age):
+        return None
+    return 'нужен свежий прогон тестов: bash scripts/test_stamp.sh (отметка старше 30 минут или её нет)'
+
+
 def staged_violations():
     """Нарушения лока в уже подготовленных к коммиту файлах."""
     files = subprocess.run(
@@ -74,6 +110,9 @@ def staged_violations():
             if line.startswith('+') and not line.startswith('+++') and line.startswith('+version'):
                 out.append(f'подъём версии запрещён — {reason}')
                 break
+    need = needs_tests(files)
+    if need:
+        out.append(need)
     return out
 
 

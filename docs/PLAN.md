@@ -1578,10 +1578,12 @@ guard и `exit=7` на существующем теге), эксперимен�
 - Проверки: `cargo check --target aarch64-linux-android --lib --release` — Finished,
   1 известное предупреждение `improper_ctypes_definitions`.
 
-**Защёлки процесса (сделано 30.12, 08:44).** `docs/STAGE.lock` + `scripts/stage_lock.py`:
+**Защёлки процесса (сделано 30.12).** `docs/STAGE.lock` + `scripts/stage_lock.py`:
 при локе релиз отказывает с кодом 10, QA — с кодом 3, `pre-commit` не даёт закоммитить
-`docs/qa/*` и подъём версии. Раздел «Лок этапа» — в `AGENTS.md`, ход работ — в
-`docs/PROGRESS.md`.
+`docs/qa/*` и подъём версии; `pre-push` не пускает теги; при снятом локе коммит кода
+требует свежей отметки `scripts/test_stamp.sh`; `scripts/lock_audit.py` проверяет, что лок
+не нарушался (сейчас находит 9 нарушений 29–30.12 — это зафиксированное отклонение).
+Раздел «Лок этапа» — в `AGENTS.md`, ход работ — в `docs/PROGRESS.md`.
 
 **Следующий шаг (не сделан).** Отмена изменений схемы и расстояний (`set_container_params`,
 `set_warehouse_distance_m`, `set_stairs_m`) — нужны снимки `Container`/`Territory` до шага,
