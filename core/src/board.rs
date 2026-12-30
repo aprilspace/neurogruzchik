@@ -316,6 +316,31 @@ impl Board {
         })
     }
 
+    /// Возврат ролика на прежнее место при отмене шага. Место не проверяется: оно было
+    /// допустимым в момент шага, а схема территории с тех пор могла измениться.
+    pub fn restore_roll_location(
+        &mut self,
+        roll_id: &str,
+        location: Location,
+        status: RollStatus,
+        now: i64,
+    ) -> bool {
+        let label = match self.roll(roll_id) {
+            Some(r) => format!("{} {}", r.id, r.name),
+            None => return false,
+        };
+        let to = location.clone();
+        if let Some(r) = self.roll_mut(roll_id) {
+            r.location = location;
+            r.status = status;
+            r.updated_at = now;
+        } else {
+            return false;
+        }
+        self.hist(roll_id, &label, now, None, Some(to), "отмена перемещения", "");
+        true
+    }
+
     /// Отмена ошибочной отметки «Забрал»: возвращает прежний статус и снимает
     /// отметку «собран» в затронутых активных заданиях.
     pub fn undo_take_roll(&mut self, undo: &TakeUndo, now: i64) -> bool {
