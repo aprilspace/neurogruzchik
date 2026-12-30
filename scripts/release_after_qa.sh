@@ -31,6 +31,14 @@ done
 
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 
+# Dispatch требует права Actions: write. У штатного $GITHUB_TOKEN его нет: 30.12.2026
+# он дал HTTP 403 «Resource not accessible by integration» (D-1). Подставлять его в
+# качестве запасного нельзя: запрос уходит и падает вместо явного отказа (QA M-4).
+if [ -z "${OpenHandsCloudFreeDeepSeek:-}" ]; then
+  log "нет PAT \$OpenHandsCloudFreeDeepSeek — публикация невозможна: dispatch требует права Actions: write, штатный \$GITHUB_TOKEN получает HTTP 403 (M-4)"
+  exit 9
+fi
+
 verdict() {
   [ -s "$REPORT" ] || return 1
   head -2 "$REPORT" | grep -q "reviewed_sha: $SHA" || return 1
@@ -87,13 +95,8 @@ git -c credential.helper= \
     -c credential.helper='!f() { echo "username=aprilspace"; echo "password=$OpenHandsCloudFreeDeepSeek"; }; f' \
     push origin "$TAG" || { log "не удалось запушить тег $TAG"; exit 5; }
 
-# Публикация требует права Actions: write. У штатного $GITHUB_TOKEN его нет: 30.12.2026
-# dispatch с ним дал HTTP 403 «Resource not accessible by integration», прогон пошёл
-# только с PAT (D-1). Поэтому gh запускается с PAT, а пустой секрет виден сразу.
-REL_TOKEN="${OpenHandsCloudFreeDeepSeek:-${GITHUB_TOKEN:-}}"
-if [ -z "${OpenHandsCloudFreeDeepSeek:-}" ]; then
-  log "секрет \$OpenHandsCloudFreeDeepSeek пуст — публикация пойдёт штатным токеном (ожидаем HTTP 403)"
-fi
+# gh работает только с PAT: запасного штатного токена нет (проверка выше, M-4).
+REL_TOKEN="${OpenHandsCloudFreeDeepSeek}"
 if command -v gh >/dev/null 2>&1; then
   if ! GH_TOKEN="$REL_TOKEN" gh workflow run android-app.yml --ref "$TAG" \
        -f publish_release=true -f release_tag="$TAG"; then

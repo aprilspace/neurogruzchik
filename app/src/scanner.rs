@@ -115,6 +115,11 @@ impl ScannerHub {
         self.start_camera(true);
     }
 
+    /// Разогреть движок, не трогая камеру: возврат на экран сканера из «Из фото».
+    pub fn prewarm(&self) {
+        self.ocr.prewarm();
+    }
+
     pub fn leave(&self) {
         self.stop_camera();
         // Две сессии ORT с весами не должны жить после ухода со сканера (A14).

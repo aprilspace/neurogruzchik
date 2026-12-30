@@ -1095,9 +1095,13 @@ impl EngineSlot {
         }
     }
 
-    fn remember(&mut self, hash: u64, update: &ScanUpdate) {
-        self.last_ok_hash = Some(hash);
-        self.last_ok = Some(update.clone());
+    /// Кэш пишется только для удачного кадра: иначе следующий такой же кадр получил бы
+    /// результат предыдущего, чужого (правило C1 из раунда 2).
+    fn remember_if_ok(&mut self, hash: u64, update: &ScanUpdate) {
+        if update.error.is_none() {
+            self.last_ok_hash = Some(hash);
+            self.last_ok = Some(update.clone());
+        }
     }
 }
 
@@ -1177,9 +1181,7 @@ where
                             continue;
                         }
                         let u = process_camera(eng, rgb, width, height);
-                        if u.error.is_none() {
-                            slot.remember(hash, &u);
-                        }
+                        slot.remember_if_ok(hash, &u);
                         u
                     }
                     OcrJob::Photo { path } => {
@@ -1218,7 +1220,7 @@ mod tests {
     fn release_clears_engine_and_frame_cache() {
         let mut slot = EngineSlot::new();
         slot.engine_err = Some("нет библиотеки".to_string());
-        slot.remember(42, &slot_update(7));
+        slot.remember_if_ok(42, &slot_update(7));
         assert_eq!(slot.cached(42).map(|u| u.elapsed_ms), Some(0));
 
         // Простой 12 с и явный Release идут одним путём (M-2): кэш не переживает движок.
@@ -1231,11 +1233,26 @@ mod tests {
     #[test]
     fn cache_hit_only_for_same_hash() {
         let mut slot = EngineSlot::new();
-        slot.remember(7, &slot_update(9));
+        slot.remember_if_ok(7, &slot_update(9));
         assert!(slot.cached(8).is_none());
         assert_eq!(slot.cached(7).map(|u| u.elapsed_ms), Some(0));
-        // Неудачный кадр не перезаписывает кэш: чужой результат не отдаётся (C1).
-        assert!(slot.cached(8).is_none());
+    }
+
+    #[test]
+    fn failed_frame_does_not_overwrite_cache() {
+        let mut slot = EngineSlot::new();
+        let ok = slot_update(9);
+        slot.remember_if_ok(7, &ok);
+        assert_eq!(slot.cached(7).map(|u| u.elapsed_ms), Some(0));
+
+        // Кадр 8 пришёл с ошибкой: кэш остаётся от кадра 7 (C1), иначе кадр 8 отдал бы
+        // чужой результат, а кадр 7 перестал бы попадать в кэш.
+        let mut failed = slot_update(4);
+        failed.error = Some("На кадре не найден текст".to_string());
+        slot.remember_if_ok(8, &failed);
+        assert!(slot.cached(8).is_none(), "неудачный кадр не попадает в кэш");
+        assert_eq!(slot.cached(7).map(|u| u.elapsed_ms), Some(0));
+        assert!(slot.cached(7).map(|u| u.error.is_none()).unwrap_or(false));
     }
 
     fn boxed_result(pts: Vec<(f64, f64)>, text: &str) -> OcrResult {

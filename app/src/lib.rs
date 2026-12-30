@@ -1991,6 +1991,8 @@ impl Controller {
             ui.on_scan_photo_back(move || {
                 let s = cc.borrow();
                 s.ui.set_screen(12);
+                // Движок собирается, пока камера поднимается: первый кадр не платит за сборку.
+                s.scanner.prewarm();
                 s.scanner.start_camera(false);
             });
         }
