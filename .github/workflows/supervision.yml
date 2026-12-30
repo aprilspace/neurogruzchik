@@ -42,7 +42,10 @@ jobs:
         run: |
           body="$(printf 'Код проверки: %s\n\n```\n%s\n```\n\nВетка: %s\n' \
             "$CODE" "$(cat status.txt)" "${GITHUB_REF_NAME}")"
-          issue=$(gh issue list --label supervision --state open --limit 1 --json number --jq '.[0].number // empty')
+          gh label create supervision --color d93f0b \
+            --description "Найдено надзором: простой или нарушение лока" 2>/dev/null || true
+          issue=$(gh issue list --state open --limit 100 --json number,title \
+            --jq '[.[] | select(.title | startswith("Надзор:"))][0].number // empty')
           if [ -z "$issue" ]; then
             gh issue create --title "Надзор: простой или нарушение лока" --label supervision --body "$body"
           else
