@@ -19,7 +19,7 @@ mod scanner;
 
 use neurocore::model::*;
 use neurocore::route::Route;
-use neurocore::{validate_location, Board, Storage, TakeUndo};
+use neurocore::{validate_location, Board, Storage, TakeUndo, UndoStack};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -77,6 +77,8 @@ struct AppState {
     bulk_bays: String,
     bulk_shelves: String,
     map_back_screen: i32,
+    /// История отмен: стек шагов пользователя (бэклог «Следующие задачи», п. 1).
+    undo: UndoStack,
 }
 
 impl AppState {
@@ -125,11 +127,45 @@ impl AppState {
             bulk_bays: "3".to_string(),
             bulk_shelves: "3".to_string(),
             map_back_screen: 0,
+            undo: UndoStack::default(),
         }
     }
 
     fn persist(&mut self) {
         let _ = self.storage.save_board(&self.board);
+    }
+
+    /// Запомнить перемещение: прежнее место и статус снимаются с доски до шага.
+    fn record_move(&mut self, roll_id: &str, from: Location, status: RollStatus) {
+        self.undo.record_move(&self.board, roll_id, from, status);
+    }
+
+    fn record_take(&mut self, undo: TakeUndo) {
+        self.undo.record_take(undo);
+    }
+
+    /// Отменить верхний шаг стека. Возвращает подпись отменённого шага.
+    fn undo_step(&mut self, now: i64) -> Option<String> {
+        let roll = self.undo.top_roll_id().map(str::to_string);
+        let label = self.undo.undo(&mut self.board, now)?;
+        if let Some(id) = roll {
+            // Запись для кнопки «Забрал» больше не актуальна: статус уже вернулся.
+            self.undos.remove(&id);
+        }
+        Some(label)
+    }
+
+    /// Сброс истории: загрузка другой базы, импорт, сброс демо-данных.
+    fn reset_undo(&mut self) {
+        self.undo.clear();
+    }
+
+    /// Видимость и подпись кнопки «Отменить».
+    fn undo_button(&self) -> (bool, String) {
+        match self.undo.top_label() {
+            Some(label) => (true, format!("Отменить: {label}")),
+            None => (false, "Отменить".to_string()),
+        }
     }
 }
 
@@ -955,6 +991,10 @@ impl Controller {
         let b = &st.board;
         self.refresh_distances();
 
+        let (undo_visible, undo_label) = st.undo_button();
+        ui.set_undo_visible(undo_visible);
+        ui.set_undo_label(undo_label.into());
+
         ui.set_expert(st.expert);
 
         let sel = st.selected.len();
@@ -1651,6 +1691,26 @@ impl Controller {
     }
 
     /// После изменения данных: сохранить, обновить все экраны и открытые схемы.
+    /// Кнопка «Отменить» в верхней строке: шаг назад по истории.
+    fn undo_last(&mut self) {
+        let now = neurocore::now_ts();
+        match self.state.undo_step(now) {
+            Some(label) => {
+                self.state.persist();
+                self.refresh_all();
+                let screen = self.ui.get_screen();
+                if screen == 2 {
+                    self.refresh_detail();
+                }
+                if screen == 10 {
+                    self.refresh_container_view();
+                }
+                self.toast(&format!("Отменено: {label}"));
+            }
+            None => self.toast("Отменять нечего"),
+        }
+    }
+
     fn after_change(&mut self) {
         self.state.persist();
         self.refresh_open_route();
@@ -1767,12 +1827,15 @@ impl Controller {
             });
             if self.state.board.undo_take_roll(&undo, now) {
                 self.state.undos.remove(roll_id);
+                // Шаг уже отменён вручную: со стека он снимается, иначе «Отменить» потратит на него ход.
+                self.state.undo.discard(roll_id);
                 self.after_change();
                 self.toast(&format!("Отметка «Забрал» отменена: {}", roll_id));
             } else {
                 self.toast("Не удалось отменить отметку");
             }
         } else if let Some(u) = self.state.board.take_roll(roll_id, now) {
+            self.state.record_take(u.clone());
             self.state.undos.insert(roll_id.to_string(), u);
             self.after_change();
             self.toast(&format!(
@@ -1786,6 +1849,14 @@ impl Controller {
 
     fn wire(c: &Rc<RefCell<Controller>>) {
         let ui = Controller::ui_of(c);
+
+        // История отмен: кнопка в верхней строке (бэклог «Следующие задачи», п. 1).
+        {
+            let cc = c.clone();
+            ui.on_undo(move || {
+                cc.borrow_mut().undo_last();
+            });
+        }
 
         // Навигация.
         {
@@ -2418,8 +2489,12 @@ impl Controller {
                     s.toast(&format!("Ролик {} добавлен - можно уточнить данные", id));
                 } else {
                     let id = s.state.detail_id.clone();
+                    let before = s.state.board.roll(&id).map(|r| (r.location.clone(), r.status));
                     match s.state.board.move_roll(&id, loc, "через схему склада", now) {
                         Ok(()) => {
+                            if let Some((from, status)) = before {
+                                s.state.record_move(&id, from, status);
+                            }
                             s.state.persist();
                             s.refresh_all();
                             s.refresh_detail();
@@ -3206,6 +3281,7 @@ impl Controller {
                         s.state.route_src = RouteSrc::None;
                         s.state.anim_t = 0.0;
                         s.state.undos.clear();
+                        s.state.reset_undo();
                         s.state.persist();
                         s.refresh_all();
                         s.toast("Данные импортированы");
@@ -3246,6 +3322,7 @@ impl Controller {
                 s.state.route = None;
                 s.state.search.clear();
                 s.state.undos.clear();
+                s.state.reset_undo();
                 s.ui.set_search_text("".into());
                 s.state.persist();
                 s.refresh_all();
@@ -3287,6 +3364,71 @@ pub fn run_app(db_path: PathBuf) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fresh_state() -> AppState {
+        AppState::new(PathBuf::from(":memory:"))
+    }
+
+    /// Кнопка «Отменить» появляется только когда есть шаг, и подпись — из стека.
+    #[test]
+    fn undo_button_follows_stack() {
+        let mut st = fresh_state();
+        assert_eq!(st.undo_button(), (false, "Отменить".to_string()));
+        let r = st.board.roll("Р-001").unwrap().clone();
+        st.board.move_roll("Р-001", r.location.clone(), "", 1_700_000_000).ok();
+        st.record_move("Р-001", r.location.clone(), r.status);
+        let (visible, label) = st.undo_button();
+        assert!(visible);
+        assert_eq!(label, "Отменить: перемещение Р-001");
+        st.reset_undo();
+        assert!(!st.undo_button().0);
+    }
+
+    /// Отмена шага «Забрал» через стек возвращает статус и снимает запись кнопки «Забрал».
+    #[test]
+    fn app_undo_step_restores_take_and_drops_take_button_entry() {
+        let mut st = fresh_state();
+        let now = 1_700_000_000;
+        let u = st.board.take_roll("Р-002", now).unwrap();
+        st.record_take(u.clone());
+        st.undos.insert("Р-002".to_string(), u);
+        assert_eq!(st.board.roll("Р-002").unwrap().status, RollStatus::Issued);
+
+        assert_eq!(st.undo_step(now + 1).as_deref(), Some("забрал Р-002"));
+        assert_eq!(st.board.roll("Р-002").unwrap().status, RollStatus::AtPlace);
+        assert!(st.undos.is_empty(), "запись кнопки «Забрал» должна сняться");
+        assert!(st.undo_step(now + 1).is_none());
+    }
+
+    /// Перемещение отменяется через AppState тем же путём, что и кнопкой в UI.
+    #[test]
+    fn app_undo_step_restores_previous_location() {
+        let mut st = fresh_state();
+        let now = 1_700_000_000;
+        let before = st.board.roll("Р-003").unwrap().location.clone();
+        let to = neurocore::Location {
+            container: "К09".to_string(),
+            storage: StorageKind::Pile,
+            section: 0,
+            level: 0,
+            note: "проход".to_string(),
+        };
+        st.board.move_roll("Р-003", to, "", now).unwrap();
+        st.record_move("Р-003", before.clone(), RollStatus::AtPlace);
+        assert_eq!(st.undo_step(now + 1).as_deref(), Some("перемещение Р-003"));
+        assert_eq!(st.board.roll("Р-003").unwrap().location, before);
+        assert_eq!(st.board.roll("Р-003").unwrap().status, RollStatus::AtPlace);
+    }
+
+    /// Кнопка в верхней строке связана с колбэком `undo()`.
+    #[test]
+    fn ui_has_undo_button() {
+        let ui = include_str!("../ui/app.slint");
+        assert!(ui.contains("callback undo();"), "колбэк undo объявлен");
+        assert!(ui.contains("root.undo();"), "кнопка зовёт колбэк");
+        assert!(ui.contains("undo_visible"), "видимость кнопки ведёт Rust");
+        assert!(ui.contains("Отменить"), "подпись кнопки на месте");
+    }
 
     #[test]
     fn confirm_armed_only_within_deadline() {

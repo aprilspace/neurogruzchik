@@ -75,6 +75,22 @@ impl UndoStack {
         self.steps.last().map(UndoStep::label)
     }
 
+    pub fn top_roll_id(&self) -> Option<&str> {
+        self.steps.last().map(|s| s.roll_id())
+    }
+
+    /// Убирает самый новый шаг по ролику: действие отменили другим путём
+    /// (например, кнопкой «Забрал»), и повторная отмена не должна его трогать.
+    pub fn discard(&mut self, roll_id: &str) -> bool {
+        match self.steps.iter().rposition(|s| s.roll_id() == roll_id) {
+            Some(i) => {
+                self.steps.remove(i);
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn push(&mut self, step: UndoStep) {
         if self.steps.len() == self.limit {
             self.steps.remove(0);
@@ -229,6 +245,20 @@ mod tests {
         board.rolls.retain(|r| r.id != "Р-004");
         assert!(stack.undo(&mut board, NOW).is_none());
         assert!(stack.is_empty());
+    }
+
+    #[test]
+    fn discard_removes_newest_step_of_that_roll_only() {
+        let mut stack = UndoStack::default();
+        let loc = pile("К01", "");
+        for id in ["Р-001", "Р-002", "Р-001"] {
+            stack.push(UndoStep::Moved { roll_id: id.to_string(), from: loc.clone(), status: RollStatus::AtPlace });
+        }
+        assert_eq!(stack.top_roll_id(), Some("Р-001"));
+        assert!(stack.discard("Р-001"));
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack.top_roll_id(), Some("Р-002"));
+        assert!(!stack.discard("Р-009"));
     }
 
     #[test]

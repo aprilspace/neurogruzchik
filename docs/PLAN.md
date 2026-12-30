@@ -1556,8 +1556,29 @@ guard и `exit=7` на существующем теге), эксперимен�
   `step_for_deleted_roll_is_dropped_without_panic`, `clear_empties_the_stack`).
   Ядро: **74 passed** (было 68).
 
-**Следующий шаг (не сделан).** Запись шагов в UI: `UndoStack` в `Controller`
-(`app/src/lib.rs`), `record_move` в обработчиках перемещения, `record_take` там, где
-сейчас зовётся `take_roll`, кнопка «Отменить» с подписью из `top_label()`, сброс стека
-при загрузке другой базы и при импорте. Затем — отмена изменений схемы и расстояний
-(для них нужны снимки `Container`/`Territory` до шага, это отдельный расчёт).
+**Второй шаг (сделан в этом коммите).** Запись шагов и кнопка в интерфейсе:
+
+- `AppState.undo: UndoStack` с методами `record_move`, `record_take`, `undo_step`,
+  `reset_undo`, `undo_button() -> (bool, String)`; `Controller::undo_last()` отменяет шаг,
+  сохраняет доску и обновляет экран 2/10.
+- Запись шагов: перемещение через схему склада (`on_picker_save`, ветка «ролик уже есть»)
+  снимает прежнее место и статус до `move_roll` и зовёт `record_move` после успеха;
+  `take_toggle` зовёт `record_take` при успешном `take_roll`.
+- Ручная отмена «Забрал» снимает шаг со стека (`UndoStack::discard`), иначе «Отменить»
+  потратила бы ход на уже отменённое действие. `undo_step` дополнительно чистит запись
+  `undos` для ролика.
+- Сброс стека: импорт JSON и «Сбросить схему и демо-данные» (`reset_undo`).
+- Кнопка «Отменить: <шаг>» в верхней строке (`app/ui/app.slint`): свойства
+  `undo_visible`/`undo_label`, колбэк `undo()`, видимость и подпись ведёт Rust в
+  `refresh_all`.
+- Тесты: ядро **75 passed** (+`discard_removes_newest_step_of_that_roll_only`),
+  приложение **92 passed** (+`undo_button_follows_stack`,
+  `app_undo_step_restores_take_and_drops_take_button_entry`,
+  `app_undo_step_restores_previous_location`, `ui_has_undo_button`).
+- Проверки: `cargo check --target aarch64-linux-android --lib --release` — Finished,
+  1 известное предупреждение `improper_ctypes_definitions`.
+
+**Следующий шаг (не сделан).** Отмена изменений схемы и расстояний (`set_container_params`,
+`set_warehouse_distance_m`, `set_stairs_m`) — нужны снимки `Container`/`Territory` до шага,
+это отдельный расчёт в `docs/CONTEXT.md`. Затем — независимый QA блока «история отмен» на
+точном SHA (отдельная сессия, `docs/qa/`): самопроверка `cargo test` вердикт не заменяет.

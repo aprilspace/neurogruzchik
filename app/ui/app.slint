@@ -555,6 +555,11 @@ export component MainWindow inherits Window {
     callback scan_reset();
     callback scan_edit_changed();
     callback confirm_tick();
+    callback undo();
+
+    // История отмен: подпись шага и видимость кнопки ведёт Rust (бэклог п. 1).
+    in-out property <bool> undo_visible: false;
+    in-out property <string> undo_label: "Отменить";
 
     property <bool> show_nav: root.screen == 0 || root.screen == 1 || root.screen == 3 || root.screen == 7;
 
@@ -620,6 +625,24 @@ export component MainWindow inherits Window {
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                     overflow: elide;
+                }
+                if root.undo_visible : Rectangle {
+                    width: 96px;
+                    height: 28px;
+                    border-radius: 6px;
+                    background: touch-undo.has-hover ? #2C567F : #24486A;
+                    Text {
+                        text: root.undo_label;
+                        color: #F2C14E;
+                        font-size: 12px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    touch-undo := TouchArea {
+                        clicked => { root.undo(); }
+                    }
                 }
             }
         }
