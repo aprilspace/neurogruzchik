@@ -11,8 +11,9 @@ CI прогона `52430281761` по `eb75399` — success.
 **Состояние на 30.12.2026:** проход по этапу A выполнен, приёмка **пройдена**:
 независимый QA дал `READY` по `8270d4e741fa` (`docs/qa/v0.8.0-qa-1.md`), версия 0.8.0.
 Тег `v0.8.0` запушен на `e7157325b5a1` (коммит отчёта QA поверх проверенного SHA; код
-тот же, что проверял QA). GitHub Release публикуется прогоном `52643079807`
-(`workflow_dispatch`, `publish_release=true`, `release_tag=v0.8.0`, ветка `main`).
+тот же, что проверял QA). GitHub Release **опубликован** прогоном `52643079807`
+(`workflow_dispatch`, `publish_release=true`, `release_tag=v0.8.0`, ветка `main`,
+`success`; APK 27 509 777 Б + `SHA256SUMS.txt`).
 Остаток этапа A (A4, A6, A7, A10, A12, A15–A20, A23, A24) требует прогонов на устройстве
 или серверного контура; он вынесен из релиза 0.8.0 и остаётся в плане. Замечания QA
 раунда 3 (M-1, M-2, M-3, N-1, N-2, N-3) вынесены в раздел «Следующая версия 0.8.1».
@@ -208,12 +209,12 @@ APK 20 448 196 байт, SHA256 `e0e8355e…`). Дальше — **этап A: �
   N-3 — перенесены в «Следующая версия 0.8.1» ниже.
 - Тег `v0.8.0` → `e7157325b5a1` (отчёт QA поверх проверенного кода), запушен
   `scripts/release_after_qa.sh` после сверки `reviewed_sha` с проверенным SHA.
-- Публикация Release запущена прогоном `52643079807` (`workflow_dispatch`,
-  `publish_release=true`, `release_tag=v0.8.0`, ветка `main`, SHA `e715732`); на момент
-  записи статус `in_progress`, GitHub Release ещё не создан (`gh release view v0.8.0` →
-  «release not found»). Запуск штатным токеном (`$GITHUB_TOKEN`) дал **HTTP 403** на
-  `dispatches`; повтор с PAT `$OpenHandsCloudFreeDeepSeek` — **HTTP 204** (подробности — в
-  шапке плана). Итог прогона вписывается в эту строку после завершения.
+- **GitHub Release опубликован**: прогон `52643079807` (`workflow_dispatch`,
+  `publish_release=true`, `release_tag=v0.8.0`, ветка `main`, SHA `e715732`) завершился
+  `success`. `gh release view v0.8.0` → `draft=false`, `prerelease=false`, активы:
+  `neurogruzchik-arm64-v8a.apk` (27 509 777 Б) и `SHA256SUMS.txt` (94 Б). Запуск штатным
+  токеном (`$GITHUB_TOKEN`) дал **HTTP 403** на `dispatches`; повтор с PAT
+  `$OpenHandsCloudFreeDeepSeek` — **HTTP 204** (подробности — в шапке плана).
 - Сборка подписи: только `CN=NeuroGruzchik Release`; ченжлог — `scripts/changelog.py`.
 
 ## Этап A — оптимизация производительности (первый, до функциональных пунктов)
