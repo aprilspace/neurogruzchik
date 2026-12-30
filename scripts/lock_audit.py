@@ -22,6 +22,25 @@ def git(*args):
     return subprocess.run(['git', *args], capture_output=True, text=True, check=False).stdout
 
 
+def lock_allows(rev, key):
+    """Разрешал ли лок в этом коммите действие `key` (пустое значение = разрешено).
+
+    Аудит читает лок **того коммита**, а не текущий: разрешение, записанное позже,
+    задним числом нарушение не отменяет, а записанное в том же коммите — отменяет.
+    """
+    text = git('show', f'{rev}:docs/STAGE.lock')
+    if not text.strip():
+        return False
+    value = None
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.startswith(key + '='):
+            value = line.split('=', 1)[1].strip()
+    return value == ''
+
+
 def main():
     ap = argparse.ArgumentParser(description='Аудит лока этапа')
     ap.add_argument('--since', default=None, help='дата начала окна (по умолчанию из docs/STAGE.lock)')
@@ -52,6 +71,8 @@ def main():
             newer = git('rev-list', f'{base}..{tag}').strip()
             if not newer:
                 continue
+            if lock_allows(tag, 'release'):
+                continue
             date = git('log', '-1', '--format=%ad', '--date=short', tag).strip()
             problems.append(f'тег {tag} создан {date} при активном локе')
         else:
@@ -65,12 +86,20 @@ def main():
     for f in sorted(set(qa_files)):
         problems.append(f'добавлен QA-отчёт {f} при активном локе')
 
-    for cargo in ('app/Cargo.toml', 'core/Cargo.toml'):
-        diff = log_range('-U0', '--format=', '-p', '--', cargo)
-        for line in diff.splitlines():
-            if line.startswith('+') and not line.startswith('+++') and line.startswith('+version'):
-                problems.append(f'подъём версии в {cargo} при активном локе: {line[1:]}')
-                break
+    cargos = ('app/Cargo.toml', 'core/Cargo.toml')
+    commits = git('log', rng, '--format=%H', '--', *cargos).split()
+    for sha in commits:
+        if lock_allows(sha, 'version'):
+            continue
+        diff = git('show', '-U0', '--format=', sha, '--', *cargos)
+        for cargo in cargos:
+            if cargo not in diff:
+                continue
+            for line in diff.splitlines():
+                if line.startswith('+version'):
+                    problems.append(
+                        f'подъём версии в {cargo} при активном локе ({sha[:7]}): {line[1:]}')
+                    break
 
     if not problems:
         print(f'аудит лока этапа {lock.get("stage", "?")}: нарушений нет')
