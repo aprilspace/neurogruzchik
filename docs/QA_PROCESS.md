@@ -194,3 +194,35 @@ Developer **не проводит приёмочный QA и не пишет `do
 Worktree QA остаётся в `C:\tmp\conversation-worktrees\<qa-conversation-id>\neurogruzchik`
 и не мешает основной работе. Удалять его можно только когда отчёт получен и сохранён:
 `git worktree remove <путь>` (из основной папки `neurogruzchik/`).
+
+### Гашение песочницы QA после финального отчёта (требование владельца 30.12.2026)
+
+Песочница QA-диалога держит квоту после того, как отчёт уже получен. Квоту нельзя
+поднять, поэтому каждая неиспользованная песочница — это отнятый прогон надзора.
+
+Правило: получил финальный отчёт QA — сразу погасил песочницу этого QA-диалога.
+Делается из диалога разработки, отдельный диалог для этого не нужен.
+
+Порядок (app server, `Authorization: Bearer $OPENHANDS_API_KEY`):
+
+```bash
+# 1. Отчёт получен: execution_status = finished/error/stuck, вердикт и reviewed_sha сняты.
+# 2. Взять sandbox_id и sandbox_status QA-диалога:
+curl -s -H "Authorization: Bearer $OPENHANDS_API_KEY" \
+  "https://app.all-hands.dev/api/v1/app-conversations?ids=<qa_conversation_id>"
+#    в ответе: "sandbox_id": "...", "sandbox_status": "RUNNING"
+
+# 3. Погасить песочницу:
+curl -s -X POST -H "Authorization: Bearer $OPENHANDS_API_KEY" \
+  "https://app.all-hands.dev/api/v1/sandboxes/<sandbox_id>/pause"
+
+# 4. Проверить: sandbox_status должен стать PAUSED (MISSING — песочницы уже нет).
+```
+
+Условия, при которых гасить нельзя: отчёт ещё не сохранён в `docs/qa/<этап>-qa-N.md`,
+либо QA вернул NOT READY и по замечаниям нужен повторный проход — тогда песочница нужна
+для продолжения в том же диалоге.
+
+Проверено на живом API 30.12.2026: в записи диалога есть `sandbox_id` и `sandbox_status`,
+в записи песочницы — `status` (`RUNNING`/`PAUSED`); `POST /api/v1/sandboxes/{id}/pause`
+переводит её в `PAUSED`.
