@@ -11,7 +11,8 @@ pub mod territory;
 pub mod undo;
 
 pub use board::{
-    demo_rolls, validate_location, validate_location_for_import, Board, RollOutside, TakeUndo,
+    demo_rolls, validate_location, validate_location_for_import, Board, CollectedUndo,
+    ContainerParamsUndo, EdgeDistanceUndo, RollOutside, TakeUndo,
 };
 pub use model::*;
 pub use route::{build_route, Route, RouteStop, StopCell, WalkGraph};

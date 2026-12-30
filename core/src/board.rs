@@ -268,6 +268,37 @@ impl Board {
         changed
     }
 
+    /// Снимает отметку «собран», не меняя статус ролика: отмена шага сборки
+    /// не возвращает его к прежнему статусу (в отличие от отмены «Забрал»).
+    pub fn undo_collected(&mut self, undo: &CollectedUndo, now: i64) -> bool {
+        let label = match self.roll(&undo.roll_id) {
+            Some(r) => format!("{} {}", r.id, r.name),
+            None => return false,
+        };
+        let mut changed = false;
+        if let Some(t) = self.task_mut(&undo.task_id) {
+            if let Some(item) = t.items.iter_mut().find(|i| i.roll_id == undo.roll_id) {
+                if item.collected {
+                    item.collected = false;
+                    item.collected_at = None;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.hist(
+                &undo.roll_id,
+                &label,
+                now,
+                None,
+                None,
+                "отмена отметки сборки",
+                &undo.task_id,
+            );
+        }
+        changed
+    }
+
     /// Отметка «Забрал»: статус «выдан», запись в историю, отметка «собран»
     /// в активных заданиях. Возвращает данные для отмены, либо None если ролик
     /// не найден или уже выдан.
@@ -649,6 +680,47 @@ pub struct TakeUndo {
     pub task_ids: Vec<String>,
 }
 
+/// Данные для отмены отметки «собран» в задании. Статус ролика сюда не входит:
+/// отмена отметки не должна откатывать его к прежнему значению.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CollectedUndo {
+    pub task_id: String,
+    pub roll_id: String,
+}
+
+/// Рёбра, чья длина отличается от снимка `before`: (идентификатор, метры до правки).
+fn changed_edges(
+    territory: &crate::model::Territory,
+    before: &[(String, f64)],
+) -> Vec<(String, f64)> {
+    before
+        .iter()
+        .filter(|(id, meters)| {
+            territory
+                .edges
+                .iter()
+                .any(|e| &e.id == id && (e.distance_m - meters).abs() > 1e-9)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Данные для отмены правки отсеков/полок: прежние значения по контейнерам.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContainerParamsUndo {
+    /// (идентификатор контейнера, отсеки, полки)
+    pub prev: Vec<(String, u32, u32)>,
+}
+
+/// Данные для отмены правки расстояний: прежние длины изменённых рёбер.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EdgeDistanceUndo {
+    /// Подпись шага для интерфейса: «расстояние К05», «лестница 1 → 2 этаж».
+    pub label: String,
+    /// (идентификатор ребра, метры до правки)
+    pub prev: Vec<(String, f64)>,
+}
+
 impl Board {
     /// Массовая настройка отсеков и полок: `ids` пуст — все контейнеры.
     /// `None` — параметр не меняется, `Some` — новое значение.
@@ -682,6 +754,88 @@ impl Board {
             changed += 1;
         }
         Ok(changed)
+    }
+
+    /// `set_container_params` с данными для отмены. Возвращает число затронутых
+    /// контейнеров и шаг отмены, если значения действительно изменились.
+    pub fn set_container_params_undoable(
+        &mut self,
+        ids: &[String],
+        bays: Option<u32>,
+        shelves: Option<u32>,
+    ) -> Result<(usize, Option<ContainerParamsUndo>), String> {
+        let before: Vec<(String, u32, u32)> = self
+            .territory
+            .containers
+            .iter()
+            .filter(|c| ids.is_empty() || ids.iter().any(|i| i == &c.id))
+            .map(|c| (c.id.clone(), c.sections, c.shelves))
+            .collect();
+        let changed = self.set_container_params(ids, bays, shelves)?;
+        let prev: Vec<(String, u32, u32)> = before
+            .into_iter()
+            .filter(|(id, bays, shelves)| {
+                self.territory
+                    .container(id)
+                    .map(|c| c.sections != *bays || c.shelves != *shelves)
+                    .unwrap_or(false)
+            })
+            .collect();
+        let undo = (!prev.is_empty()).then_some(ContainerParamsUndo { prev });
+        Ok((changed, undo))
+    }
+
+    /// Возвращает контейнерам прежние отсеки и полки.
+    pub fn undo_container_params(&mut self, undo: &ContainerParamsUndo) -> bool {
+        let mut changed = false;
+        for (id, bays, shelves) in &undo.prev {
+            if let Some(c) = self.territory.containers.iter_mut().find(|c| &c.id == id) {
+                if c.sections != *bays || c.shelves != *shelves {
+                    c.sections = *bays;
+                    c.shelves = *shelves;
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    /// `set_warehouse_distance_m` с данными для отмены.
+    pub fn set_warehouse_distance_undoable(
+        &mut self,
+        container_id: &str,
+        meters: f64,
+    ) -> Option<EdgeDistanceUndo> {
+        let before = self.territory.edge_distances();
+        if !self.territory.set_warehouse_distance_m(container_id, meters) {
+            return None;
+        }
+        let name = self
+            .territory
+            .container(container_id)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| container_id.to_string());
+        Some(EdgeDistanceUndo {
+            label: format!("расстояние {name}"),
+            prev: changed_edges(&self.territory, &before),
+        })
+    }
+
+    /// `set_stairs_m` с данными для отмены.
+    pub fn set_stairs_undoable(&mut self, meters: f64) -> Option<EdgeDistanceUndo> {
+        let before = self.territory.edge_distances();
+        if !self.territory.set_stairs_m(meters) {
+            return None;
+        }
+        Some(EdgeDistanceUndo {
+            label: "лестница 1 → 2 этаж".to_string(),
+            prev: changed_edges(&self.territory, &before),
+        })
+    }
+
+    /// Возвращает рёбра к прежним длинам.
+    pub fn undo_edge_distances(&mut self, undo: &EdgeDistanceUndo) -> bool {
+        self.territory.restore_edge_distances(&undo.prev)
     }
 
     /// Ролики контейнера, чьи отсек или полка выходят за настроенные параметры.

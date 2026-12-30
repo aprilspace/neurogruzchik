@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Ждёт независимый QA-отчёт с вердиктом READY для указанного SHA и только тогда
-# публикует релиз: guard -> коммит отчёта -> push -> CI с publish_release=true.
+# публикует релиз: guard -> коммит отчёта -> push -> локальная сборка APK -> тег ->
+# gh release create. С 30.12.2026 APK собирается только локально (docs/CONTEXT.md §0.26),
+# CI APK не собирает и релизы не публикует.
 # Нужен, когда квота облачного QA исчерпана: релиз не блокируется вручную,
 # но и не выходит раньше вердикта READY (AGENTS.md, «Железные правила процесса»).
 #
@@ -31,11 +33,11 @@ done
 
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 
-# Dispatch требует права Actions: write. У штатного $GITHUB_TOKEN его нет: 30.12.2026
+# Тег и релиз требуют права Contents: write. У штатного $GITHUB_TOKEN его нет: 30.12.2026
 # он дал HTTP 403 «Resource not accessible by integration» (D-1). Подставлять его в
 # качестве запасного нельзя: запрос уходит и падает вместо явного отказа (QA M-4).
 if [ -z "${OpenHandsCloudFreeDeepSeek:-}" ]; then
-  log "нет PAT \$OpenHandsCloudFreeDeepSeek — публикация невозможна: dispatch требует права Actions: write, штатный \$GITHUB_TOKEN получает HTTP 403 (M-4)"
+  log "нет PAT \$OpenHandsCloudFreeDeepSeek — публикация невозможна: тег и релиз требуют права Contents: write, штатный \$GITHUB_TOKEN получает HTTP 403 (M-4)"
   exit 9
 fi
 
@@ -96,9 +98,22 @@ git merge-base --is-ancestor "$SHA" "$HEAD_SHA" \
 python3 scripts/release_guard.py --tag "$TAG" --sha "$HEAD_SHA" --report "$REPORT" \
   || { log "guard не пропустил релиз"; exit 4; }
 
-# Тег ставим на HEAD main — коммит с отчётом QA. CI-сторож ищет отчёт в дереве тега,
-# поэтому тег на проверенном SHA без отчёта гарантированно получал отказ. Продуктовый
-# код между $SHA и тегом теперь проверяет и локальный сторож (--sha HEAD).
+# Сборка APK — локальная (решение владельца 30.12.2026, docs/CONTEXT.md §0.26).
+# Ключ подписи должен быть в окружении: без него local_apk.sh отказывает.
+if [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] ||
+   { [ -z "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -z "${ANDROID_KEYSTORE_PATH:-}" ]; }; then
+  log "нет постоянного ключа CN=NeuroGruzchik Release в окружении — APK не собирается"
+  exit 11
+fi
+bash scripts/local_apk.sh || { log "локальная сборка APK не прошла"; exit 11; }
+APK="$HOME/build/dist/neurogruzchik-arm64-v8a.apk"
+SUMS="$HOME/build/dist/SHA256SUMS.txt"
+[ -s "$APK" ] && [ -s "$SUMS" ] || { log "нет $APK или $SUMS после сборки"; exit 11; }
+( cd "$HOME/build/dist" && sha256sum -c SHA256SUMS.txt )   || { log "SHA256 собранного APK не сходится с SHA256SUMS.txt"; exit 11; }
+log "APK собран: $APK"
+
+# Тег ставим на HEAD main — коммит с отчётом QA: guard ищет отчёт в дереве тега,
+# поэтому тег на проверенном SHA без отчёта получал отказ.
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
   log "тег $TAG уже существует — не двигаю (правило AGENTS.md), релиз не публикую"
   exit 7
@@ -108,21 +123,14 @@ git -c credential.helper= \
     -c credential.helper='!f() { echo "username=aprilspace"; echo "password=$OpenHandsCloudFreeDeepSeek"; }; f' \
     push origin "$TAG" || { log "не удалось запушить тег $TAG"; exit 5; }
 
-# gh работает только с PAT: запасного штатного токена нет (проверка выше, M-4).
 REL_TOKEN="${OpenHandsCloudFreeDeepSeek}"
-if command -v gh >/dev/null 2>&1; then
-  if ! GH_TOKEN="$REL_TOKEN" gh workflow run android-app.yml --ref "$TAG" \
-       -f publish_release=true -f release_tag="$TAG"; then
-    log "не удалось запустить CI-релиз: нужен PAT с правом Actions: write в \$OpenHandsCloudFreeDeepSeek (штатный токен получает HTTP 403)"
-    exit 6
-  fi
-  log "CI-релиз запущен; следи: gh run list --workflow android-app.yml"
-  sleep 30
-  run_id=$(GH_TOKEN="$REL_TOKEN" gh run list --workflow android-app.yml --limit 1 \
-    --json databaseId --jq '.[0].databaseId')
-  GH_TOKEN="$REL_TOKEN" gh run watch "$run_id" --exit-status >> /tmp/release_ci.log 2>&1 \
-    && log "CI зелёный, релиз $TAG опубликован" \
-    || { log "CI упал, смотри /tmp/release_ci.log"; exit 7; }
-  GH_TOKEN="$REL_TOKEN" gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.size)"' \
-    | tee -a /tmp/release_assets.txt
+NOTES="$(python3 scripts/changelog.py --tag "$TAG" 2>/dev/null || echo "Релиз $TAG")"
+if ! GH_TOKEN="$REL_TOKEN" gh release create "$TAG" "$APK" "$SUMS" \
+     --repo aprilspace/neurogruzchik --title "Нейрогрузчик $TAG — ARM64 APK" \
+     --notes "$NOTES"; then
+  log "gh release create не прошёл: нужен PAT с правом Contents: write в \$OpenHandsCloudFreeDeepSeek"
+  exit 6
 fi
+log "релиз $TAG опубликован из локального APK"
+GH_TOKEN="$REL_TOKEN" gh release view "$TAG" --repo aprilspace/neurogruzchik \
+  --json assets --jq '.assets[] | "\(.name) \(.size)"' | tee -a /tmp/release_assets.txt

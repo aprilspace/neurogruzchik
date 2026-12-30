@@ -20,7 +20,7 @@ mod scanner;
 
 use neurocore::model::*;
 use neurocore::route::Route;
-use neurocore::{validate_location, Board, Storage, TakeUndo, UndoStack};
+use neurocore::{validate_location, Board, CollectedUndo, Storage, TakeUndo, UndoStack};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -143,6 +143,14 @@ impl AppState {
 
     fn record_take(&mut self, undo: TakeUndo) {
         self.undo.record_take(undo);
+    }
+
+    /// Запомнить отметку «собран» в задании: отмена снимет её, статус ролика не тронет.
+    fn record_collected(&mut self, task_id: &str, roll_id: &str) {
+        self.undo.record_collected(CollectedUndo {
+            task_id: task_id.to_string(),
+            roll_id: roll_id.to_string(),
+        });
     }
 
     /// Отменить верхний шаг стека. Возвращает подпись отменённого шага.
@@ -786,12 +794,15 @@ impl Controller {
         bays: Option<u32>,
         shelves: Option<u32>,
     ) -> bool {
-        match self.state.board.set_container_params(ids, bays, shelves) {
-            Ok(0) => {
+        match self.state.board.set_container_params_undoable(ids, bays, shelves) {
+            Ok((0, _)) => {
                 self.toast("Не выбран ни один контейнер");
                 false
             }
-            Ok(n) => {
+            Ok((n, undo)) => {
+                if let Some(u) = undo {
+                    self.state.undo.record_container_params(u);
+                }
                 self.state.persist();
                 let mut what = Vec::new();
                 if let Some(b) = bays {
@@ -3114,12 +3125,13 @@ impl Controller {
                     .warehouse_distance_m(&id)
                     .unwrap_or(0.0);
                 let target = (cur + delta as f64).max(1.0);
-                let ok = s.state.board.territory.set_warehouse_distance_m(&id, target);
-                if !ok {
+                let undo = s.state.board.set_warehouse_distance_undoable(&id, target);
+                let Some(u) = undo else {
                     s.toast("Дальше уменьшать некуда: минимум пути до контейнера");
                     s.refresh_distances();
                     return;
-                }
+                };
+                s.state.undo.record_edge_distance(u);
                 s.state.persist();
                 s.after_territory_change();
             });
@@ -3134,11 +3146,13 @@ impl Controller {
                     s.refresh_distances();
                     return;
                 }
-                if !s.state.board.territory.set_stairs_m(m) {
+                let undo = s.state.board.set_stairs_undoable(m);
+                let Some(u) = undo else {
                     s.toast("Длина лестницы должна быть больше нуля");
                     s.refresh_distances();
                     return;
-                }
+                };
+                s.state.undo.record_edge_distance(u);
                 s.state.persist();
                 s.after_territory_change();
                 let actual = s.state.board.territory.stairs_m().unwrap_or(m);
@@ -3511,6 +3525,67 @@ mod tests {
         assert_eq!(st.undo_step(now + 1).as_deref(), Some("перемещение Р-003"));
         assert_eq!(st.board.roll("Р-003").unwrap().location, before);
         assert_eq!(st.board.roll("Р-003").unwrap().status, RollStatus::AtPlace);
+    }
+
+    /// Правка отсеков и полок попадает в стек и отменяется кнопкой «Отменить».
+    #[test]
+    fn app_undo_step_restores_container_params() {
+        let mut st = fresh_state();
+        let now = 1_700_000_000;
+        let before = {
+            let c = st.board.territory.container("К01").unwrap();
+            (c.sections, c.shelves)
+        };
+        let ids = vec!["К01".to_string()];
+        let (n, undo) = st
+            .board
+            .set_container_params_undoable(&ids, Some(4), Some(5))
+            .unwrap();
+        assert_eq!(n, 1);
+        st.undo.record_container_params(undo.expect("правка изменила параметры"));
+        let c = st.board.territory.container("К01").unwrap();
+        assert_eq!((c.sections, c.shelves), (4, 5));
+
+        assert_eq!(st.undo_step(now).as_deref(), Some("отсеки К01"));
+        let c = st.board.territory.container("К01").unwrap();
+        assert_eq!((c.sections, c.shelves), before, "отмена вернула отсеки и полки");
+        assert!(!st.undo_button().0, "стек пуст — кнопка скрыта");
+    }
+
+    /// Правка расстояния «склад → контейнер» отменяется и возвращает путь.
+    #[test]
+    fn app_undo_step_restores_warehouse_distance() {
+        let mut st = fresh_state();
+        let now = 1_700_000_000;
+        let before = st.board.territory.warehouse_distance_m("К05").unwrap();
+        let undo = st
+            .board
+            .set_warehouse_distance_undoable("К05", before + 15.0)
+            .expect("расстояние изменилось");
+        st.undo.record_edge_distance(undo);
+        let moved = st.board.territory.warehouse_distance_m("К05").unwrap();
+        assert!((moved - (before + 15.0)).abs() < 0.2, "стало {moved}");
+
+        let label = st.undo_step(now).expect("шаг применим");
+        assert!(label.starts_with("расстояние "), "подпись: {label}");
+        let back = st.board.territory.warehouse_distance_m("К05").unwrap();
+        assert!((back - before).abs() < 0.2, "вернулось {back}, ждали {before}");
+    }
+
+    /// Отмена отметки «собран» снимает её и не откатывает статус ролика.
+    #[test]
+    fn app_undo_step_removes_collected_mark_only() {
+        let mut st = fresh_state();
+        let now = 1_700_000_000;
+        let task = st.board.create_task("Сборка", &["Р-002".to_string()], now);
+        assert!(st.board.mark_collected(&task, "Р-002", true, now));
+        let status = st.board.roll("Р-002").unwrap().status;
+        st.record_collected(&task, "Р-002");
+
+        assert_eq!(st.undo_step(now + 1).as_deref(), Some("собран Р-002"));
+        assert!(!st.board.task(&task).unwrap().items[0].collected);
+        assert_eq!(st.board.roll("Р-002").unwrap().status, status);
+        assert!(!st.undo_button().0);
     }
 
     /// Кнопка в верхней строке связана с колбэком `undo()`.

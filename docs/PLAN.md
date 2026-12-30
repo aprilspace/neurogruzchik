@@ -1599,10 +1599,29 @@ guard и `exit=7` на существующем теге), эксперимен�
 не нарушался (сейчас находит 9 нарушений 29–30.12 — это зафиксированное отклонение).
 Раздел «Лок этапа» — в `AGENTS.md`, ход работ — в `docs/PROGRESS.md`.
 
-**Следующий шаг (не сделан).** Отмена изменений схемы и расстояний (`set_container_params`,
-`set_warehouse_distance_m`, `set_stairs_m`) — нужны снимки `Container`/`Territory` до шага,
-это отдельный расчёт в `docs/CONTEXT.md`. Затем — независимый QA блока «история отмен» на
-точном SHA (отдельная сессия, `docs/qa/`): самопроверка `cargo test` вердикт не заменяет.
+**Сделано (этап 0.8.4).** Отмена изменений схемы и расстояний и отмена отметки «собран»:
+
+- `UndoStep::ContainerParams` + `Board::set_container_params_undoable` /
+  `undo_container_params` — шаг хранит прежние `sections`/`shelves` только изменённых
+  контейнеров, «Отменить» возвращает и отсеки, и полки;
+- `UndoStep::EdgeDistance` + `set_warehouse_distance_undoable` / `set_stairs_undoable` /
+  `undo_edge_distances` — снимок длин рёбер до правки (`Territory::edge_distances`,
+  `restore_edge_distances`), один шаг на «склад → контейнер» и на лестницу;
+- `UndoStep::Collected` + `Board::undo_collected` — снимает отметку «собран» и
+  `collected_at`, статус ролика не меняет;
+- шаги схемы не имеют ролика (`UndoStep::roll_id` → `Option<&str>`), поэтому не мешают
+  кнопке «Забрал» и переживают `discard`;
+- тесты: ядро 75 → 81 (5 на новые шаги), приложение 96 → 99 (правки отсеков, расстояния,
+  отметки «собран» через `AppState`).
+
+Остаток блока «история отмен» — независимый QA на точном SHA (отдельная сессия,
+`docs/qa/`): самопроверка `cargo test` вердикт не заменяет.
+
+**Сделано (этап 0.8.4, очередь п. 6).** Автогашение песочницы QA: `maybe_stop_sandbox` в
+`scripts/qa_cloud.py` после READY-отчёта делает Stop Sandbox (`DELETE /api/v1/sandboxes/{id}`);
+при NOT READY песочница остаётся для повторного прохода, флаг `--keep-sandbox` отключает
+гашение. Проверки — `scripts/test_qa_sandbox.py` (5 случаев), входят в `scripts/status.sh`.
+`qa_launch.py` не затронут: он поднимает локальный Agent Server, песочницы у него нет.
 
 ## Решение владельца 30.12.2026: сборка APK только локальная
 
@@ -1610,9 +1629,9 @@ guard и `exit=7` на существующем теге), эксперимен�
 
 - APK собирается **только локально** `scripts/local_apk.sh` (JDK 17, SDK/NDK 35,
   `cargo apk2`), результат — `~/build/dist` с `SHA256SUMS.txt`;
-- GitHub Actions APK не собирает: workflow `android-app.yml` прогоняет тесты ядра (75)
-  и приложения (96) и `scripts/check_android_deps.py`; шаги сборки и публикации в нём
-  пока остаются, но не используются (удаление — `docs/QUEUE.md`, п. 7);
+- GitHub Actions APK не собирает: workflow `android-app.yml` прогоняет тесты ядра (81)
+  и приложения (99) и `scripts/check_android_deps.py`; шаги сборки и публикации из
+  workflow удалены — он больше не собирает APK и не публикует релизы;
 - ключ подписи `CN=NeuroGruzchik Release` берётся из окружения сборки
   (`ANDROID_KEYSTORE_BASE64`/`ANDROID_KEYSTORE_PATH` + `ANDROID_KEYSTORE_PASSWORD`);
 - релиз публикуется из локального APK после `scripts/release_guard.py`

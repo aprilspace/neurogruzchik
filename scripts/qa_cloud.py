@@ -126,6 +126,40 @@ def extract_report(items: list) -> str:
     return best
 
 
+def conversation_sandbox(conversation_id: str, api_fn=None) -> str:
+    """Идентификатор песочницы QA-диалога (пусто — песочницы уже нет)."""
+    call = api_fn or api
+    data = call('GET', f'/api/v1/app-conversations?ids={conversation_id}')
+    item = data[0] if isinstance(data, list) else data
+    if not isinstance(item, dict):
+        return ''
+    return str(item.get('sandbox_id') or '')
+
+
+def stop_sandbox(sandbox_id: str, api_fn=None) -> bool:
+    """Stop Sandbox: `DELETE /api/v1/sandboxes/{id}`. `pause` квоту не освобождает."""
+    call = api_fn or api
+    try:
+        call('DELETE', f'/api/v1/sandboxes/{sandbox_id}')
+        return True
+    except (urllib.error.HTTPError, urllib.error.URLError, OSError) as exc:
+        print(f'не удалось остановить песочницу {sandbox_id}: {exc}', file=sys.stderr)
+        return False
+
+
+def maybe_stop_sandbox(
+    report_verdict: str, conversation_id: str, keep: bool = False, api_fn=None
+) -> bool:
+    """Гасит песочницу QA после отчёта. При NOT READY — нет: нужен повторный проход
+    в том же диалоге (docs/QA_PROCESS.md, «Остановка песочницы QA»)."""
+    if keep or report_verdict != 'READY' or not conversation_id:
+        return False
+    sandbox_id = conversation_sandbox(conversation_id, api_fn)
+    if not sandbox_id:
+        return False
+    return stop_sandbox(sandbox_id, api_fn)
+
+
 def verdict(text: str) -> str:
     head = '\n'.join([line for line in text.splitlines()[:40] if line.strip()][:20])
     if re.search(r'\bNOT\s+READY\b', head, re.IGNORECASE):
@@ -147,6 +181,11 @@ def main() -> int:
     parser.add_argument('--timeout', type=int, default=5400, help='сколько ждать завершения, с')
     parser.add_argument('--poll', type=int, default=30, help='интервал опроса, с')
     parser.add_argument('--sha', default='', help='точный SHA коммита для проверки (40 hex)')
+    parser.add_argument(
+        '--keep-sandbox',
+        action='store_true',
+        help='не гасить песочницу QA после READY-отчёта (по умолчанию гасится)',
+    )
     args = parser.parse_args()
 
     if not API_KEY:
@@ -196,6 +235,8 @@ def main() -> int:
             print(f'состояние: {status}')
             print(f'reviewed_sha: {declared.group(1) if declared else "не указан"}')
             print(f'вердикт: {v or "не распознан"}')
+            if maybe_stop_sandbox(v, conversation_id, args.keep_sandbox):
+                print('песочница QA остановлена (Stop Sandbox), квота освобождена')
             return 0 if v == 'READY' else 1
         note = f'состояние: {status or "работает"}'
         if note != last_note:

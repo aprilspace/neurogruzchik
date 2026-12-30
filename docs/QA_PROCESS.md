@@ -164,9 +164,9 @@ Developer **не проводит приёмочный QA и не пишет `do
   есть отчёт с вердиктом **READY** для этого коммита. Проверяет и человек, и CI.
 - С 30.12.2026 APK собирается и релиз публикуется локально, поэтому второй
   предохранитель — обязательный запуск `release_guard.py` перед `gh release create`
-  (AGENTS.md, железное правило 4). Шаг «Require independent QA report (READY)» в
-  `.github/workflows/android-app.yml` остался от прежнего порядка и не используется
-  (docs/QUEUE.md, п. 7).
+  (AGENTS.md, железное правило 4). Шага «Require independent QA report (READY)» в
+  `.github/workflows/android-app.yml` больше нет: он удалён вместе со сборкой APK,
+  потому что релиз публикуется локально.
 
 Если локального Agent Server нет (сандбокс без Agent Canvas), QA поднимается отдельной
 облачной сессией (`POST /api/v1/app-conversations`) на точном SHA и получает полный
@@ -206,6 +206,11 @@ Worktree QA остаётся в `C:\tmp\conversation-worktrees\<qa-conversation-
 Правило: получил финальный отчёт QA — сразу сделал **Stop Sandbox** этого QA-диалога.
 `pause` не подходит: он оставляет песочницу живой (`PAUSED`) и квоту не освобождает.
 Делается из диалога разработки, отдельный диалог не нужен.
+
+`scripts/qa_cloud.py` делает это сам: после сохранения отчёта с вердиктом READY он
+вызывает `maybe_stop_sandbox` → `DELETE /api/v1/sandboxes/{id}`. При NOT READY и при
+флаге `--keep-sandbox` песочница остаётся — нужен повторный проход в том же диалоге.
+Проверки: `scripts/test_qa_sandbox.py` (входят в `scripts/status.sh`).
 
 Порядок (app server, `Authorization: Bearer $OPENHANDS_API_KEY`):
 

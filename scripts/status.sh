@@ -14,7 +14,8 @@ print(int((time.time() - int(ts)) / 60) if ts else -1)
 PY
 )
 
-if python3 scripts/test_stage_lock.py >/tmp/status_lock_tests.log 2>&1; then
+if python3 scripts/test_stage_lock.py >/tmp/status_lock_tests.log 2>&1 &&
+   python3 scripts/test_qa_sandbox.py >>/tmp/status_lock_tests.log 2>&1; then
   tests_line="все проверки лока прошли"
   tests_ok=1
 else

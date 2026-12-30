@@ -526,6 +526,26 @@ impl Territory {
         }
     }
 
+    /// Снимок длин рёбер схемы: (идентификатор ребра, метры).
+    pub fn edge_distances(&self) -> Vec<(String, f64)> {
+        self.edges.iter().map(|e| (e.id.clone(), e.distance_m)).collect()
+    }
+
+    /// Возвращает перечисленные рёбра к прежним длинам (для отмены правки расстояний).
+    /// false — если ни одно ребро не изменилось.
+    pub fn restore_edge_distances(&mut self, prev: &[(String, f64)]) -> bool {
+        let mut changed = false;
+        for (id, meters) in prev {
+            if let Some(e) = self.edges.iter_mut().find(|e| &e.id == id) {
+                if (e.distance_m - *meters).abs() > 1e-9 {
+                    e.distance_m = *meters;
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
     /// Старая ли это схема? Позиции не проверяем: в v0.5.0 контейнеры можно было
     /// перетаскивать, и заказчик как раз выстраивал их в ряд вручную. Заменяем схему
     /// только если пользователь не менял ничего, кроме позиций: размеры 36×20,

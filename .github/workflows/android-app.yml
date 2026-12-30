@@ -1,7 +1,7 @@
-name: NeuroGruzchik Android App
-# С 30.12.2026 сборка APK только локальная (docs/CONTEXT.md §0.26).
-# Шаги сборки APK и публикации релиза ниже не используются и подлежат удалению
-# (docs/QUEUE.md, п. 7); рабочие шаги — тесты ядра и приложения и проверки.
+name: NeuroGruzchik — тесты и проверки
+# С 30.12.2026 сборка APK только локальная (docs/CONTEXT.md §0.26):
+# APK собирает scripts/local_apk.sh, релиз публикуется локально через gh release create
+# (scripts/release_after_qa.sh). Здесь — только тесты ядра и приложения и проверки.
 
 on:
   push:
@@ -12,75 +12,26 @@ on:
       - "scripts/**"
       - ".github/workflows/android-app.yml"
   workflow_dispatch:
-    inputs:
-      publish_release:
-        description: "Publish GitHub Release with the built APK"
-        required: false
-        default: false
-        type: boolean
-      release_tag:
-        description: "Release tag, обязательно при publish_release=true (например v0.6.0)"
-        required: false
-        default: ""
-        type: string
-      owner_approved:
-        description: "Публикация без независимого QA по решению владельца: нужен docs/RELEASE_OWNER_OK.md со строкой owner_approved: <тег>"
-        required: false
-        default: false
-        type: boolean
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: neurogruzchik-app-${{ github.ref }}
+  group: neurogruzchik-tests-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build ARM64 APK + Release (Rust + Slint)
+  tests:
+    name: Тесты и проверки (Rust + Slint)
     runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      ANDROID_NDK_VERSION: "30.0.16248370"
-      RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          # Полная история нужна release_guard: проверка, что reviewed_sha из QA-отчёта —
-          # предок релизного коммита (git merge-base --is-ancestor).
-          fetch-depth: 0
 
-      - name: Set up JDK 17 (for apksigner)
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Set up Android SDK (platform, build-tools, NDK r30)
-        uses: android-actions/setup-android@v3
-        with:
-          packages: >-
-            platform-tools
-            platforms;android-35
-            build-tools;35.0.0
-            ndk;30.0.16248370
-
-      - name: Set NDK environment
-        run: |
-          set -euo pipefail
-          NDK_DIR="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
-          ls -la "$NDK_DIR" | head -n 10
-          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
-          echo "NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
-
-      - name: Set up Rust toolchain (stable + aarch64-linux-android)
+      - name: Set up Rust toolchain (stable)
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -88,48 +39,14 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            ~/.cargo/bin
           key: cargo-app-${{ runner.os }}-${{ hashFiles('app/Cargo.lock') }}
-
-      - name: Install cargo-apk2
-        run: |
-          set -euo pipefail
-          if ! command -v cargo-apk2 >/dev/null 2>&1; then
-            cargo install cargo-apk2 --locked
-          fi
-          cargo apk2 --version
-
-      - name: Prepare release signing keystore
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-        run: |
-          set -euo pipefail
-          # Подпись — только CN=NeuroGruzchik Release (правило владельца, 27.12.2026).
-          # Ephemeral, отладочный и локальный ключи запрещены: без постоянного ключа
-          # сборка APK не начинается, а не подписывается «чем попало».
-          KS="$RUNNER_TEMP/release.keystore"
-          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ] || [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
-            echo "::error::Нет постоянного ключа CN=NeuroGruzchik Release: нужны секреты ANDROID_KEYSTORE_BASE64 и ANDROID_KEYSTORE_PASSWORD."
-            exit 1
-          fi
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS"
-          if ! keytool -list -keystore "$KS" -storepass "$ANDROID_KEYSTORE_PASSWORD" >/dev/null 2>&1; then
-            echo "::error::Ключ не читается: проверьте ANDROID_KEYSTORE_BASE64 и пароль."
-            exit 1
-          fi
-          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-          echo "CARGO_APK_RELEASE_KEYSTORE=$KS" >> "$GITHUB_ENV"
 
       - name: Run core unit + app-integration tests
         working-directory: core
         run: cargo test --release
 
-      - name: Fetch ONNX Runtime (arm64 for APK, linux-x64 for host tests)
-        run: |
-          set -euo pipefail
-          bash scripts/fetch_ort_android.sh
-          bash scripts/fetch_ort_android.sh --host
+      - name: Fetch ONNX Runtime (linux-x64 for host tests)
+        run: bash scripts/fetch_ort_android.sh --host
 
       - name: Run app unit tests (host)
         run: |
@@ -151,136 +68,3 @@ jobs:
           grep -q 'android_main' app/src/lib.rs
           ! grep -q 'counter' app/src/lib.rs app/ui/app.slint
           echo "app <-> neurocore integration checks passed"
-
-      # Правило владельца (27.12.2026): сборка APK в GitHub — только по явному
-      # запросу (workflow_dispatch). Обычная сборка идёт локально:
-      # scripts/local_apk.sh. Push в main гоняет только тесты.
-      - name: Build app APK (arm64-v8a)
-        if: github.event_name == 'workflow_dispatch'
-        working-directory: app
-        run: |
-          set -euo pipefail
-          cargo apk2 build --target aarch64-linux-android --lib --release
-          find target -maxdepth 4 -name '*.apk' -print
-
-      - name: Collect and verify APK
-        id: collect
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          # Never pick the intermediate *-unaligned.apk: only the signed APK is valid.
-          APK="app/target/release/apk/neurogruzchik.apk"
-          if [ ! -f "$APK" ]; then
-            APK=$(find app/target -name '*.apk' ! -name '*unaligned*' | head -n 1)
-          fi
-          if [ -z "$APK" ] || [ ! -f "$APK" ]; then
-            echo "::error::Signed APK not found (only unaligned or nothing)"
-            find app/target -name '*.apk' -print || true
-            exit 1
-          fi
-          echo "found: $APK"
-          cp "$APK" dist/neurogruzchik-arm64-v8a.apk
-          AAPT=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
-          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
-          BADGING=$("$AAPT" dump badging dist/neurogruzchik-arm64-v8a.apk)
-          echo "$BADGING" | head -n 30
-          echo "$BADGING" | grep -q "package: name='com.aprilspace.neurogruzchik'"
-          echo "$BADGING" | grep -q "native-code: 'arm64-v8a'"
-          CERTS=$("$APKSIGNER" verify --verbose --print-certs dist/neurogruzchik-arm64-v8a.apk)
-          echo "$CERTS" | head -n 15
-          echo "$CERTS" | grep -q "Verifies"
-          echo "$CERTS" | grep -q "CN=NeuroGruzchik Release"
-          unzip -l dist/neurogruzchik-arm64-v8a.apk | grep -E 'lib/|res/mipmap' | head -n 20 || true
-          (cd dist && sha256sum neurogruzchik-arm64-v8a.apk | tee SHA256SUMS.txt)
-          echo "size=$(stat -c %s dist/neurogruzchik-arm64-v8a.apk)" >> "$GITHUB_OUTPUT"
-
-      - name: Upload APK artifact
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
-        with:
-          name: neurogruzchik-arm64-apk
-          path: dist/*
-          if-no-files-found: error
-
-      - name: Require tag and permanent signing key for release
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
-        run: |
-          set -euo pipefail
-          if [ -z "${RELEASE_TAG:-}" ]; then
-            echo "::error::release_tag is required when publish_release=true (например v0.6.0)."
-            exit 1
-          fi
-          if ! printf '%s' "$RELEASE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::release_tag must look like vX.Y.Z, got: $RELEASE_TAG"
-            exit 1
-          fi
-          echo "Release tag: $RELEASE_TAG, signing key: permanent (CN=NeuroGruzchik Release)"
-
-      - name: Require independent QA report (READY) for this commit
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
-        env:
-          OWNER_APPROVED: ${{ inputs.owner_approved }}
-        run: |
-          set -euo pipefail
-          if [ "${OWNER_APPROVED}" = "true" ]; then
-            # Решение владельца: файл привязан к тегу, без него guard откажет.
-            python3 scripts/release_guard.py --tag "${RELEASE_TAG}" --sha "${GITHUB_SHA}" \
-              --owner-approved docs/RELEASE_OWNER_OK.md
-          else
-            python3 scripts/release_guard.py --tag "${RELEASE_TAG}" --sha "${GITHUB_SHA}"
-          fi
-
-      - name: Create release tag on built commit
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
-        run: |
-          set -euo pipefail
-          # Существующий тег не двигаем: v0.5.0 указывает на опубликованный релиз,
-          # перезапись тега сломала бы уже опубликованную сборку.
-          EXISTING="$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG" | awk '{print $1}')"
-          if [ -n "$EXISTING" ]; then
-            if [ "$EXISTING" != "$GITHUB_SHA" ]; then
-              echo "::error::Tag $RELEASE_TAG already exists on $EXISTING, refusing to move it. Use a new tag (e.g. next version)."
-              exit 1
-            fi
-            echo "Tag $RELEASE_TAG already points to this commit."
-          else
-            git tag "$RELEASE_TAG" "$GITHUB_SHA"
-            # Локальный pre-push hook требует PAT и в CI не нужен: пуш идёт токеном Actions.
-            git push --no-verify origin "refs/tags/$RELEASE_TAG"
-          fi
-
-      - name: Generate changelog for release
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          {
-            echo "## Нейрогрузчик ${RELEASE_TAG}"
-            echo
-            echo "Пеший сборщик роликов ткани для Android (arm64-v8a, Android 8.0+)."
-            echo "Написано на Rust + Slint, без Kotlin/Java-кода приложения."
-            echo
-            echo "### Установка"
-            echo "1. Скачайте neurogruzchik-arm64-v8a.apk из раздела Assets."
-            echo "2. Разрешите установку из неизвестных источников и установите APK."
-            echo "3. Сверьте SHA-256 с SHA256SUMS.txt."
-            echo
-            python3 scripts/changelog.py --tag "${RELEASE_TAG}"
-            echo
-            echo "Подпись: CN=NeuroGruzchik Release."
-          } > dist/RELEASE_NOTES.md
-          cat dist/RELEASE_NOTES.md
-
-      - name: Publish GitHub Release
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          name: "Нейрогрузчик ${{ env.RELEASE_TAG }} — ARM64 APK"
-          overwrite_files: true
-          fail_on_unmatched_files: true
-          files: |
-            dist/neurogruzchik-arm64-v8a.apk
-            dist/SHA256SUMS.txt
-          body_path: dist/RELEASE_NOTES.md
