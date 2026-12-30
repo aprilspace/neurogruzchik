@@ -80,12 +80,18 @@ git commit -q -m "docs(qa): отчёт независимого QA $TAG (READY, 
 Co-authored-by: openhands <openhands@all-hands.dev>" 2>/dev/null
 bash scripts/push_main.sh || { log "push не прошёл"; exit 5; }
 
-python3 scripts/release_guard.py --tag "$TAG" --sha "$SHA" --report "$REPORT" \
+# Сторож получает HEAD, а не проверенный SHA: `--sha` в release_guard.py становится
+# вторым концом сравнения product_code_unchanged, и с проверенным SHA он сравнивал бы
+# коммит сам с собой (QA M-5). Что QA смотрел именно $SHA, проверяет verdict() выше.
+HEAD_SHA="$(git rev-parse HEAD)"
+git merge-base --is-ancestor "$SHA" "$HEAD_SHA" \
+  || { log "проверенный $SHA не предок HEAD — релиз невозможен"; exit 8; }
+python3 scripts/release_guard.py --tag "$TAG" --sha "$HEAD_SHA" --report "$REPORT" \
   || { log "guard не пропустил релиз"; exit 4; }
 
 # Тег ставим на HEAD main — коммит с отчётом QA. CI-сторож ищет отчёт в дереве тега,
 # поэтому тег на проверенном SHA без отчёта гарантированно получал отказ. Продуктовый
-# код между $SHA и тегом проверяет release_guard.py (product_code_unchanged).
+# код между $SHA и тегом теперь проверяет и локальный сторож (--sha HEAD).
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
   log "тег $TAG уже существует — не двигаю (правило AGENTS.md), релиз не публикую"
   exit 7
