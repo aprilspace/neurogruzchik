@@ -1,0 +1,61 @@
+name: Надзор за работой
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: supervision
+  cancel-in-progress: false
+
+jobs:
+  status:
+    name: status.sh — простой и нарушения лока
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout (полная история нужна аудиту лока)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Проверка состояния
+        id: check
+        run: |
+          set +e
+          bash scripts/status.sh > status.txt 2>&1
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          cat status.txt
+          echo "--- код: $code"
+
+      - name: Завести или дополнить issue
+        if: steps.check.outputs.code != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CODE: ${{ steps.check.outputs.code }}
+        run: |
+          body="$(printf 'Код проверки: %s\n\n```\n%s\n```\n\nВетка: %s\n' \
+            "$CODE" "$(cat status.txt)" "${GITHUB_REF_NAME}")"
+          issue=$(gh issue list --label supervision --state open --limit 1 --json number --jq '.[0].number // empty')
+          if [ -z "$issue" ]; then
+            gh issue create --title "Надзор: простой или нарушение лока" --label supervision --body "$body"
+          else
+            last=$(gh issue view "$issue" --json comments --jq '.comments[-1].body // ""')
+            if [ "$last" = "$body" ]; then
+              echo "состояние не изменилось — не комментирую"
+            else
+              gh issue comment "$issue" --body "$body"
+            fi
+          fi
+
+      - name: Отметить провал прогона
+        if: steps.check.outputs.code != '0'
+        run: |
+          echo "::error::status.sh вернул ${{ steps.check.outputs.code }} — см. issue с меткой supervision"
+          exit 1
