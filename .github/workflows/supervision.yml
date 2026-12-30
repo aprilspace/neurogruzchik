@@ -2,7 +2,7 @@ name: Надзор за работой
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "*/10 * * * *"
   push:
     branches: [ "main" ]
   workflow_dispatch:
@@ -16,6 +16,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  tick:
+    name: Тик надзора — тот же диалог, без новой песочницы
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Отправить подписанное событие в автоматизацию
+        env:
+          WEBHOOK_SECRET: ${{ secrets.SUPERVISION_WEBHOOK_SECRET }}
+          WEBHOOK_URL: https://app.all-hands.dev/api/automation/v1/events/72422888-60e1-4ad8-9ea1-a3b4a9b97476/supervision-tick
+        run: |
+          # Событие с фиксированным subject_key попадает в тот же диалог:
+          # continue_conversation + keep_alive, resume песочницы квоту не тратит.
+          body='{"type":"tick","subject":"neurogruzchik-supervision","text":"Тик надзора (каждые 10 минут). Выполни проверку по своей роли из этого диалога: состояние main, лок этапа, docs/TASK.md, docs/QUEUE.md. Если нарушений нет — ответь одним словом «норма» и ничего не делай."}'
+          sig=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" -r | cut -d' ' -f1)
+          response=$(curl -sS -X POST "$WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -H "X-Signature-256: sha256=$sig" \
+            --data-binary "$body")
+          echo "$response"
+          echo "$response" | grep -q '"received": *true' || { echo "::error::Событие не принято"; exit 1; }
+
   status:
     name: status.sh — простой и нарушения лока
     runs-on: ubuntu-latest
@@ -43,7 +65,7 @@ jobs:
           CODE: ${{ steps.check.outputs.code }}
         run: |
           # Отпечаток без меняющегося возраста простоя: один issue, один комментарий
-          # на новое состояние, а не сообщение каждые 15 минут.
+          # на новое состояние, а не сообщение каждые 10 минут.
           fingerprint="$(git rev-parse --short HEAD)|$(grep '^ВЕРДИКТ' status.txt || true)"
           body="$(printf 'Отпечаток: %s\nКод проверки: %s\n\n```\n%s\n```\n\nВетка: %s\n' \
             "$fingerprint" "$CODE" "$(cat status.txt)" "${GITHUB_REF_NAME}")"
