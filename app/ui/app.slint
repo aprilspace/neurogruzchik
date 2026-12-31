@@ -40,14 +40,14 @@ component BigBtn inherits Rectangle {
             font-weight: 700;
             horizontal-alignment: center;
             vertical-alignment: center;
-            overflow: elide;
+            wrap: word-wrap;
         }
         if root.sub != "" : Text {
             text: root.sub;
             color: root.kind == 0 ? #2B4A63 : #A9C0D8;
-            font-size: 12px;
+            font-size: 11px;
             horizontal-alignment: center;
-            overflow: elide;
+            wrap: word-wrap;
         }
     }
     TouchArea {
@@ -384,8 +384,7 @@ export component MainWindow inherits Window {
     in-out property <string> cloud_provider_label: "Поставщик: Google";
     in-out property <string> cloud_status_note: "";
     in-out property <string> cloud_google_label: "Войти в Google";
-    in-out property <string> cloud_google_id: "";
-    in-out property <string> cloud_google_secret: "";
+    in-out property <bool> cloud_google_logged: false;
     in-out property <string> scan_cloud_note: "";
     in-out property <bool> autotrain_enabled: true;
     in-out property <string> autotrain_label: "Автообучение: включено";
@@ -563,7 +562,6 @@ export component MainWindow inherits Window {
     callback settings_save();
     callback cloud_toggle();
     callback cloud_provider_toggle();
-    callback cloud_google_save();
     callback cloud_google_login();
     callback cloud_google_logout();
     callback cloud_ask_yes();
@@ -755,7 +753,6 @@ export component MainWindow inherits Window {
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 6px;
-                            Text { text: "Поиск по роликам"; color: #A9C0D8; font-size: 12px; font-weight: 700; vertical-alignment: center; }
                             LineEdit {
                                 text <=> root.search_text;
                                 placeholder-text: "Название, цвет, партия, место";
@@ -896,27 +893,25 @@ export component MainWindow inherits Window {
                         Text { text: "Задания"; color: #F2C14E; font-size: 20px; font-weight: 700; }
                         HorizontalLayout {
                             spacing: 6px;
-                            Text { text: "Поиск по заданиям"; color: #A9C0D8; font-size: 12px; font-weight: 700; vertical-alignment: center; }
                             LineEdit {
                                 text <=> root.task_search_text;
-                                placeholder-text: "Номер или название";
+                                placeholder-text: "Поиск: номер или название";
                                 height: 52px;
                                 font-size: 16px;
                                 horizontal-stretch: 1;
                                 edited(t) => { root.task_search_changed(t); }
                             }
-                            MiniBtn {
-                                label: root.task_only_incomplete ? "Все" : "Несобранные";
-                                kind: root.task_only_incomplete ? 0 : 1;
-                                bw: 132px;
-                                bh: 52px;
-                                fs: 13px;
-                                clicked => { root.task_filter_toggle(); }
-                            }
+                            if (root.task_search_text != "") : MiniBtn { label: "Сброс"; kind: 1; bw: 84px; bh: 52px; fs: 14px; clicked => { root.task_search_changed(""); } }
+                        }
+                        BigBtn {
+                            label: root.task_only_incomplete ? "Показаны только несобранные — нажмите, чтобы показать все" : "Показать только несобранные";
+                            kind: root.task_only_incomplete ? 0 : 1;
+                            bh: 52px;
+                            clicked => { root.task_filter_toggle(); }
                         }
                         Text { text: root.tasks_count; color: #8FA6BC; font-size: 12px; }
-                        BigBtn { label: root.sel_task_label; kind: 0; bh: 58px; clicked => { root.task_new(); } }
                         FieldBox { label: "Название нового задания"; placeholder: "Например: Заказ № 42"; hint: "Необязательно. Если пусто, задание получит номер автоматически."; ih: 50px; text <=> root.new_task_title; }
+                        BigBtn { label: root.sel_task_label; kind: 0; bh: 58px; clicked => { root.task_new(); } }
                         Text { text: root.tasks_info; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
                         if (root.tasks.length == 0) : Text { text: "Заданий пока нет. Отметьте ролики в списке «Ролики» кнопкой «+» или нажмите «Создать задание»."; color: #8FA6BC; font-size: 13px; wrap: word-wrap; }
                         for t in root.tasks : Rectangle {
@@ -1127,6 +1122,14 @@ export component MainWindow inherits Window {
                             bh: 60px;
                             clicked => { root.cloud_provider_toggle(); }
                         }
+                        BigBtn {
+                            label: root.cloud_google_label;
+                            sub: root.cloud_google_logged ? "вход выполнен: фото этикетки читает Google Документ, файл удаляется" : "вход в аккаунт Google на телефоне: ни кодов, ни настроек вводить не нужно";
+                            kind: root.cloud_google_logged ? 1 : 0;
+                            bh: 68px;
+                            clicked => { root.cloud_google_login(); }
+                        }
+                        if (root.cloud_google_logged) : BigBtn { label: "Выйти из Google"; kind: 4; bh: 48px; clicked => { root.cloud_google_logout(); } }
                         Text {
                             text: "Облако необязательно: без сети, без лимита или с выключенным облаком сканер работает локально. Бесплатно до 500 фото в сутки; ключ по умолчанию общий, свой ключ OCR.space вводится в режиме эксперта.";
                             color: #8FA6BC;
@@ -1149,12 +1152,6 @@ export component MainWindow inherits Window {
                             spacing: 8px;
                             FieldBox { label: "Ключ OCR.space"; placeholder: "helloworld"; hint: "Свой ключ с ocr.space/ocrapi снимает общий лимит. Пусто — общий тестовый ключ."; ih: 48px; text <=> root.cloud_key; }
                             BigBtn { label: "Сохранить ключ"; kind: 1; bh: 48px; clicked => { root.cloud_save_key(); } }
-                            Text { text: "Google Drive (OAuth)"; color: #A9C0D8; font-size: 13px; font-weight: 700; }
-                            FieldBox { label: "Google client ID"; placeholder: "xxxx.apps.googleusercontent.com"; hint: "Из Google Cloud Console, тип клиента «Desktop». В APK ключи не вшиты. Пустое поле не стирает сохранённый ключ."; ih: 48px; text <=> root.cloud_google_id; }
-                            FieldBox { label: "Google client secret"; placeholder: "GOCSPX-..."; hint: "Секрет того же клиента OAuth. Хранится в файле настроек и обратно в поля не выводится."; ih: 48px; text <=> root.cloud_google_secret; }
-                            BigBtn { label: "Сохранить ключи Google"; kind: 1; bh: 48px; clicked => { root.cloud_google_save(); } }
-                            BigBtn { label: root.cloud_google_label; kind: 0; bh: 52px; clicked => { root.cloud_google_login(); } }
-                            BigBtn { label: "Выйти из Google"; kind: 4; bh: 48px; clicked => { root.cloud_google_logout(); } }
                             Text { text: "Параметры маршрута"; color: #A9C0D8; font-size: 13px; font-weight: 700; }
                             FieldBox { label: "Скорость шага с грузом"; unit: "м/мин"; placeholder: "Обычно 60"; hint: "Сколько метров вы проходите за минуту. Влияет на оценку времени маршрута."; ih: 48px; text <=> root.settings_speed; }
                             FieldBox { label: "Штраф за подъём"; unit: "усл. м"; placeholder: "Обычно 12"; hint: "Насколько подъём по лестнице «дороже» метра пути. Больше значение — реже выбираются контейнеры 5–8."; ih: 48px; text <=> root.settings_climb_penalty; }
@@ -1433,7 +1430,6 @@ export component MainWindow inherits Window {
                         if (root.task_id != "") : BigBtn { label: "Маршрут на карте"; sub: "анимация по этажам, возврат сюда"; kind: 0; bh: 56px; clicked => { root.task_route_map(root.task_id); } }
                         HorizontalLayout {
                             spacing: 6px;
-                            Text { text: "Поиск"; color: #A9C0D8; font-size: 12px; font-weight: 700; vertical-alignment: center; }
                             LineEdit {
                                 text <=> root.task_pick_search;
                                 placeholder-text: "Название, цвет, партия, место";

@@ -4,7 +4,9 @@
 //! Авторизация — OAuth 2.0, Authorization Code + PKCE. Приложение открывает
 //! браузер телефона и ждёт redirect на `http://127.0.0.1:<порт>`, который ловит
 //! свой маленький HTTP-сервер. Токен обновления хранится на устройстве.
-//! Клиентские ключи OAuth вводятся в режиме эксперта: в APK они не вшиты.
+//! Ключи OAuth вшиваются при сборке (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`):
+//! кладовщик ничего не вводит и не ходит в Google Cloud Console. Для клиента типа
+//! «Desktop» Google считает secret неконфиденциальным, он и так лежит в APK.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -23,11 +25,23 @@ const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 const TIMEOUT: Duration = Duration::from_secs(30);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(180);
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GoogleConfig {
     pub client_id: String,
     pub client_secret: String,
     pub refresh_token: String,
+}
+
+impl Default for GoogleConfig {
+    /// Ключи из сборки: владелец задаёт их один раз, пользователь видит только
+    /// кнопку «Войти в Google».
+    fn default() -> Self {
+        Self {
+            client_id: option_env!("GOOGLE_CLIENT_ID").unwrap_or("").to_string(),
+            client_secret: option_env!("GOOGLE_CLIENT_SECRET").unwrap_or("").to_string(),
+            refresh_token: String::new(),
+        }
+    }
 }
 
 impl GoogleConfig {

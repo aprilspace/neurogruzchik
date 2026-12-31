@@ -356,25 +356,36 @@ pub fn config() -> CloudConfig {
                     .and_then(Value::as_str)
                     .unwrap_or(DEFAULT_KEY)
                     .to_string(),
-                google: GoogleConfig {
-                    client_id: v
-                        .get("google")
-                        .and_then(|g| g.get("client_id"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
-                    client_secret: v
-                        .get("google")
-                        .and_then(|g| g.get("client_secret"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
-                    refresh_token: v
-                        .get("google")
-                        .and_then(|g| g.get("refresh_token"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
+                google: {
+                    let mut g = GoogleConfig {
+                        client_id: v
+                            .get("google")
+                            .and_then(|g| g.get("client_id"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        client_secret: v
+                            .get("google")
+                            .and_then(|g| g.get("client_secret"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        refresh_token: v
+                            .get("google")
+                            .and_then(|g| g.get("refresh_token"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                    };
+                    // В файле ключей нет — берём вшитые при сборке; сохранённые не трогаем.
+                    let built = GoogleConfig::default();
+                    if g.client_id.trim().is_empty() {
+                        g.client_id = built.client_id;
+                    }
+                    if g.client_secret.trim().is_empty() {
+                        g.client_secret = built.client_secret;
+                    }
+                    g
                 },
                 google_asked: v.get("google_asked").and_then(Value::as_bool).unwrap_or(false),
             })

@@ -469,9 +469,13 @@ impl Controller {
                 dataset::set_autotrain(settings.autotrain);
             }
         }
-        // PLAN §4.1: без входа в Google спрашиваем один раз — при запуске.
-        if cloud_ocr::should_ask_google(&cloud_ocr::config()) {
-            c.borrow().ui.set_screen(SCREEN_ASK_GOOGLE);
+        // PLAN §4.1: без входа в Google спрашиваем один раз — при запуске. Если ключей
+        // OAuth в сборке нет, вопрос бессмысленен: входить нечем, работаем на OCR.space.
+        {
+            let cfg = cloud_ocr::config();
+            if cfg.google.has_client() && cloud_ocr::should_ask_google(&cfg) {
+                c.borrow().ui.set_screen(SCREEN_ASK_GOOGLE);
+            }
         }
         c
     }
@@ -1216,6 +1220,7 @@ impl Controller {
         );
         ui.set_cloud_provider_label(format!("Поставщик: {}", cloud.provider.title()).into());
         ui.set_cloud_status_note(cloud_status.settings_note().into());
+        ui.set_cloud_google_logged(cloud.google.is_authorized());
         ui.set_cloud_google_label(
             if google_ocr::login_busy() {
                 "Вход в Google…"
@@ -3582,31 +3587,6 @@ impl Controller {
         }
         {
             let cc = c.clone();
-            ui.on_cloud_google_save(move || {
-                let s = cc.borrow();
-                let mut cfg = cloud_ocr::config();
-                let id = s.ui.get_cloud_google_id().trim().to_string();
-                let secret = s.ui.get_cloud_google_secret().trim().to_string();
-                // Пустое поле не стирает сохранённый ключ: секрет не возвращается в UI.
-                if !id.is_empty() {
-                    cfg.google.client_id = id;
-                }
-                if !secret.is_empty() {
-                    cfg.google.client_secret = secret;
-                }
-                cloud_ocr::set_config(cfg.clone());
-                s.ui.set_cloud_google_id("".into());
-                s.ui.set_cloud_google_secret("".into());
-                s.refresh_all();
-                s.toast(if cfg.google.has_client() {
-                    "Ключи Google сохранены, теперь «Войти в Google»"
-                } else {
-                    "Нужны и client ID, и client secret"
-                });
-            });
-        }
-        {
-            let cc = c.clone();
             ui.on_cloud_google_login(move || {
                 let s = cc.borrow();
                 let cfg = cloud_ocr::config();
@@ -3615,7 +3595,7 @@ impl Controller {
                     return;
                 }
                 if !cfg.google.has_client() {
-                    s.toast("Сначала сохраните client ID и client secret Google");
+                    s.toast("Вход в Google не настроен в этой сборке: нужны ключи OAuth при сборке APK");
                     return;
                 }
                 google_ocr::start_login(cfg.google.clone());
@@ -3647,9 +3627,9 @@ impl Controller {
                 if cfg.google.has_client() {
                     google_ocr::start_login(cfg.google.clone());
                     s.ui.set_cloud_google_label("Вход в Google…".into());
-                    s.toast("Открываю браузер для входа в Google");
+                    s.toast("Открываю браузер: выберите аккаунт Google на телефоне");
                 } else {
-                    s.toast("Введите client ID и client secret Google ниже и нажмите «Войти»");
+                    s.toast("Вход в Google не настроен в этой сборке: нужны ключи OAuth при сборке APK");
                 }
             });
         }
@@ -4068,8 +4048,38 @@ mod tests {
         let ui = include_str!("../ui/app.slint");
         assert!(ui.contains("callback task_search_changed(string);"), "нет поиска по заданиям");
         assert!(ui.contains("root.task_filter_toggle()"), "нет переключателя фильтра");
-        assert!(ui.contains("\"Несобранные\""), "нет подписи фильтра");
+        assert!(ui.contains("Показать только несобранные"), "нет подписи фильтра");
         assert!(ui.contains("root.tasks_count"), "нет строки «Показано N из M»");
+        // Подпись в одну строку с полем поиска распирала ряд и ломала вёрстку.
+        assert!(!ui.contains("Поиск по заданиям"), "подпись поиска вернулась в строку");
+    }
+
+    /// Вход в Google — одна кнопка, без режима эксперта и без полей ключей:
+    /// кладовщик не должен ходить в Google Cloud Console.
+    #[test]
+    fn ui_google_login_needs_no_expert_mode_and_no_keys() {
+        let ui = include_str!("../ui/app.slint");
+        assert!(!ui.contains("Google client ID"), "поля client ID быть не должно");
+        assert!(!ui.contains("Google client secret"), "поля client secret быть не должно");
+        assert!(!ui.contains("cloud_google_save"), "сохранения ключей из UI быть не должно");
+        let screen7 = ui
+            .find("if (root.screen == 7) : VerticalLayout {")
+            .expect("экран «Ещё»");
+        let tail = &ui[screen7..];
+        let login = tail.find("root.cloud_google_login()").expect("кнопка входа в Google");
+        let expert = tail
+            .find("if (root.expert) : VerticalLayout {")
+            .expect("блок эксперта");
+        assert!(login < expert, "вход в Google спрятан в режиме эксперта");
+        assert!(ui.contains("cloud_google_logged"), "UI не знает, выполнен ли вход");
+    }
+
+    /// Длинные подписи в строках поиска распирали ряд и сдвигали вёрстку.
+    #[test]
+    fn ui_search_rows_have_no_long_labels() {
+        let ui = include_str!("../ui/app.slint");
+        assert!(!ui.contains("Поиск по роликам"), "подпись поиска роликов вернулась");
+        assert!(!ui.contains("Text { text: \"Поиск\";"), "подпись поиска в выборе роликов вернулась");
     }
 
     #[test]
