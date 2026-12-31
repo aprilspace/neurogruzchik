@@ -400,19 +400,20 @@ fn anim_segment(
 }
 
 /// Что делать с маршрутом после правки схемы или расстояний.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone, Copy)]
 enum RouteAfterEdit {
     Nothing,
     Keep,
     Drop,
 }
 
-/// Пересобрали — оставить, не смогли — убрать (как в `refresh_open_route`),
-/// маршрута не было — ничего не трогать.
+/// Пересобрали — обновить экран (маршрут мог появиться, если источник остался без
+/// маршрута, — тогда его тоже надо показать), не смогли — убрать, как в
+/// `refresh_open_route`, маршрута нет и не будет — ничего не трогать.
 fn route_after_edit(had_route: bool, rebuilt: bool) -> RouteAfterEdit {
     match (had_route, rebuilt) {
-        (false, _) => RouteAfterEdit::Nothing,
-        (true, true) => RouteAfterEdit::Keep,
+        (false, false) => RouteAfterEdit::Nothing,
+        (_, true) => RouteAfterEdit::Keep,
         (true, false) => RouteAfterEdit::Drop,
     }
 }
@@ -699,13 +700,18 @@ impl Controller {
     }
 
     /// Общая реакция на правку схемы или расстояний: маршрут, карта, экран расстояний.
-    fn after_territory_change(&mut self) {
+    /// Возвращает решение по маршруту — им пользуются экраны, которые говорят
+    /// пользователю, что стало с маршрутом.
+    fn after_territory_change(&mut self) -> RouteAfterEdit {
         let had_route = self.state.route.is_some();
         let rebuilt = self.rebuild_route();
         self.refresh_distances();
-        match route_after_edit(had_route, rebuilt) {
+        let verdict = route_after_edit(had_route, rebuilt);
+        match verdict {
             RouteAfterEdit::Nothing => {}
-            RouteAfterEdit::Drop => self.drop_open_route(),
+            RouteAfterEdit::Drop => {
+                self.drop_open_route("Маршрут не построен: схема изменилась")
+            }
             RouteAfterEdit::Keep => {
                 self.refresh_map();
                 if self.ui.get_screen() == 5 {
@@ -713,12 +719,13 @@ impl Controller {
                 }
             }
         }
+        verdict
     }
 
     /// Маршрут пересобрать не удалось: убрать его со всех экранов, как после «Забрал»
     /// последнего ролика. Иначе лента, остановки и линия на карте показывают путь,
     /// которого в схеме уже нет.
-    fn drop_open_route(&mut self) {
+    fn drop_open_route(&mut self, why: &str) {
         self.state.route = None;
         self.state.route_src = RouteSrc::None;
         self.state.anim_floor_auto = 0;
@@ -726,8 +733,7 @@ impl Controller {
             .set_stops(ModelRc::new(VecModel::from(Vec::<StopRow>::new())));
         self.ui
             .set_unreachable(ModelRc::new(VecModel::from(Vec::<TextRow>::new())));
-        self.ui
-            .set_route_summary("Маршрут не построен: в нём не осталось роликов".into());
+        self.ui.set_route_summary(why.into());
         self.clear_route_ui();
         self.refresh_map();
     }
@@ -750,11 +756,17 @@ impl Controller {
         }
     }
 
+    /// Показ маршрута с начала: прогресс с нуля и этаж снова ведёт анимация.
+    /// Врозь эти два поля не сбрасываются — иначе карта остаётся на чужом этаже.
+    fn restart_anim(&mut self) {
+        self.state.anim_t = 0.0;
+        self.state.anim_floor_auto = 0;
+    }
+
     /// Карта сама переходит на этаж текущего шага анимации. Ручные кнопки этажа
     /// остаются: выбранный вручную этаж держится, пока анимация не уйдёт на другой.
-    fn follow_anim_floor(&mut self) {
-        let nodes = self.route_nodes();
-        let seg = anim_segment(&nodes, &self.state.board.territory, self.state.anim_t);
+    fn follow_anim_floor(&mut self, nodes: &[(String, f64, f64)]) {
+        let seg = anim_segment(nodes, &self.state.board.territory, self.state.anim_t);
         let Some(seg) = seg else {
             return;
         };
@@ -769,19 +781,22 @@ impl Controller {
     }
 
     /// Позиция «человечка» на маршруте по прогрессу анимации.
-    fn refresh_anim(&self) {
+    fn refresh_anim(&self, nodes: &[(String, f64, f64)]) {
         let ui = &self.ui;
-        let nodes = self.route_nodes();
         let t = &self.state.board.territory;
-        let Some(seg) = anim_segment(&nodes, t, self.state.anim_t) else {
+        let Some(seg) = anim_segment(nodes, t, self.state.anim_t) else {
             ui.set_anim_label("".into());
             ui.set_anim_seg_cmds("".into());
+            ui.set_anim_marker_on(false);
             return;
         };
         let mv = map_view(t);
         ui.set_anim_mx(mv.fx(seg.pos.0));
         ui.set_anim_my(mv.fy(seg.pos.1));
         let floor = self.state.map_floor.clamp(1, 2) as u8;
+        // Маркер показывается только на том этаже, где он сейчас: иначе после ручного
+        // переключения этажа белая точка висела бы на чужом этаже без линии отрезка.
+        ui.set_anim_marker_on(seg.visible_on(floor));
         let a = &nodes[seg.idx];
         let b = &nodes[(seg.idx + 1).min(nodes.len() - 1)];
         ui.set_anim_seg_cmds(
@@ -1744,7 +1759,7 @@ impl Controller {
             .unwrap_or_default();
         ui.set_map_stops(ModelRc::new(VecModel::from(stops_on_floor)));
         ui.set_map_floor_text(format!("{floor} этаж").into());
-        self.refresh_anim();
+        self.refresh_anim(&self.route_nodes());
         ui.set_map_note(
             format!(
                 "Показан {} этаж. {} {}",
@@ -2234,7 +2249,7 @@ impl Controller {
             }
             return;
         }
-        self.drop_open_route();
+        self.drop_open_route("Маршрут не построен: в нём не осталось роликов");
     }
 
     fn refresh_confirm_labels(&self) {
@@ -2800,7 +2815,7 @@ impl Controller {
                     Some(r) => {
                         s.state.route = Some(r);
                         s.state.route_src = RouteSrc::Task(tid.clone());
-                        s.state.anim_t = 0.0;
+                        s.restart_anim();
                         let back = if matches!(cur, 3 | 4 | 5 | 11) { cur } else { 3 };
                         s.state.map_back_screen = back;
                         // `route_back_screen` принадлежит окну 5 и здесь не меняется:
@@ -3136,10 +3151,8 @@ impl Controller {
                 if s.state.board.territory.set_container_position(&id, nx, ny) {
                     s.state.persist();
                     let name = s.state.board.territory.container_name(&id);
-                    let rebuilt = s.rebuild_route();
-                    s.refresh_map();
-                    if rebuilt && s.state.route.is_some() {
-                        s.refresh_route();
+                    let verdict = s.after_territory_change();
+                    if verdict == RouteAfterEdit::Keep && s.state.route.is_some() {
                         s.toast(&format!(
                             "{}: позиция сохранена, маршрут перестроен по новому положению",
                             name
@@ -3478,8 +3491,8 @@ impl Controller {
             let cc = c.clone();
             ui.on_anim_tick(move || {
                 let mut s = cc.borrow_mut();
-                let pts: Vec<(f64, f64)> =
-                    s.route_nodes().iter().map(|(_, x, y)| (*x, *y)).collect();
+                let nodes = s.route_nodes();
+                let pts: Vec<(f64, f64)> = nodes.iter().map(|(_, x, y)| (*x, *y)).collect();
                 if pts.len() < 2 {
                     return;
                 }
@@ -3492,8 +3505,8 @@ impl Controller {
                 }
                 // Около 10 секунд на полный круг при логических координатах схемы.
                 s.state.anim_t = (s.state.anim_t + 2.0 / total).rem_euclid(1.0);
-                s.follow_anim_floor();
-                s.refresh_anim();
+                s.follow_anim_floor(&nodes);
+                s.refresh_anim(&nodes);
             });
         }
         {
@@ -3503,8 +3516,9 @@ impl Controller {
                 let on = !s.ui.get_anim_on();
                 s.ui.set_anim_on(on);
                 if on {
-                    s.follow_anim_floor();
-                    s.refresh_anim();
+                    let nodes = s.route_nodes();
+                    s.follow_anim_floor(&nodes);
+                    s.refresh_anim(&nodes);
                 }
             });
         }
@@ -3616,7 +3630,7 @@ impl Controller {
                 s.state.confirm_schema_until = None;
                 s.state.board.territory = neurocore::territory::seed_territory();
                 s.state.persist();
-                s.state.anim_t = 0.0;
+                s.restart_anim();
                 s.rebuild_route();
                 s.refresh_all();
                 s.refresh_map();
@@ -3643,7 +3657,7 @@ impl Controller {
                     Some(r) => {
                         s.state.route = Some(r);
                         s.state.route_src = RouteSrc::Task(tid.clone());
-                        s.state.anim_t = 0.0;
+                        s.restart_anim();
                         s.state.route_back_screen = 4;
                         s.ui.set_route_title(format!("Маршрут по заданию {}", tid).into());
                         s.refresh_all();
@@ -3671,7 +3685,7 @@ impl Controller {
                 );
                 s.state.route = Some(r);
                 s.state.route_src = RouteSrc::Rolls(ids.clone());
-                s.state.anim_t = 0.0;
+                s.restart_anim();
                 s.state.route_back_screen = 0;
                 s.refresh_all();
                 s.ui.set_screen(5);
@@ -3985,7 +3999,7 @@ impl Controller {
                         s.state.task_id.clear();
                         s.state.route = None;
                         s.state.route_src = RouteSrc::None;
-                        s.state.anim_t = 0.0;
+                        s.restart_anim();
                         s.state.undos.clear();
                         s.state.reset_undo();
                         s.state.persist();
@@ -4026,6 +4040,7 @@ impl Controller {
                 s.state.detail_id.clear();
                 s.state.task_id.clear();
                 s.state.route = None;
+                s.state.route_src = RouteSrc::None;
                 s.state.search.clear();
                 s.state.undos.clear();
                 s.state.reset_undo();
@@ -4465,30 +4480,66 @@ mod tests {
             2,
             "очистка экрана маршрута должна идти из refresh_route и drop_open_route"
         );
-        let drop = join(&["self.drop_", "open_route()"]);
+        let drop = join(&["self.drop_", "open_route("]);
         assert_eq!(
             src.matches(&drop).count(),
             2,
             "маршрут убирается после правки схемы и после «Забрал» последнего ролика"
         );
         assert!(
-            !src.contains(&format!("{}{}", "fn drop_open_route(&mut self) {\n        self.drop_", "open_route();")),
+            !src.contains(&join(&["fn drop_open_route(&mut self, why: &str) {\n        self.drop_", "open_route("])),
             "drop_open_route не должен вызывать сам себя"
         );
-        let reset = format!("{}{}", "self.state.anim_floor_auto = ", "0;");
+        // Прогресс анимации сбрасывается только в restart_anim: вместе с ним уходит и
+        // память этажа. Иначе новый маршрут открывается на этаже прошлого (QA 0.12.0, M1).
+        let progress = join(&["self.state.anim_t = ", "0.0;"]);
         assert_eq!(
-            src.matches(&reset).count(),
-            2,
-            "новый маршрут и пропажа маршрута сбрасывают этаж анимации"
+            src.matches(&progress).count(),
+            1,
+            "прогресс анимации сбрасывается только в restart_anim"
+        );
+        let restart = join(&["s.restart_", "anim();"]);
+        assert!(
+            src.matches(&restart).count() >= 5,
+            "все входы в маршрут (карта задания, экран задания, отмеченные ролики, \
+             сброс схемы, импорт) начинают показ через restart_anim"
+        );
+        // Внутри restart_anim сбрасываются оба поля: прогресс и память этажа.
+        let head = join(&["fn restart_anim(&mut self) {\n        self.state.anim_t = ", "0.0;\n        self.state.anim_floor_auto = 0;\n    }"]);
+        assert!(
+            src.contains(&head),
+            "restart_anim должен сбрасывать прогресс и этаж анимации вместе"
+        );
+        // Перетаскивание контейнера и правки схемы идут одним путём: иначе после
+        // неудачной пересборки старый маршрут остаётся (QA 0.12.0, m2).
+        let path = join(&["s.after_", "territory_change()"]);
+        assert!(
+            src.matches(&path).count() >= 8,
+            "все правки схемы, включая перетаскивание контейнера, идут через after_territory_change"
+        );
+        // Причина в подписи маршрута — своя для каждого пути.
+        assert!(
+            src.contains("Маршрут не построен: схема изменилась")
+                && src.contains("Маршрут не построен: в нём не осталось роликов"),
+            "подпись маршрута говорит, почему он убран"
         );
     }
 
     /// QA 0.11.1 раунд 3, Nit 3: правка схемы, после которой маршрут не пересобирается,
     /// не должна оставлять прежний маршрут на экране.
+    ///
+    /// Отказ пересборки (`Drop`) сегодня недостижим: `rebuild_route` возвращает `false`
+    /// только когда источника нет, а источник живёт вместе с маршрутом (QA 0.12.0, m2).
+    /// Ветка оставлена страховкой на будущие источники маршрута и проверяется как
+    /// чистая функция.
     #[test]
     fn route_after_edit_drops_route_that_cannot_be_rebuilt() {
         assert_eq!(route_after_edit(false, false), RouteAfterEdit::Nothing);
-        assert_eq!(route_after_edit(false, true), RouteAfterEdit::Nothing);
+        assert_eq!(
+            route_after_edit(false, true),
+            RouteAfterEdit::Keep,
+            "маршрут появился — его надо показать, а не оставить в состоянии без экрана"
+        );
         assert_eq!(route_after_edit(true, true), RouteAfterEdit::Keep);
         assert_eq!(
             route_after_edit(true, false),
@@ -4544,7 +4595,7 @@ mod tests {
     #[test]
     fn map_floor_follows_animation_on_both_entries() {
         let src = include_str!("lib.rs");
-        let call = format!("{}{}", "s.follow_", "anim_floor();");
+        let call = format!("{}{}", "s.follow_", "anim_floor(&nodes);");
         assert_eq!(
             src.matches(&call).count(),
             2,
@@ -4555,6 +4606,20 @@ mod tests {
             src.contains(&redraw),
             "после смены этажа карту нужно перерисовать"
         );
+    }
+
+    /// QA 0.12.0, m1: маркер «человечка» виден только на своём этаже. После ручного
+    /// переключения этажа белая точка висела на чужом этаже без линии отрезка.
+    #[test]
+    fn anim_marker_hidden_on_another_floor() {
+        let src = include_str!("lib.rs");
+        let set = format!("{}{}", "ui.set_anim_", "marker_on(seg.visible_on(floor));");
+        assert!(src.contains(&set), "видимость маркера задаётся этажом отрезка");
+        let clear = format!("{}{}", "ui.set_anim_", "marker_on(false);");
+        assert!(src.contains(&clear), "без отрезка маркер скрывается");
+        let slint = include_str!("../ui/app.slint");
+        let cond = format!("{}{}", "root.anim_on && root.anim_", "marker_on && root.anim_label");
+        assert!(slint.contains(&cond), "разметка карты должна учитывать видимость маркера");
     }
 
     /// QA 0.11.0, Nit n3: подсветка отрезка и подпись лестницы считаются чистой функцией.

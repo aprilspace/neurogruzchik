@@ -197,6 +197,8 @@ component MapCanvas inherits Rectangle {
     in property <[MapStop]> stops;
     in property <string> floor_text: "";
     in property <bool> anim_on: false;
+    // Маркер «человечка» виден только на своём этаже: этаж задаёт анимация.
+    in property <bool> anim_marker_on: false;
     in property <float> anim_mx: 0.0;
     in property <float> anim_my: 0.0;
     in property <string> anim_label: "";
@@ -380,7 +382,7 @@ component MapCanvas inherits Rectangle {
             vertical-alignment: center;
         }
     }
-    if (root.anim_on && root.anim_label != "") : Rectangle {
+    if (root.anim_on && root.anim_marker_on && root.anim_label != "") : Rectangle {
         x: root.width * root.anim_mx - 9px;
         y: root.height * root.anim_my - 9px;
         width: 18px;
@@ -491,6 +493,7 @@ export component MainWindow inherits Window {
     in-out property <string> map_floor_text: "";
     in-out property <bool> anim_on: true;
     in-out property <float> anim_mx: 0.0;
+    in-out property <bool> anim_marker_on: false;
     in-out property <float> anim_my: 0.0;
     in-out property <string> anim_label: "";
 
@@ -1169,6 +1172,7 @@ export component MainWindow inherits Window {
                             floor_text: root.map_floor_text;
                             anim_on: root.anim_on;
                             anim_mx: root.anim_mx;
+                            anim_marker_on: root.anim_marker_on;
                             anim_my: root.anim_my;
                             anim_label: root.anim_label;
                             edit_mode: false;
