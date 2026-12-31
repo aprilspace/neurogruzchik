@@ -335,6 +335,16 @@ impl AnimSeg {
     }
 }
 
+/// Решение шага анимации: (новый этаж, которым ведёт анимация, — перерисовывать ли карту).
+/// Карта перерисовывается только когда этаж действительно сменился: иначе она
+/// пересобиралась бы на каждом тике.
+fn anim_floor_step(want: u8, last_auto: i32, map_floor: i32) -> (i32, bool) {
+    match follow_floor(want, last_auto) {
+        Some(floor) => (floor, floor != map_floor),
+        None => (last_auto, false),
+    }
+}
+
 /// Этаж, на котором сейчас «человечек»: на лестнице — по пройденной половине,
 /// на обычном отрезке — этаж отрезка.
 fn anim_floor(seg: &AnimSeg) -> u8 {
@@ -399,6 +409,33 @@ fn anim_segment(
     })
 }
 
+/// Строки редактора расстояний: (id, подпись, расстояние, закрыт).
+fn edge_rows(t: &Territory) -> Vec<(String, String, String, bool)> {
+    t.edges
+        .iter()
+        .map(|e| {
+            let label = |id: &str| {
+                t.nodes
+                    .iter()
+                    .find(|n| n.id == id)
+                    .map(|n| n.label.clone())
+                    .unwrap_or_else(|| id.to_string())
+            };
+            (
+                e.id.clone(),
+                format!(
+                    "{} - {} ({})",
+                    label(&e.a),
+                    label(&e.b),
+                    if e.label.is_empty() { e.id.as_str() } else { e.label.as_str() }
+                ),
+                format!("{}", round1(e.distance_m)),
+                e.closed,
+            )
+        })
+        .collect()
+}
+
 /// Что делать с маршрутом после правки схемы или расстояний.
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum RouteAfterEdit {
@@ -416,6 +453,11 @@ enum RouteAfterEdit {
 fn map_needs_redraw(verdict: RouteAfterEdit) -> bool {
     verdict != RouteAfterEdit::Drop
 }
+
+/// Пересобрали — обновить экран, не смогли — убрать, как в `refresh_open_route`,
+/// источника нет — не трогать. Пара «маршрута не было, а пересборка удалась» сегодня
+/// не возникает (источник живёт вместе с маршрутом), но показать появившийся маршрут
+/// правильнее, чем оставить его в состоянии без экрана.
 
 /// Экран, на котором видна карта: без этого правка расстояний на экране 8
 /// пересобирала бы модель карты на каждое нажатие «+»/«−».
@@ -720,6 +762,8 @@ impl Controller {
         let rebuilt = self.rebuild_route();
         self.refresh_distances();
         let verdict = route_after_edit(had_route, rebuilt);
+        // Список проходов нужен экрану расстояний, где карты нет.
+        self.refresh_edges();
         // Карта перерисовывается здесь, а не по месту вызова: правок схемы восемь, и
         // одна из них уже забыла про перерисовку — перетаскивание (QA 0.12.0, раунд 2).
         if map_needs_redraw(verdict) && map_on_screen(self.ui.get_screen()) {
@@ -783,16 +827,14 @@ impl Controller {
         let Some(seg) = seg else {
             return false;
         };
-        let want = anim_floor(seg);
-        if let Some(floor) = follow_floor(want, self.state.anim_floor_auto) {
-            self.state.anim_floor_auto = floor;
-            if self.state.map_floor != floor {
-                self.state.map_floor = floor;
-                self.refresh_map();
-                return true;
-            }
+        let (auto, redraw) =
+            anim_floor_step(anim_floor(seg), self.state.anim_floor_auto, self.state.map_floor);
+        self.state.anim_floor_auto = auto;
+        if redraw {
+            self.state.map_floor = auto;
+            self.refresh_map();
         }
-        false
+        redraw
     }
 
     /// Позиция «человечка» на маршруте по готовому отрезку анимации.
@@ -1786,38 +1828,24 @@ impl Controller {
             .into(),
         );
 
-        // Рёбра для редактора расстояний.
-        let erows: Vec<EdgeRow> = t
-            .edges
-            .iter()
-            .map(|e| {
-                let la = t
-                    .nodes
-                    .iter()
-                    .find(|n| n.id == e.a)
-                    .map(|n| n.label.clone())
-                    .unwrap_or(e.a.clone());
-                let lb = t
-                    .nodes
-                    .iter()
-                    .find(|n| n.id == e.b)
-                    .map(|n| n.label.clone())
-                    .unwrap_or(e.b.clone());
-                EdgeRow {
-                    id: e.id.clone().into(),
-                    title: format!(
-                        "{} - {} ({})",
-                        la,
-                        lb,
-                        if e.label.is_empty() { e.id.as_str() } else { e.label.as_str() }
-                    )
-                    .into(),
-                    distance: format!("{}", round1(e.distance_m)).into(),
-                    closed: e.closed,
-                }
+        self.refresh_edges();
+    }
+
+    /// Список проходов: нужен и карте, и редактору расстояний, поэтому обновляется
+    /// отдельно от карты — правка расстояний не должна зависеть от того, видна ли карта
+    /// (QA 0.12.0 раунд 4, M1).
+    fn refresh_edges(&self) {
+        let t = &self.state.board.territory;
+        let rows: Vec<EdgeRow> = edge_rows(t)
+            .into_iter()
+            .map(|(id, title, distance, closed)| EdgeRow {
+                id: id.into(),
+                title: title.into(),
+                distance: distance.into(),
+                closed,
             })
             .collect();
-        ui.set_edges(ModelRc::new(VecModel::from(erows)));
+        self.ui.set_edges(ModelRc::new(VecModel::from(rows)));
     }
 
     fn refresh_detail(&self) {
@@ -4596,16 +4624,32 @@ mod tests {
             &src,
             "fn after_territory_change(&mut self) -> RouteAfterEdit {",
         ));
-        let redraw = squash(&join(&[
-            "if map_needs_redraw(verdict) && map_on_screen(self.ui.get_screen()) { self.",
-            "refresh_map(); }",
-        ]));
+        // Порядок, а не дословный текст: перерисовка карты стоит до ветки `Keep`
+        // (QA 0.12.0 раунд 3, M1), иначе она снова станет «только при маршруте».
+        let redraw_at = body.find(&join(&["map_needs_", "redraw("])).expect("нет решения о карте");
+        let visible_at = body
+            .find(&join(&["map_", "on_screen("]))
+            .expect("нет проверки видимости карты");
+        let map_at = body.find(&join(&["self.", "refresh_map();"])).expect("нет перерисовки карты");
+        let keep_at = body
+            .find(&join(&["RouteAfterEdit::", "Keep"]))
+            .expect("нет ветки Keep");
         assert!(
-            body.contains(&redraw),
+            redraw_at < visible_at && visible_at < map_at && map_at < keep_at,
             "правка схемы перерисовывает карту при любом решении по маршруту, кроме Drop"
+        );
+        // Список проходов обновляется всегда: он нужен экрану расстояний, где карты нет
+        // (QA 0.12.0 раунд 4, M1).
+        assert!(
+            body.contains(&join(&["self.", "refresh_edges();"])),
+            "правка расстояний обновляет список проходов"
         );
         // Один проход узлов на перерисовку карты (QA 0.12.0 раунд 2, m1).
         let map_body = squash(fn_body(&src, "fn refresh_map(&self) {"));
+        assert!(
+            map_body.contains(&join(&["self.", "refresh_edges();"])),
+            "перерисовка карты обновляет и список проходов"
+        );
         assert_eq!(
             map_body.matches(&join(&["refresh_", "anim(&"])).count(),
             1,
@@ -4716,11 +4760,43 @@ mod tests {
                 "анимация перерисовывается один раз за тик: {owner}"
             );
         }
-        let seg_body = squash(fn_body(&src, "fn follow_anim_floor(&mut self, seg: Option<&AnimSeg>) -> bool {"));
+        let seg_body = squash(fn_body(
+            &src,
+            "fn follow_anim_floor(&mut self, seg: Option<&AnimSeg>) -> bool {",
+        ));
         assert!(
-            seg_body.contains(&squash(&join(&["self.state.map_floor = floor; self.refresh_map(); return true;"]))),
+            seg_body.contains(&squash(&join(&[
+                "if redraw { self.state.map_floor = auto; self.",
+                "refresh_map(); }",
+            ]))),
             "после смены этажа карту нужно перерисовать"
         );
+    }
+
+    /// QA 0.12.0 раунд 4, m1: карта перерисовывается только когда этаж сменился, иначе
+    /// она пересобиралась бы на каждом тике.
+    #[test]
+    fn anim_floor_step_redraws_only_on_floor_change() {
+        assert_eq!(anim_floor_step(1, 0, 1), (1, false), "этаж уже показан");
+        assert_eq!(anim_floor_step(1, 1, 1), (1, false), "повторный тик того же этажа");
+        assert_eq!(anim_floor_step(2, 1, 1), (2, true), "анимация ушла на второй этаж");
+        assert_eq!(anim_floor_step(1, 1, 2), (1, false), "выбор руками держится");
+        assert_eq!(anim_floor_step(2, 1, 2), (2, false), "этаж тот же — не перерисовываем");
+    }
+
+    /// QA 0.12.0 раунд 4, M1: список проходов строится отдельно от карты и переживает
+    /// правку расстояний на экране, где карты нет.
+    #[test]
+    fn edge_rows_describe_every_passage() {
+        let t = neurocore::territory::seed_territory();
+        let rows = edge_rows(&t);
+        assert_eq!(rows.len(), t.edges.len(), "по строке на каждый проход");
+        for (row, e) in rows.iter().zip(t.edges.iter()) {
+            assert_eq!(row.0, e.id, "id прохода");
+            assert!(row.1.contains(&e.id) || !e.label.is_empty(), "подпись с названием");
+            assert!(!row.2.is_empty(), "расстояние не пустое");
+            assert_eq!(row.3, e.closed, "закрыт или открыт");
+        }
     }
 
     /// QA 0.12.0 раунд 3, M1: решение о перерисовке карты — чистая функция, поэтому
