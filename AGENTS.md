@@ -393,6 +393,11 @@ APK собирается `cargo-apk2`.
    scripts/changelog.py --tag vX.Y.Z)"`. Тег ставится на проверенный коммит и **не
    двигается**; SHA256 сверяется локально перед загрузкой; никогда `--prerelease` и
    никогда draft. CI APK не собирает и релиз не публикует (§0.26 в `docs/CONTEXT.md`).
+   Если `gh release create` отвечает `HTTP 403: Resource not accessible by integration`
+   (так ведёт себя `$GITHUB_TOKEN` в этом сандбоксе), релиз и ассет создаются через
+   REST API с PAT: `POST /repos/.../releases`, затем
+   `POST https://uploads.github.com/repos/.../releases/<id>/assets?name=<файл>`.
+   Digest загруженного ассета (`sha256:...` в ответе) сверяется с локальным.
 3. **Подпись — только `CN=NeuroGruzchik Release`, абсолютно для всех APK, без
    исключений** (правило владельца, 27.12.2026). Ключ лежит в окружении сборки:
    `ANDROID_KEYSTORE_BASE64` (или `ANDROID_KEYSTORE_PATH`) и `ANDROID_KEYSTORE_PASSWORD`. Отладочный, локальный,
