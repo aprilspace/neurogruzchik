@@ -414,6 +414,7 @@ fn apply_update(ui: &MainWindow, u: ScanUpdate, acc: &Arc<Mutex<ScanAccumulator>
         ScanSource::Camera => "",
         ScanSource::Photo => "Фото: ",
     };
+    let cloud_mark = if u.cloud { " · перечитано облаком" } else { "" };
     let status = if auto_frozen {
         ui.set_scan_frozen(true);
         format!(
@@ -429,11 +430,12 @@ fn apply_update(ui: &MainWindow, u: ScanUpdate, acc: &Arc<Mutex<ScanAccumulator>
         }
     } else {
         format!(
-            "{}Накоплено ({} кадров, {} мс): {} — дополните пустые поля или нажмите «Зафиксировать»",
+            "{}Накоплено ({} кадров, {} мс): {} — дополните пустые поля или нажмите «Зафиксировать»{}",
             prefix,
             frames,
             u.elapsed_ms,
-            summary(&best)
+            summary(&best),
+            cloud_mark
         )
     };
     ui.set_scan_status(status.into());

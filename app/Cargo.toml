@@ -1,6 +1,6 @@
 [package]
 name = "neurogruzchik"
-version = "0.8.5"
+version = "0.9.0"
 edition = "2021"
 publish = false
 description = "Нейрогрузчик — пеший сборщик рулонов ткани (Rust + Slint, без Kotlin/Java-кода приложения)"
@@ -13,7 +13,7 @@ crate-type = ["cdylib"]
 [dependencies]
 # На хосте (тесты, проверка типов) бэкенд не нужен: без него не требуются
 # fontconfig/X11 и сборка идёт на любой машине. Android-бэкенд — только под target.
-slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software"] }
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-femtovg"] }
 neurocore = { path = "../core" }
 # Только форматы, которые реально открываются в приложении (галерея: jpg/png/webp/bmp).
 # Остальные декодеры крейта `image` (gif/tiff/ico/hdr/…) не линкуются (этап A, A8);
@@ -29,6 +29,10 @@ geo-types = "0.7"
 imageproc = { version = "0.25", default-features = false, features = ["rayon"] }
 # Оверлей/смещение контуров в постобработке DB (app/src/ocr_port/postprocessing.rs).
 i_overlay = "4.1"
+# Облачный фолбэк распознавания этикетки (OCR.space, PLAN §4): один HTTPS-запрос
+# с JPEG-кадром. TLS — rustls, без OpenSSL и без системных зависимостей.
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+serde_json = "1"
 
 # Генератор UI всегда ссылается на загрузчик встроенных картинок, он включается
 # фичей `image-decoders` у внутреннего крейта. На хосте (тесты) добавляем её явно,

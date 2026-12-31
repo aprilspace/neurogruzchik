@@ -25,6 +25,7 @@ pub fn demo_rolls(now: i64) -> Vec<Roll> {
             color: color.to_string(),
             batch: batch.to_string(),
             length_m: len,
+            weight_kg: 0.0,
             location: Location {
                 container: container.to_string(),
                 storage,
@@ -503,6 +504,33 @@ impl Board {
         v
     }
 
+    /// Суммарный вес роликов задания в килограммах (0 — веса не указаны).
+    pub fn task_weight_kg(&self, task_id: &str) -> f64 {
+        let t = match self.task(task_id) {
+            Some(t) => t,
+            None => return 0.0,
+        };
+        t.items
+            .iter()
+            .filter_map(|i| self.roll(&i.roll_id))
+            .map(|r| r.weight_kg.max(0.0))
+            .sum()
+    }
+
+    /// Вес ещё не собранных роликов задания — то, что осталось унести.
+    pub fn task_remaining_weight_kg(&self, task_id: &str) -> f64 {
+        let t = match self.task(task_id) {
+            Some(t) => t,
+            None => return 0.0,
+        };
+        t.items
+            .iter()
+            .filter(|i| !i.collected)
+            .filter_map(|i| self.roll(&i.roll_id))
+            .map(|r| r.weight_kg.max(0.0))
+            .sum()
+    }
+
     /// Маршрут по заданию: только несобранным роликам.
     pub fn route_for_task(&self, task_id: &str) -> Option<Route> {
         let t = self.task(task_id)?;
@@ -935,6 +963,22 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn task_weight_sums_rolls_and_tracks_remaining() {
+        let mut b = fresh_board();
+        let ids: Vec<String> = b.rolls.iter().take(2).map(|r| r.id.clone()).collect();
+        assert_eq!(ids.len(), 2);
+        b.roll_mut(&ids[0]).unwrap().weight_kg = 12.5;
+        b.roll_mut(&ids[1]).unwrap().weight_kg = 7.5;
+        let t = b.create_task("Вес", &ids, 1_700_000_000);
+        assert!((b.task_weight_kg(&t) - 20.0).abs() < 1e-9);
+        assert!((b.task_remaining_weight_kg(&t) - 20.0).abs() < 1e-9);
+        assert!(b.mark_collected(&t, &ids[0], true, 1_700_000_000));
+        assert!((b.task_remaining_weight_kg(&t) - 7.5).abs() < 1e-9, "собранный ролик не должен считаться");
+        assert!((b.task_weight_kg(&t) - 20.0).abs() < 1e-9);
+        assert_eq!(b.task_weight_kg("нет-такого"), 0.0);
+    }
+
     fn filter_tasks_by_title_and_id() {
         let mut b = fresh_board();
         let a = b.create_task("Заказ 42", &[], 1_700_000_000);
@@ -992,6 +1036,7 @@ mod tests {
                 color: "белый".into(),
                 batch: "П-1".into(),
                 length_m: 10.0,
+                weight_kg: 0.0,
                 location: Location { container: "К01".into(), storage: StorageKind::Rack, section: 1, level: 1, note: String::new() },
                 notes: String::new(),
                 status: RollStatus::AtPlace,
@@ -1094,6 +1139,7 @@ mod tests {
                 color: "белый".into(),
                 batch: "П-1".into(),
                 length_m: 10.0,
+                weight_kg: 0.0,
                 location: Location { container: "К01".into(), storage: StorageKind::Rack, section: 1, level: 1, note: String::new() },
                 notes: String::new(),
                 status: RollStatus::AtPlace,

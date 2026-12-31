@@ -150,6 +150,7 @@ mod tests {
             color: "синий".to_string(),
             batch: "П-1".to_string(),
             length_m: 40.0,
+            weight_kg: 0.0,
             location: Location {
                 container: "К01".to_string(),
                 storage: StorageKind::Rack,

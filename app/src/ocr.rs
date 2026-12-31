@@ -35,6 +35,8 @@ pub struct ScanUpdate {
     pub preview: Option<RgbaFrame>,
     pub error: Option<String>,
     pub elapsed_ms: u128,
+    /// Результат перечитан облаком (PLAN §4.2): локально разобрано было мало полей.
+    pub cloud: bool,
 }
 
 pub enum OcrJob {
@@ -761,7 +763,24 @@ fn read_label_for(
     source: ScanSource,
 ) -> Result<LabelParse, String> {
     let from_camera = matches!(source, ScanSource::Camera);
-    read_label_inner(engine, img, remembers_rotation(&source), from_camera)
+    let local = read_label_inner(engine, img, remembers_rotation(&source), from_camera);
+    // Облачный фолбэк (PLAN §4): только когда локально разобрано мало полей.
+    // Снимок — один кадр, один запрос; поток кадров камеры в облако не уходит.
+    let local_score = local.as_ref().map(parse_score).unwrap_or(0);
+    if local_score >= FULL_SCORE || from_camera {
+        crate::cloud_ocr::mark_cloud(false);
+        return local;
+    }
+    match crate::cloud_ocr::try_recognize(img) {
+        Some(cloud) if parse_score(&cloud) > local_score => {
+            crate::cloud_ocr::mark_cloud(true);
+            Ok(cloud)
+        }
+        _ => {
+            crate::cloud_ocr::mark_cloud(false);
+            local
+        }
+    }
 }
 
 /// Дешёвая (без модели) оценка пригодности кадра: тёмно, пересвет, нет контраста,
@@ -967,6 +986,7 @@ fn process_camera(engine: &OcrOrt, rgb: Vec<u8>, width: u32, height: u32) -> Sca
         preview: None,
         error: result.err(),
         elapsed_ms: start.elapsed().as_millis(),
+        cloud: crate::cloud_ocr::last_was_cloud(),
     }
 }
 
@@ -1032,6 +1052,7 @@ fn process_photo(engine: &OcrOrt, path: &PathBuf) -> ScanUpdate {
         read_label_for(engine, &dynimg, ScanSource::Photo)
     })();
     ScanUpdate {
+        cloud: crate::cloud_ocr::last_was_cloud(),
         source: ScanSource::Photo,
         fields: result.as_ref().cloned().unwrap_or_default(),
         preview,
@@ -1163,6 +1184,7 @@ where
                         preview: None,
                         error: slot.engine_err.clone(),
                         elapsed_ms: 0,
+                        cloud: false,
                     });
                     continue;
                 };
@@ -1213,6 +1235,7 @@ mod tests {
             preview: None,
             error: None,
             elapsed_ms,
+            cloud: false,
         }
     }
 

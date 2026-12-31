@@ -376,6 +376,11 @@ export component MainWindow inherits Window {
     in-out property <string> detail_color: "";
     in-out property <string> detail_batch: "";
     in-out property <string> detail_length: "";
+    in-out property <string> detail_weight: "";
+    // Облачный фолбэк распознавания (PLAN §4).
+    in-out property <bool> cloud_enabled: true;
+    in-out property <string> cloud_key: "";
+    in-out property <string> cloud_label: "Облако: включено";
     in-out property <string> detail_notes: "";
     in-out property <string> detail_place: "";
     in-out property <string> detail_status: "";
@@ -546,6 +551,8 @@ export component MainWindow inherits Window {
     callback task_route_map(string);
     callback map_back();
     callback settings_save();
+    callback cloud_toggle();
+    callback cloud_save_key();
     callback export_json();
     callback import_json();
     callback reset_demo();
@@ -821,6 +828,7 @@ export component MainWindow inherits Window {
                         FieldBox { label: "Название ткани"; placeholder: "Например: Футер"; hint: "Как на этикетке — по этому названию ролик ищут в списке."; text <=> root.detail_name; }
                         FieldBox { label: "Цвет"; placeholder: "Например: синий"; hint: "Цвет ткани с этикетки, свободным текстом."; text <=> root.detail_color; }
                         FieldBox { label: "Метраж"; unit: "м"; placeholder: "Например 50"; hint: "Длина ролика в метрах. Можно вводить 50,5 или 50.5."; text <=> root.detail_length; }
+                        FieldBox { label: "Вес"; unit: "кг"; placeholder: "Например 18,5"; hint: "Вес ролика в килограммах. По нему задание показывает, сколько осталось унести."; text <=> root.detail_weight; }
                         if (root.expert) : VerticalLayout {
                             spacing: 8px;
                             FieldBox { label: "Партия"; placeholder: "Необязательно"; hint: "Номер партии поставки, если указан на этикетке."; ih: 48px; text <=> root.detail_batch; }
@@ -1085,8 +1093,23 @@ export component MainWindow inherits Window {
                             font-size: 13px;
                             wrap: word-wrap;
                         }
+                        BigBtn {
+                            label: root.cloud_label;
+                            sub: "если локально прочитано мало полей, фото перечитывает OCR.space";
+                            kind: root.cloud_enabled ? 0 : 1;
+                            bh: 66px;
+                            clicked => { root.cloud_toggle(); }
+                        }
+                        Text {
+                            text: "Облако необязательно: без сети, без лимита или с выключенным облаком сканер работает локально. Бесплатно до 500 фото в сутки; ключ по умолчанию общий, свой ключ OCR.space вводится в режиме эксперта.";
+                            color: #8FA6BC;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
                         if (root.expert) : VerticalLayout {
                             spacing: 8px;
+                            FieldBox { label: "Ключ OCR.space"; placeholder: "helloworld"; hint: "Свой ключ с ocr.space/ocrapi снимает общий лимит. Пусто — общий тестовый ключ."; ih: 48px; text <=> root.cloud_key; }
+                            BigBtn { label: "Сохранить ключ"; kind: 1; bh: 48px; clicked => { root.cloud_save_key(); } }
                             Text { text: "Параметры маршрута"; color: #A9C0D8; font-size: 13px; font-weight: 700; }
                             FieldBox { label: "Скорость шага с грузом"; unit: "м/мин"; placeholder: "Обычно 60"; hint: "Сколько метров вы проходите за минуту. Влияет на оценку времени маршрута."; ih: 48px; text <=> root.settings_speed; }
                             FieldBox { label: "Штраф за подъём"; unit: "усл. м"; placeholder: "Обычно 12"; hint: "Насколько подъём по лестнице «дороже» метра пути. Больше значение — реже выбираются контейнеры 5–8."; ih: 48px; text <=> root.settings_climb_penalty; }

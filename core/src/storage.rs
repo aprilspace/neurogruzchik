@@ -425,6 +425,7 @@ mod tests {
                 color: String::new(),
                 batch: String::new(),
                 length_m: 10.0 * i as f64,
+                weight_kg: 0.0,
                 location: Location {
                     container: "К01".into(),
                     storage: StorageKind::Rack,
@@ -625,6 +626,7 @@ mod bench_persist {
                 color: "беж".into(),
                 batch: format!("П{}", i % 40),
                 length_m: 50.0,
+                weight_kg: 0.0,
                 location: Location {
                     container: "К01".into(),
                     storage: StorageKind::Rack,

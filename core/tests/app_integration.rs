@@ -31,6 +31,7 @@ fn roll(id: &str, name: &str, loc: Location) -> Roll {
         color: "белый".to_string(),
         batch: "П-001".to_string(),
         length_m: 25.0,
+        weight_kg: 0.0,
         location: loc,
         notes: String::new(),
         status: RollStatus::AtPlace,

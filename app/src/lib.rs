@@ -10,6 +10,8 @@ slint::include_modules!();
 mod android_glue;
 #[cfg(target_os = "android")]
 mod camera;
+mod cloud_ocr;
+mod crops;
 mod image_ops;
 mod ocr;
 mod ocr_ort;
@@ -429,6 +431,10 @@ impl BuiltSigs {
 
 impl Controller {
     fn new(ui: MainWindow, db_path: PathBuf) -> Rc<RefCell<Controller>> {
+        if let Some(dir) = db_path.parent() {
+            cloud_ocr::init(dir);
+            crops::init(dir);
+        }
         let scanner = scanner::ScannerHub::new(ui.as_weak());
         let c = Rc::new(RefCell::new(Controller {
             state: AppState::new(db_path),
@@ -1130,14 +1136,23 @@ impl Controller {
                 trows.push(TextRow {
                     id: t.id.clone().into(),
                     title: format!("{} - {}", t.id, t.title).into(),
-                    subtitle: format!(
-                        "{} | собрано {} из {} | создано {}",
-                        t.status.label(),
-                        t.collected_count(),
-                        t.items.len(),
-                        fmt_time(t.created_at)
-                    )
-                    .into(),
+                    subtitle: {
+                        let w = b.task_remaining_weight_kg(&t.id);
+                        let weight = if w > 0.0 {
+                            format!(" | осталось {} кг", round1(w))
+                        } else {
+                            String::new()
+                        };
+                        format!(
+                            "{} | собрано {} из {} | создано {}{}",
+                            t.status.label(),
+                            t.collected_count(),
+                            t.items.len(),
+                            fmt_time(t.created_at),
+                            weight
+                        )
+                        .into()
+                    },
                 });
             }
             ui.set_tasks(ModelRc::new(VecModel::from(trows)));
@@ -1475,6 +1490,17 @@ impl Controller {
             )
             .into(),
         );
+        ui.set_detail_weight(
+            format!(
+                "{}",
+                if r.weight_kg > 0.0 {
+                    round1(r.weight_kg)
+                } else {
+                    0.0
+                }
+            )
+            .into(),
+        );
         ui.set_detail_notes(r.notes.clone().into());
         ui.set_detail_status(format!("Статус: {}", r.status.label()).into());
         ui.set_detail_taken(r.status == RollStatus::Issued);
@@ -1749,6 +1775,7 @@ impl Controller {
         let color = self.ui.get_detail_color().to_string();
         let batch = self.ui.get_detail_batch().to_string();
         let length = parse_len(&self.ui.get_detail_length().to_string());
+        let weight = parse_len(&self.ui.get_detail_weight().to_string());
         let notes = self.ui.get_detail_notes().to_string();
         let now = neurocore::now_ts();
         if let Some(r) = self.state.board.roll_mut(&id) {
@@ -1760,6 +1787,7 @@ impl Controller {
             r.color = color.trim().to_string();
             r.batch = batch.trim().to_string();
             r.length_m = length;
+            r.weight_kg = if weight > 0.0 { weight } else { 0.0 };
             r.notes = notes.trim().to_string();
             r.updated_at = now;
             true
@@ -2632,6 +2660,7 @@ impl Controller {
                         color: color.trim().to_string(),
                         batch: String::new(),
                         length_m: length,
+                        weight_kg: 0.0,
                         location: loc,
                         notes: String::new(),
                         status: RollStatus::AtPlace,
@@ -3737,6 +3766,13 @@ mod tests {
         let raw = encode_draft("2608", "14", "12,5").unwrap();
         assert!(decode_draft(&raw).is_some());
         assert_eq!(decode_draft(""), None, "после сохранения черновик пуст");
+    }
+
+    #[test]
+    fn ui_roll_card_has_weight_field() {
+        let ui = include_str!("../ui/app.slint");
+        assert!(ui.contains("detail_weight"), "нет поля веса в карточке ролика");
+        assert!(ui.contains("unit: \"кг\""), "вес без единицы измерения");
     }
 
     #[test]

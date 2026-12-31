@@ -361,6 +361,9 @@ pub struct Roll {
     pub batch: String,
     #[serde(default)]
     pub length_m: f64,
+    /// Вес ролика в килограммах; 0 — не указан.
+    #[serde(default)]
+    pub weight_kg: f64,
     pub location: Location,
     #[serde(default)]
     pub notes: String,
