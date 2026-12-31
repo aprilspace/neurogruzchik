@@ -438,7 +438,17 @@ fn apply_update(ui: &MainWindow, u: ScanUpdate, acc: &Arc<Mutex<ScanAccumulator>
             cloud_mark
         )
     };
-    ui.set_scan_status(status.into());
+    ui.set_scan_status(with_slow_mark(status, u.slow).into());
+}
+
+/// Приписка о пропуске кадров (A32). Показывается при любом статусе: человек
+/// должен знать, почему камера «задумалась», а не гадать.
+pub(crate) fn with_slow_mark(status: String, slow: bool) -> String {
+    if slow {
+        format!("{status} · распознавание медленное: камера пропускает кадры 5 с")
+    } else {
+        status
+    }
 }
 
 pub fn photo_rows() -> (Vec<TextRow>, String, bool) {
@@ -462,4 +472,25 @@ pub fn photo_rows() -> (Vec<TextRow>, String, bool) {
         format!("Найдено фото: {} (сначала новые)", rows.len())
     };
     (rows, info, granted)
+}
+
+#[cfg(test)]
+mod slow_mark_tests {
+    use super::with_slow_mark;
+
+    #[test]
+    fn slow_mark_is_added_and_absent_when_fast() {
+        let fast = with_slow_mark("Накоплено (3 кадра, 120 мс)".to_string(), false);
+        assert!(!fast.contains("пропускает"), "быстрый кадр без приписки");
+        let slow = with_slow_mark("Накоплено (3 кадра, 7400 мс)".to_string(), true);
+        assert!(slow.starts_with("Накоплено"), "статус сохраняется");
+        assert!(slow.contains("камера пропускает кадры 5 с"), "нет предупреждения: {slow}");
+    }
+
+    #[test]
+    fn slow_mark_also_shown_on_empty_result() {
+        let s = with_slow_mark("Наведите камеру на этикетку...".to_string(), true);
+        assert!(s.contains("Наведите камеру"), "подсказка не потеряна");
+        assert!(s.contains("пропускает"), "предупреждение потеряно");
+    }
 }

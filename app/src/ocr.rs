@@ -37,6 +37,8 @@ pub struct ScanUpdate {
     pub elapsed_ms: u128,
     /// Результат перечитан облаком (PLAN §4.2): локально разобрано было мало полей.
     pub cloud: bool,
+    /// Кадр обрабатывался дольше 6 с: камера пропускает кадры (A32).
+    pub slow: bool,
 }
 
 pub enum OcrJob {
@@ -552,6 +554,14 @@ fn rotate_step(img: &DynamicImage, deg: u32) -> DynamicImage {
     }
 }
 
+/// Поворот без копии при 0°: на кадре это экономит ~2 МБ аллокаций (A27).
+fn rotate_step_cow(img: &DynamicImage, deg: u32) -> std::borrow::Cow<'_, DynamicImage> {
+    match deg % 360 {
+        0 => std::borrow::Cow::Borrowed(img),
+        d => std::borrow::Cow::Owned(rotate_step(img, d)),
+    }
+}
+
 fn lines_of(res: &[OcrResult]) -> Vec<LabelLine> {
     results_to_lines(res)
 }
@@ -883,13 +893,8 @@ pub(crate) fn read_label_inner(
     // Рамки запоминаем по оси: для 180° они зеркалятся, детектор второй раз не нужен.
     let mut detected: Vec<(u32, Vec<Polygon<f64>>)> = Vec::new();
     for r in ordered_rotations(cached, horizontal) {
-        let turned;
-        let cand: &DynamicImage = if r == 0 {
-            &base
-        } else {
-            turned = rotate_step(&base, r);
-            &turned
-        };
+        let cand_cow = rotate_step_cow(&base, r);
+        let cand: &DynamicImage = cand_cow.as_ref();
         let reused = reused_polys(&detected, r, f64::from(cand.width()), f64::from(cand.height()));
         let outcome = match reused {
             Some(polys) => read_polys(engine, cand, polys),
@@ -987,6 +992,7 @@ fn process_camera(engine: &OcrOrt, rgb: Vec<u8>, width: u32, height: u32) -> Sca
         error: result.err(),
         elapsed_ms: start.elapsed().as_millis(),
         cloud: crate::cloud_ocr::last_was_cloud(),
+        slow: false,
     }
 }
 
@@ -1053,6 +1059,7 @@ fn process_photo(engine: &OcrOrt, path: &PathBuf) -> ScanUpdate {
     })();
     ScanUpdate {
         cloud: crate::cloud_ocr::last_was_cloud(),
+        slow: false,
         source: ScanSource::Photo,
         fields: result.as_ref().cloned().unwrap_or_default(),
         preview,
@@ -1185,10 +1192,11 @@ where
                         error: slot.engine_err.clone(),
                         elapsed_ms: 0,
                         cloud: false,
+                        slow: false,
                     });
                     continue;
                 };
-                let update = match job {
+                let mut update = match job {
                     OcrJob::WarmUp => continue,
                     // До этой ветки Release не доходит: он обрабатывается сразу после
                     // получения задания, без сборки движка (QA N-1).
@@ -1213,6 +1221,7 @@ where
                 };
                 if update.elapsed_ms > 6_000 {
                     slow_until = Some(Instant::now() + std::time::Duration::from_secs(5));
+                    update.slow = true;
                 }
                 on_update(update);
             }
@@ -1236,7 +1245,18 @@ mod tests {
             error: None,
             elapsed_ms,
             cloud: false,
+            slow: false,
         }
+    }
+
+    #[test]
+    fn zero_degrees_does_not_copy_frame() {
+        let img = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(40, 20, image::Rgb([9, 8, 7])));
+        let cow = rotate_step_cow(&img, 0);
+        assert!(matches!(cow, std::borrow::Cow::Borrowed(_)), "0° обязан обойтись без копии");
+        let cow = rotate_step_cow(&img, 90);
+        assert!(matches!(cow, std::borrow::Cow::Owned(_)), "90° требует поворота");
+        assert_eq!((cow.width(), cow.height()), (20, 40), "размеры после поворота");
     }
 
     #[test]

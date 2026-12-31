@@ -3010,7 +3010,7 @@ dependencies = [
 
 [[package]]
 name = "neurocore"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "rusqlite",
  "serde",
@@ -3019,7 +3019,7 @@ dependencies = [
 
 [[package]]
 name = "neurogruzchik"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "camera-rs",
  "geo-types",

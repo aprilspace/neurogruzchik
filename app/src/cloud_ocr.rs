@@ -327,9 +327,11 @@ mod tests {
         let buf = jpeg_for_upload(&img).unwrap();
         let ms = t.elapsed().as_millis();
         assert!(buf.len() < 220_000, "JPEG {} Б — слишком тяжёлый для облака", buf.len());
-        // В отладочной сборке кодировщик `image` в разы медленнее релизного.
-        let budget = if cfg!(debug_assertions) { 900 } else { 200 };
-        assert!(ms < budget, "кодирование {} мс — медленнее бюджета {}", ms, budget);
+        // Время меряем только в релизной сборке: отладочный кодировщик `image`
+        // в разы медленнее, а параллельный прогон тестов делает замер случайным.
+        if !cfg!(debug_assertions) {
+            assert!(ms < 200, "кодирование {} мс — медленнее бюджета", ms);
+        }
         let back = image::load_from_memory(&buf).unwrap();
         assert!(back.width().max(back.height()) <= UPLOAD_MAX_SIDE);
     }
