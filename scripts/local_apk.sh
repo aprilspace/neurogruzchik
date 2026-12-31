@@ -15,7 +15,10 @@ if [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] ||
   exit 1
 fi
 
-KS_DIR="${ANDROID_LOCAL_ROOT:-$HOME/build/android}"
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/persist_env.sh"
+KS_DIR="${ANDROID_LOCAL_ROOT:-$PERSIST_ROOT/android}"
+DIST="${DIST_DIR:-$PERSIST_ROOT/dist}"
+TARGET="${CARGO_TARGET_DIR:-$PERSIST_ROOT/target}"
 mkdir -p "$KS_DIR"
 if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
   KS="$KS_DIR/release-permanent.keystore"
@@ -45,19 +48,19 @@ bash scripts/fetch_ort_android.sh || exit 1
 cd app || exit 1
 cargo apk2 build --target aarch64-linux-android --lib --release || exit 1
 
-mkdir -p "$HOME/build/dist"
-APK="$HOME/build/neurogruzchik/release/apk/neurogruzchik.apk"
-[ -f "$APK" ] || APK="$(find "$HOME/build/neurogruzchik" -name '*.apk' ! -name '*unaligned*' | head -n 1)"
+mkdir -p "$DIST"
+APK="$TARGET/release/apk/neurogruzchik.apk"
+[ -f "$APK" ] || APK="$(find "$TARGET" -name '*.apk' ! -name '*unaligned*' | head -n 1)"
 [ -f "$APK" ] || { echo "APK не найден"; exit 1; }
-cp "$APK" "$HOME/build/dist/neurogruzchik-arm64-v8a.apk"
+cp "$APK" "$DIST/neurogruzchik-arm64-v8a.apk"
 APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
-CERTS="$("$APKSIGNER" verify --print-certs "$HOME/build/dist/neurogruzchik-arm64-v8a.apk")" || {
+CERTS="$("$APKSIGNER" verify --print-certs "$DIST/neurogruzchik-arm64-v8a.apk")" || {
   echo "ОШИБКА: APK не проверяется apksigner" >&2; exit 1; }
 printf '%s\n' "$CERTS" | head -5
 if ! printf '%s' "$CERTS" | grep -q 'CN=NeuroGruzchik Release'; then
-  rm -f "$HOME/build/dist/neurogruzchik-arm64-v8a.apk"
+  rm -f "$DIST/neurogruzchik-arm64-v8a.apk"
   echo "ОШИБКА: подпись не CN=NeuroGruzchik Release, APK удалён" >&2
   exit 1
 fi
-(cd "$HOME/build/dist" && sha256sum neurogruzchik-arm64-v8a.apk | tee SHA256SUMS.txt)
-echo "APK: $HOME/build/dist/neurogruzchik-arm64-v8a.apk"
+(cd "$DIST" && sha256sum neurogruzchik-arm64-v8a.apk | tee SHA256SUMS.txt)
+echo "APK: $DIST/neurogruzchik-arm64-v8a.apk"

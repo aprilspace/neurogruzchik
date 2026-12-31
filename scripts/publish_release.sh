@@ -15,7 +15,8 @@ cd "$(dirname "$0")/.." || exit 1
 TAG="${1:-}"
 REPO="aprilspace/neurogruzchik"
 NOTES="${RELEASE_NOTES:-dist/RELEASE_NOTES.md}"
-APK="${APK:-$HOME/build/dist/neurogruzchik-arm64-v8a.apk}"
+. "$(dirname "$0")/persist_env.sh"
+APK="${APK:-$PERSIST_ROOT/dist/neurogruzchik-arm64-v8a.apk}"
 TITLE="${RELEASE_TITLE:-$TAG}"
 
 log() { echo "[$(date +%H:%M:%S)] $*"; }

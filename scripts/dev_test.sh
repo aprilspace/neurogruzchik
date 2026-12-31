@@ -3,7 +3,8 @@
 set -eu
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$REPO/scripts/dev_env.sh" >/dev/null
-LOG_DIR="$HOME/build/logs"; mkdir -p "$LOG_DIR"
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/persist_env.sh"
+LOG_DIR="$PERSIST_ROOT/logs"; mkdir -p "$LOG_DIR"
 
 run() { # $1 — каталог, $2 — имя лога
   echo "== $1"

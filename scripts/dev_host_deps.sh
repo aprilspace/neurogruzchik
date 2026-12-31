@@ -4,7 +4,8 @@
 # Делаем минимальный shim pkg-config и симлинк на системную библиотеку.
 set -u
 
-ROOT="${HOST_DEPS_DIR:-$HOME/build/host-deps}"
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/persist_env.sh"
+ROOT="${HOST_DEPS_DIR:-$PERSIST_ROOT/host-deps}"
 BIN="$ROOT/bin"; LIB="$ROOT/lib"; INC="$ROOT/include"
 mkdir -p "$BIN" "$LIB" "$INC"
 

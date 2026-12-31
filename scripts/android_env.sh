@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Локальная Android-среда без root: JDK 17, SDK/NDK, keystore для подписи.
-# Ставится в ~/build/android (том overlay, не в рабочую копию).
+# Ставится на постоянный том (/workspace/.build/android), не в $HOME: overlay
+# контейнера теряется при перезапуске, и SDK пришлось бы ставить заново.
 set -uo pipefail
 
-ROOT="${ANDROID_LOCAL_ROOT:-$HOME/build/android}"
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/persist_env.sh"
+ROOT="${ANDROID_LOCAL_ROOT:-$PERSIST_ROOT/android}"
 SDK="$ROOT/sdk"
 NDK_VERSION="${ANDROID_NDK_VERSION:-30.0.16248370}"
 

@@ -106,10 +106,11 @@ if [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] ||
   exit 11
 fi
 bash scripts/local_apk.sh || { log "локальная сборка APK не прошла"; exit 11; }
-APK="$HOME/build/dist/neurogruzchik-arm64-v8a.apk"
-SUMS="$HOME/build/dist/SHA256SUMS.txt"
+. "$(dirname "$0")/persist_env.sh"
+APK="${APK:-$PERSIST_ROOT/dist/neurogruzchik-arm64-v8a.apk}"
+SUMS="$PERSIST_ROOT/dist/SHA256SUMS.txt"
 [ -s "$APK" ] && [ -s "$SUMS" ] || { log "нет $APK или $SUMS после сборки"; exit 11; }
-( cd "$HOME/build/dist" && sha256sum -c SHA256SUMS.txt )   || { log "SHA256 собранного APK не сходится с SHA256SUMS.txt"; exit 11; }
+( cd "$(dirname "$APK")" && sha256sum -c SHA256SUMS.txt )   || { log "SHA256 собранного APK не сходится с SHA256SUMS.txt"; exit 11; }
 log "APK собран: $APK"
 
 # Тег ставим на HEAD main — коммит с отчётом QA: guard ищет отчёт в дереве тега,

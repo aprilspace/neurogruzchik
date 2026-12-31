@@ -15,7 +15,8 @@ CHECK_ONLY=0
 [ "${1:-}" = "--check" ] && CHECK_ONLY=1
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/build/neurogruzchik}"
+. "$(cd "$(dirname "$0")" && pwd)/persist_env.sh"
+TARGET_DIR="${CARGO_TARGET_DIR:-$PERSIST_ROOT/target}"
 
 avail_gb() { # $1 — путь
   df -Pk "$1" 2>/dev/null | awk 'NR==2 {printf "%d", $4/1024/1024}'
@@ -59,7 +60,7 @@ rm -rf "$TARGET_DIR"/*/incremental 2>/dev/null
 rm -rf "$TARGET_DIR"/debug/incremental 2>/dev/null
 
 # 3. Кэш скачанных .crate — восстановится при следующей сборке.
-rm -rf "${CARGO_HOME:-$HOME/rustenv/cargo}"/registry/cache/*/*.crate 2>/dev/null
+rm -rf "${CARGO_HOME:-$PERSIST_ROOT/cargo}"/registry/cache/*/*.crate 2>/dev/null
 
 # 4. Кэши системы сборки.
 rm -rf "$HOME/.cache"/cc 2>/dev/null

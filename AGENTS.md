@@ -455,6 +455,39 @@ APK собирается `cargo-apk2`.
   Заглушки и `~/bin` живут в домашней папке сандбокса и могут исчезнуть после
   перезапуска — тогда создать их заново.
 
+### Постоянный том: окружение переживает перезапуск (обязательно)
+
+Контейнер при перезапуске теряет overlay — весь `/`, включая `$HOME`. Постоянный том
+один: `/workspace`. Поэтому всё восстановимое живёт в `/workspace/.build`, а не в
+`$HOME/build`:
+
+- `/workspace/.build/android` — JDK 17, Android SDK 35, NDK (около 3 ГБ);
+- `/workspace/.build/target` — `CARGO_TARGET_DIR`, кэш сборки (около 4 ГБ);
+- `/workspace/.build/dist` — готовый APK и `SHA256SUMS.txt`;
+- `/workspace/.build/host-deps`, `/workspace/.build/logs` — заглушка `pkg-config`, логи.
+
+Rust и кэш реестра уже на постоянном томе: `/workspace/project/.toolchain`.
+
+Пути задаёт `scripts/persist_env.sh` (переопределение — `PERSIST_ROOT`); его
+подключают `dev_env.sh`, `android_env.sh`, `local_apk.sh`, `publish_release.sh`,
+`release_after_qa.sh`, `disk_guard.sh`, `dev_test.sh`, `dev_host_deps.sh`. Если
+`/workspace` недоступен, берётся `$HOME/build` — только как аварийный вариант.
+
+Проверка (обязательна после перезапуска контейнера и после правок скриптов):
+
+```
+python3 scripts/check_persist.py
+```
+
+Скрипт падает, если путь вернулся в `$HOME`, если `cargo` не находится при пустом
+`HOME`, если SDK/NDK/`aapt2` не на постоянном томе. Правка, вернувшая `$HOME/build`,
+считается дефектом.
+
+Порядок после перезапуска: `. scripts/dev_env.sh` → `python3 scripts/check_persist.py`
+→ работа. Ставить Rust и SDK заново не нужно; если `check_persist.py` говорит, что
+чего-то нет, восстановление — `bash scripts/dev_bootstrap.sh` и
+`bash scripts/android_env.sh`.
+
 ## Сборка и релиз
 
 1. **Всё, что можно, делается локально** (правило владельца, 27.12.2026): локальная
