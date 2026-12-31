@@ -411,6 +411,18 @@ enum RouteAfterEdit {
 /// источника нет — не трогать. Пара «маршрута не было, а пересборка удалась» сегодня
 /// не возникает (источник живёт вместе с маршрутом), но показать появившийся маршрут
 /// правильнее, чем оставить его в состоянии без экрана.
+/// Карту перерисовываем при любом решении, кроме `Drop`: убранный маршрут уже
+/// перерисовал `drop_open_route`.
+fn map_needs_redraw(verdict: RouteAfterEdit) -> bool {
+    verdict != RouteAfterEdit::Drop
+}
+
+/// Экран, на котором видна карта: без этого правка расстояний на экране 8
+/// пересобирала бы модель карты на каждое нажатие «+»/«−».
+fn map_on_screen(screen: i32) -> bool {
+    screen == 6 || screen == SCREEN_MAP_EDIT
+}
+
 fn route_after_edit(had_route: bool, rebuilt: bool) -> RouteAfterEdit {
     match (had_route, rebuilt) {
         (false, false) => RouteAfterEdit::Nothing,
@@ -708,18 +720,15 @@ impl Controller {
         let rebuilt = self.rebuild_route();
         self.refresh_distances();
         let verdict = route_after_edit(had_route, rebuilt);
+        // Карта перерисовывается здесь, а не по месту вызова: правок схемы восемь, и
+        // одна из них уже забыла про перерисовку — перетаскивание (QA 0.12.0, раунд 2).
+        if map_needs_redraw(verdict) && map_on_screen(self.ui.get_screen()) {
+            self.refresh_map();
+        }
         if verdict == RouteAfterEdit::Drop {
             self.drop_open_route("Маршрут не построен: схема изменилась");
-        } else {
-            // Карта перерисовывается здесь, а не по месту вызова: правок схемы восемь,
-            // и одна из них уже забыла про перерисовку (перетаскивание, QA 0.12.0
-            // раунд 2). Карта — постоянный вид схемы, её модель не должна зависеть от
-            // того, вспомнил ли вызывающий. Плата — вторая перерисовка в двух местах,
-            // где следом идёт `refresh_all`.
-            self.refresh_map();
-            if verdict == RouteAfterEdit::Keep && self.ui.get_screen() == 5 {
-                self.refresh_route();
-            }
+        } else if verdict == RouteAfterEdit::Keep && self.ui.get_screen() == 5 {
+            self.refresh_route();
         }
         verdict
     }
@@ -770,12 +779,11 @@ impl Controller {
     /// Карта сама переходит на этаж текущего шага анимации. Ручные кнопки этажа
     /// остаются: выбранный вручную этаж держится, пока анимация не уйдёт на другой.
     /// `true` — этаж сменился и карта уже перерисована вместе с анимацией.
-    fn follow_anim_floor(&mut self, nodes: &[(String, f64, f64)]) -> bool {
-        let seg = anim_segment(nodes, &self.state.board.territory, self.state.anim_t);
+    fn follow_anim_floor(&mut self, seg: Option<&AnimSeg>) -> bool {
         let Some(seg) = seg else {
             return false;
         };
-        let want = anim_floor(&seg);
+        let want = anim_floor(seg);
         if let Some(floor) = follow_floor(want, self.state.anim_floor_auto) {
             self.state.anim_floor_auto = floor;
             if self.state.map_floor != floor {
@@ -787,11 +795,11 @@ impl Controller {
         false
     }
 
-    /// Позиция «человечка» на маршруте по прогрессу анимации.
-    fn refresh_anim(&self, nodes: &[(String, f64, f64)]) {
+    /// Позиция «человечка» на маршруте по готовому отрезку анимации.
+    fn refresh_anim(&self, nodes: &[(String, f64, f64)], seg: Option<&AnimSeg>) {
         let ui = &self.ui;
         let t = &self.state.board.territory;
-        let Some(seg) = anim_segment(nodes, t, self.state.anim_t) else {
+        let Some(seg) = seg else {
             ui.set_anim_label("".into());
             ui.set_anim_seg_cmds("".into());
             ui.set_anim_marker_on(false);
@@ -1766,7 +1774,8 @@ impl Controller {
             .unwrap_or_default();
         ui.set_map_stops(ModelRc::new(VecModel::from(stops_on_floor)));
         ui.set_map_floor_text(format!("{floor} этаж").into());
-        self.refresh_anim(&nodes);
+        let seg = anim_segment(&nodes, t, self.state.anim_t);
+        self.refresh_anim(&nodes, seg.as_ref());
         ui.set_map_note(
             format!(
                 "Показан {} этаж. {} {}",
@@ -3512,9 +3521,10 @@ impl Controller {
                 }
                 // Около 10 секунд на полный круг при логических координатах схемы.
                 s.state.anim_t = (s.state.anim_t + 2.0 / total).rem_euclid(1.0);
+                let seg = anim_segment(&nodes, &s.state.board.territory, s.state.anim_t);
                 // Смена этажа уже перерисовала карту вместе с анимацией.
-                if !s.follow_anim_floor(&nodes) {
-                    s.refresh_anim(&nodes);
+                if !s.follow_anim_floor(seg.as_ref()) {
+                    s.refresh_anim(&nodes, seg.as_ref());
                 }
             });
         }
@@ -3526,8 +3536,9 @@ impl Controller {
                 s.ui.set_anim_on(on);
                 if on {
                     let nodes = s.route_nodes();
-                    if !s.follow_anim_floor(&nodes) {
-                        s.refresh_anim(&nodes);
+                    let seg = anim_segment(&nodes, &s.state.board.territory, s.state.anim_t);
+                    if !s.follow_anim_floor(seg.as_ref()) {
+                        s.refresh_anim(&nodes, seg.as_ref());
                     }
                 }
             });
@@ -4492,6 +4503,12 @@ mod tests {
         panic!("блок не закрыт: {header}")
     }
 
+    /// Текст без учёта пробелов и переносов: проверки проводки не должны зависеть от
+    /// того, как расставил отступы rustfmt или где прошла строка (QA 0.12.0, раунд 3, n3).
+    fn squash(text: &str) -> String {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
     /// QA 0.11.1, Major M1: очистка ленты должна работать на всех путях, а не только
     /// в ветке `None` функции, которую зовут под условием `route.is_some()`.
     /// Функциональный тест выше проверяет чистую функцию, этот — проводку.
@@ -4573,17 +4590,33 @@ mod tests {
         );
         // Правка схемы перерисовывает карту при любом решении по маршруту: иначе
         // перетаскивание контейнера без маршрута оставляет его на старом месте
-        // (QA 0.12.0 раунд 2, M1).
+        // (QA 0.12.0 раунд 2, M1). Проверяется место вызова: перерисовка стоит до
+        // ветки `Keep`, а не внутри неё (QA 0.12.0 раунд 3, M1).
+        let body = squash(fn_body(
+            &src,
+            "fn after_territory_change(&mut self) -> RouteAfterEdit {",
+        ));
+        let redraw = squash(&join(&[
+            "if map_needs_redraw(verdict) && map_on_screen(self.ui.get_screen()) { self.",
+            "refresh_map(); }",
+        ]));
         assert!(
-            fn_body(&src, "fn after_territory_change(&mut self) -> RouteAfterEdit {")
-                .contains(&join(&["self.", "refresh_map();"])),
-            "правка схемы перерисовывает карту при любом решении по маршруту"
+            body.contains(&redraw),
+            "правка схемы перерисовывает карту при любом решении по маршруту, кроме Drop"
         );
         // Один проход узлов на перерисовку карты (QA 0.12.0 раунд 2, m1).
+        let map_body = squash(fn_body(&src, "fn refresh_map(&self) {"));
         assert_eq!(
-            fn_body(&src, "fn refresh_map(&self) {")
-                .matches(&join(&["self.route_", "nodes()"]))
-                .count(),
+            map_body.matches(&join(&["refresh_", "anim(&"])).count(),
+            1,
+            "перерисовка карты перерисовывает анимацию один раз"
+        );
+        assert!(
+            !map_body.contains(&join(&["refresh_anim(&self.route_", "nodes()"])),
+            "перерисовка карты не собирает узлы повторно для анимации"
+        );
+        assert_eq!(
+            map_body.matches(&join(&["route_", "nodes()"])).count(),
             1,
             "перерисовка карты собирает узлы маршрута один раз"
         );
@@ -4665,25 +4698,45 @@ mod tests {
     #[test]
     fn map_floor_follows_animation_on_both_entries() {
         let src = include_str!("lib.rs");
-        let call = format!("{}{}", "s.follow_", "anim_floor(&nodes)");
+        let join = |parts: &[&str]| parts.concat();
+        let call = format!("{}{}", "s.follow_", "anim_floor(seg.as_ref())");
         for owner in ["ui.on_anim_tick(move || {", "ui.on_anim_toggle(move || {"] {
+            let body = squash(fn_body(&src, owner));
             assert!(
-                fn_body(&src, owner).contains(&call),
+                body.contains(&call),
                 "этаж должен следовать за анимацией: {owner}"
             );
+            // Смена этажа уже перерисовала карту: второй перерисовки быть не должно.
+            let once = squash(&join(&[
+                &format!("if !{call} {{ s.refresh_"),
+                "anim(&",
+            ]));
+            assert!(
+                body.contains(&once),
+                "анимация перерисовывается один раз за тик: {owner}"
+            );
         }
-        // Узлы маршрута собираются один раз на тик и передаются готовыми.
-        let nodes = format!("{}{}", "s.route_", "nodes()");
-        assert_eq!(
-            fn_body(&src, "ui.on_anim_tick(move || {").matches(&nodes).count(),
-            1,
-            "тик анимации собирает узлы один раз и передаёт их готовыми"
-        );
-        let redraw = format!("{}\n{}{}", "self.state.map_floor = floor;", "                self.", "refresh_map();");
+        let seg_body = squash(fn_body(&src, "fn follow_anim_floor(&mut self, seg: Option<&AnimSeg>) -> bool {"));
         assert!(
-            src.contains(&redraw),
+            seg_body.contains(&squash(&join(&["self.state.map_floor = floor; self.refresh_map(); return true;"]))),
             "после смены этажа карту нужно перерисовать"
         );
+    }
+
+    /// QA 0.12.0 раунд 3, M1: решение о перерисовке карты — чистая функция, поэтому
+    /// проверяется на всех значениях, а не по наличию вызова в теле обработчика.
+    #[test]
+    fn map_redraw_decision_covers_all_verdicts() {
+        assert!(map_needs_redraw(RouteAfterEdit::Nothing), "правка без маршрута");
+        assert!(map_needs_redraw(RouteAfterEdit::Keep), "маршрут остался прежним");
+        assert!(
+            !map_needs_redraw(RouteAfterEdit::Drop),
+            "убранный маршрут уже перерисовал drop_open_route"
+        );
+        assert!(map_on_screen(6), "карта видна на экране карты");
+        assert!(map_on_screen(SCREEN_MAP_EDIT), "и в редакторе схемы");
+        assert!(!map_on_screen(8), "на экране расстояний карты нет");
+        assert!(!map_on_screen(5), "на экране маршрута карты нет");
     }
 
     /// QA 0.12.0, m1: маркер «человечка» виден только на своём этаже. После ручного
@@ -4691,7 +4744,10 @@ mod tests {
     #[test]
     fn anim_marker_hidden_on_another_floor() {
         let src = include_str!("lib.rs");
-        let body = fn_body(&src, "fn refresh_anim(&self, nodes: &[(String, f64, f64)]) {");
+        let body = fn_body(
+            &src,
+            "fn refresh_anim(&self, nodes: &[(String, f64, f64)], seg: Option<&AnimSeg>) {",
+        );
         let set = format!("{}{}", "ui.set_anim_", "marker_on(seg.visible_on(floor));");
         assert!(body.contains(&set), "видимость маркера задаётся этажом отрезка");
         let clear = format!("{}{}", "ui.set_anim_", "marker_on(false);");
