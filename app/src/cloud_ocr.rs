@@ -376,6 +376,17 @@ pub fn config() -> CloudConfig {
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_string(),
+                        access_token: v
+                            .get("google")
+                            .and_then(|g| g.get("access_token"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        access_expires: v
+                            .get("google")
+                            .and_then(|g| g.get("access_expires"))
+                            .and_then(Value::as_i64)
+                            .unwrap_or(0),
                         refresh_token: v
                             .get("google")
                             .and_then(|g| g.get("refresh_token"))
@@ -419,7 +430,7 @@ pub fn set_config(cfg: CloudConfig) {
     if let Some(p) = path {
         let q = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".to_string());
         let json = format!(
-            "{{\"enabled\":{},\"provider\":{},\"api_key\":{},\"google_asked\":{},\"google\":{{\"client_id\":{},\"client_secret\":{},\"android_client_id\":{},\"refresh_token\":{}}}}}",
+            "{{\"enabled\":{},\"provider\":{},\"api_key\":{},\"google_asked\":{},\"google\":{{\"client_id\":{},\"client_secret\":{},\"android_client_id\":{},\"refresh_token\":{},\"access_token\":{},\"access_expires\":{}}}}}",
             cfg.enabled,
             q(cfg.provider.as_str()),
             q(cfg.api_key.trim()),
@@ -427,7 +438,9 @@ pub fn set_config(cfg: CloudConfig) {
             q(cfg.google.client_id.trim()),
             q(cfg.google.client_secret.trim()),
             q(cfg.google.android_client_id.trim()),
-            q(cfg.google.refresh_token.trim())
+            q(cfg.google.refresh_token.trim()),
+            q(cfg.google.access_token.trim()),
+            cfg.google.access_expires
         );
         let _ = std::fs::write(p, json);
     }
@@ -653,6 +666,8 @@ mod tests {
                 client_secret: "sec".into(),
                 android_client_id: "android-id".into(),
                 refresh_token: "ref".into(),
+                access_token: String::new(),
+                access_expires: 0,
             },
             google_asked: true,
         };

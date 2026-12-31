@@ -25,6 +25,22 @@ const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 const TIMEOUT: Duration = Duration::from_secs(30);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(180);
 
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Результат входа: постоянный refresh-токен либо часовой токен доступа,
+/// полученный у аккаунта телефона.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LoginOk {
+    pub access: String,
+    pub refresh: String,
+    pub expires: i64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct GoogleConfig {
     pub client_id: String,
@@ -33,6 +49,10 @@ pub struct GoogleConfig {
     /// Регистрируется в Google Cloud с пакетом и SHA-1 подписи (AGENTS.md §0 п.10).
     pub android_client_id: String,
     pub refresh_token: String,
+    /// Токен доступа, полученный у аккаунта телефона (без refresh-токена).
+    pub access_token: String,
+    /// Срок токена доступа, секунды Unix.
+    pub access_expires: i64,
 }
 
 impl Default for GoogleConfig {
@@ -46,6 +66,8 @@ impl Default for GoogleConfig {
                 .unwrap_or("")
                 .to_string(),
             refresh_token: String::new(),
+            access_token: String::new(),
+            access_expires: 0,
         }
     }
 }
@@ -57,7 +79,13 @@ impl GoogleConfig {
     }
 
     pub fn is_authorized(&self) -> bool {
-        self.has_client() && !self.refresh_token.trim().is_empty()
+        self.has_client()
+            && (!self.refresh_token.trim().is_empty() || self.access_valid(now_secs()))
+    }
+
+    /// Токен доступа ещё жив (запас минута, чтобы не ловить отказ на границе).
+    fn access_valid(&self, now: i64) -> bool {
+        !self.access_token.trim().is_empty() && self.access_expires > now + 60
     }
 }
 
@@ -230,8 +258,14 @@ pub fn exchange_code(
     Ok((access.to_string(), refresh.to_string()))
 }
 
-/// Свежий access_token по сохранённому refresh_token.
+/// Действующий access_token: сохранённый у аккаунта телефона или новый по refresh.
 pub fn access_token(cfg: &GoogleConfig) -> Result<String, String> {
+    if cfg.access_valid(now_secs()) {
+        return Ok(cfg.access_token.trim().to_string());
+    }
+    if cfg.refresh_token.trim().is_empty() {
+        return Err("вход в Google истёк, войдите снова".to_string());
+    }
     let v = post_form(
         TOKEN_URL,
         &[
@@ -330,7 +364,8 @@ pub fn recognize(cfg: &GoogleConfig, jpeg: &[u8]) -> Result<Vec<String>, String>
 }
 
 /// Результат фонового входа: забирает тот, кто обновляет интерфейс (таймер).
-static LOGIN_RESULT: std::sync::Mutex<Option<Result<String, String>>> = std::sync::Mutex::new(None);
+static LOGIN_RESULT: std::sync::Mutex<Option<Result<LoginOk, String>>> =
+    std::sync::Mutex::new(None);
 static LOGIN_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Начать вход в фоне: браузер откроется, интерфейс не замирает.
@@ -354,16 +389,35 @@ pub fn login_busy() -> bool {
     LOGIN_BUSY.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-pub fn take_login_result() -> Option<Result<String, String>> {
+pub fn take_login_result() -> Option<Result<LoginOk, String>> {
     LOGIN_RESULT.lock().ok().and_then(|mut s| s.take())
 }
 
 /// Один вход: браузер + локальный приём redirect. Возвращает refresh_token.
-pub fn login(cfg: &GoogleConfig) -> Result<String, String> {
+pub fn login(cfg: &GoogleConfig) -> Result<LoginOk, String> {
     if !cfg.has_client() {
-        return Err("не заданы client ID и client secret Google".to_string());
+        return Err("вход в Google не настроен в этой сборке".to_string());
     }
-    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("нет локального порта: {e}"))?;
+    // Уже вошли: повторный вход не нужен.
+    if cfg.is_authorized() {
+        return Ok(LoginOk {
+            access: cfg.access_token.trim().to_string(),
+            refresh: cfg.refresh_token.trim().to_string(),
+            expires: cfg.access_expires,
+        });
+    }
+    // Аккаунт телефона: без браузера и без ввода пароля.
+    if !cfg.android_client_id.trim().is_empty() {
+        if let Ok(token) = crate::android_glue::google_silent_token(SCOPE) {
+            return Ok(LoginOk {
+                access: token,
+                refresh: String::new(),
+                expires: now_secs() + 3300,
+            });
+        }
+    }
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .map_err(|e| format!("нет локального порта для возврата из браузера: {e}"))?;
     let port = listener
         .local_addr()
         .map_err(|e| format!("адрес не получен: {e}"))?
@@ -408,11 +462,15 @@ pub fn login(cfg: &GoogleConfig) -> Result<String, String> {
                 if got_state != state {
                     return Err("ответ Google не совпал по state".to_string());
                 }
-                let (_access, refresh) = exchange_code(cfg, &code, &verifier, &redirect)?;
-                if refresh.is_empty() {
-                    return Err("Google не выдал токен обновления".to_string());
+                let (access, refresh) = exchange_code(cfg, &code, &verifier, &redirect)?;
+                if refresh.is_empty() && access.is_empty() {
+                    return Err("Google не выдал токен".to_string());
                 }
-                return Ok(refresh);
+                return Ok(LoginOk {
+                    access,
+                    refresh,
+                    expires: now_secs() + 3300,
+                });
             }
             Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(120));
@@ -434,6 +492,36 @@ mod tests {
             code_challenge(verifier),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
+    }
+
+    #[test]
+    fn access_token_from_phone_counts_as_authorized() {
+        let now = now_secs();
+        let mut cfg = GoogleConfig {
+            client_id: "id".into(),
+            client_secret: "sec".into(),
+            ..GoogleConfig::default()
+        };
+        assert!(!cfg.is_authorized(), "без токенов вход не выполнен");
+        cfg.access_token = "ya29.token".into();
+        cfg.access_expires = now + 3600;
+        assert!(cfg.is_authorized(), "часовой токен телефона должен считаться входом");
+        cfg.access_expires = now - 1;
+        assert!(!cfg.is_authorized(), "истёкший токен входом не считается");
+    }
+
+    /// Без разрешения INTERNET нельзя открыть локальный порт: вход падал
+    /// с «нет локального порта» прямо на телефоне.
+    #[test]
+    fn manifest_allows_network_and_accounts() {
+        let toml = include_str!("../Cargo.toml");
+        for perm in [
+            "android.permission.INTERNET",
+            "android.permission.GET_ACCOUNTS",
+        ] {
+            let exact = format!("name = \"{perm}\"");
+            assert!(toml.contains(&exact), "в манифесте нет {perm}");
+        }
     }
 
     #[test]

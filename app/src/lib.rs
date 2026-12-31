@@ -3493,9 +3493,15 @@ impl Controller {
                 }
                 if let Some(result) = google_ocr::take_login_result() {
                     match result {
-                        Ok(refresh) => {
+                        Ok(ok) => {
                             let mut cfg = cloud_ocr::config();
-                            cfg.google.refresh_token = refresh;
+                            if !ok.refresh.is_empty() {
+                                cfg.google.refresh_token = ok.refresh;
+                            }
+                            if !ok.access.is_empty() {
+                                cfg.google.access_token = ok.access;
+                                cfg.google.access_expires = ok.expires;
+                            }
                             cfg.provider = cloud_ocr::CloudProvider::Google;
                             cfg.google_asked = true;
                             cloud_ocr::set_config(cfg);
