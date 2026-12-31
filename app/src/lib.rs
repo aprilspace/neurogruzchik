@@ -377,6 +377,11 @@ fn anim_segment(
 }
 
 /// Лента шагов маршрута для экрана: пустая модель, когда маршрута нет.
+/// Экран без маршрута: пустая лента шагов, подпись «Маршрут», без номера задания.
+fn cleared_route_view(t: &Territory) -> (Vec<RouteStepRow>, &'static str, &'static str) {
+    (route_step_rows(t, None), "Маршрут", "")
+}
+
 fn route_step_rows(t: &Territory, r: Option<&Route>) -> Vec<RouteStepRow> {
     let Some(r) = r else {
         return Vec::new();
@@ -1920,20 +1925,22 @@ impl Controller {
         ui.set_task_pick_rows(ModelRc::new(VecModel::from(rows)));
     }
 
+    /// Маршрут пропал (выдали последний ролик, импорт, демо, неудача пересборки) —
+    /// лента шагов и кнопка «Маршрут на карте» прошлого маршрута не должны оставаться.
+    fn clear_route_ui(&self) {
+        let (steps, title, task_id) = cleared_route_view(&self.state.board.territory);
+        self.ui.set_route_steps(ModelRc::new(VecModel::from(steps)));
+        self.ui.set_route_title(title.into());
+        self.ui.set_route_task_id(task_id.into());
+    }
+
     fn refresh_route(&self) {
         let ui = &self.ui;
         let st = &self.state;
         let r = match &st.route {
             Some(r) => r,
             None => {
-                // Маршрут пропал (выдали последний ролик, импорт, демо) — лента шагов
-                // и кнопка «Маршрут на карте» прошлого маршрута не должны оставаться.
-                ui.set_route_steps(ModelRc::new(VecModel::from(route_step_rows(
-                    &st.board.territory,
-                    None,
-                ))));
-                ui.set_route_title("Маршрут".into());
-                ui.set_route_task_id("".into());
+                self.clear_route_ui();
                 return;
             }
         };
@@ -2152,7 +2159,7 @@ impl Controller {
             .set_unreachable(ModelRc::new(VecModel::from(Vec::<TextRow>::new())));
         self.ui
             .set_route_summary("Маршрут не построен: в нём не осталось роликов".into());
-        self.refresh_route();
+        self.clear_route_ui();
         self.refresh_map();
     }
 
@@ -4376,21 +4383,23 @@ mod tests {
             src.contains(&join(&["self.refresh_route();", "\n        self.refresh_confirm_labels();"])),
             "refresh_all_inner должен звать refresh_route безусловно"
         );
-        assert!(
-            src.contains(&join(&["не осталось роликов\".into());", "\n        self.refresh_route();"])),
-            "refresh_open_route должен очищать ленту после неудачи пересборки"
+        let clear = join(&["self.clear_", "route_ui();"]);
+        assert_eq!(
+            src.matches(&clear).count(),
+            2,
+            "очистка экрана маршрута должна идти из refresh_route и refresh_open_route"
         );
-        assert!(
-            src.contains(&join(&["ui.set_route_task_id(\"", "\".into());"])),
-            "ветка без маршрута должна сбрасывать номер задания"
-        );
-        assert!(
-            src.contains(&join(&[
-                "route_step_rows(",
-                "\n                    &st.board.territory,\n                    None,",
-            ])),
-            "ветка без маршрута должна очищать ленту шагов"
-        );
+    }
+
+    /// QA 0.11.1 раунд 3, Nit 1: содержимое очистки проверяется функционально,
+    /// а не по тексту исходника.
+    #[test]
+    fn cleared_route_view_has_no_steps_and_no_task() {
+        let t = neurocore::territory::seed_territory();
+        let (steps, title, task_id) = cleared_route_view(&t);
+        assert!(steps.is_empty(), "лента шагов прошлого маршрута осталась");
+        assert_eq!(title, "Маршрут");
+        assert_eq!(task_id, "", "номер задания прошлого маршрута остался");
     }
 
     /// QA 0.11.0, Nit n3: подсветка отрезка и подпись лестницы считаются чистой функцией.
