@@ -3784,8 +3784,8 @@ impl Controller {
         {
             let cc = c.clone();
             ui.on_login_poll(move || {
-                let result = google_ocr::take_login_result();
-                if let Some(result) = result {
+                let cfg = cloud_ocr::config();
+                if let Some(result) = google_ocr::poll_login(&cfg.google) {
                     cc.borrow_mut().apply_login_result(result);
                 }
             });
@@ -3970,7 +3970,17 @@ pub extern "C" fn android_main(app: slint::android::AndroidApp) {
         let _ = std::fs::create_dir_all(parent);
     }
     let app_for_camera = app.clone();
-    slint::android::init(app).unwrap();
+    // Передний план нужен входу в Google: в фоне Android режет сеть, и обмен
+    // кода падал с «нет связи». Код ждёт возврата пользователя в приложение.
+    slint::android::init_with_event_listener(app, |event| {
+        use slint::android::android_activity::{MainEvent, PollEvent};
+        match event {
+            PollEvent::Main(MainEvent::Resume { .. }) => google_ocr::set_foreground(true),
+            PollEvent::Main(MainEvent::Pause) => google_ocr::set_foreground(false),
+            _ => {}
+        }
+    })
+    .unwrap();
     crate::android_glue::set_app(app_for_camera);
     run_app(db_path);
 }
@@ -4468,6 +4478,17 @@ mod tests {
             include_str!("lib.rs").contains(&screen),
             "после ошибки экран входа не открывается"
         );
+    }
+
+    #[test]
+    fn login_exchange_waits_for_foreground() {
+        let src = include_str!("lib.rs");
+        let resume = format!("google_ocr::set_foreground({})", "true");
+        let pause = format!("google_ocr::set_foreground({})", "false");
+        assert!(src.contains(&resume), "Resume не включает передний план");
+        assert!(src.contains(&pause), "Pause не выключает передний план");
+        let poll = format!("google_ocr::poll_login(&cfg.{})", "google");
+        assert!(src.contains(&poll), "таймер не запускает обмен кода");
     }
 
     #[test]

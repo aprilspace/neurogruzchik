@@ -207,18 +207,29 @@ pub fn parse_redirect(query: &str) -> Result<(String, String), String> {
     }
 }
 
+/// Что показать браузеру после возврата из Google.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Landing {
+    /// Код принят, вход завершается в приложении.
+    Return,
+    /// Google отказал или ответ не сошёлся: код не принят.
+    Cancelled,
+}
+
 /// Страница для браузера после возврата из Google. Она открывается по
 /// `127.0.0.1`, а без `<meta name="viewport">` телефон рисует её в масштабе
 /// 980 px: текст 16 px превращается в 4–5 px и не читается. Размеры заданы
 /// явно, тема совпадает с приложением.
-pub fn landing_page(ok: bool) -> String {
-    let (title, body) = if ok {
-        ("Вход выполнен", "Вернитесь в «Нейрогрузчик» — он уже готов к работе.")
-    } else {
-        (
-            "Вход не выполнен",
-            "Вернитесь в «Нейрогрузчик»: причина уже на экране.",
-        )
+pub fn landing_page(landing: Landing) -> String {
+    let (title, body) = match landing {
+        Landing::Return => (
+            "Код принят",
+            "Вернитесь в «Нейрогрузчик» — вход завершится там.",
+        ),
+        Landing::Cancelled => (
+            "Вход отменён",
+            "Вернитесь в «Нейрогрузчик» и попробуйте ещё раз.",
+        ),
     };
     format!(
         "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">\
@@ -502,6 +513,24 @@ pub fn recognize_with(cfg: &GoogleConfig, token: &str, jpeg: &[u8]) -> Result<Ve
 }
 
 /// Результат фонового входа: забирает тот, кто обновляет интерфейс (таймер).
+/// Код авторизации, принятый браузером и ждущий обмена на токен.
+struct PendingCode {
+    code: String,
+    verifier: String,
+    redirect: String,
+    at: Instant,
+}
+
+static PENDING: std::sync::Mutex<Option<PendingCode>> = std::sync::Mutex::new(None);
+/// Обмен кода идёт прямо сейчас: второй запуск не нужен.
+static EXCHANGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Приложение на переднем плане. В фоне Android режет сеть, и обмен кода
+/// падал с «нет связи»; поэтому обмен ждёт возврата пользователя.
+static FOREGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// Код Google живёт 10 минут; в очереди держим меньше, чтобы не менять
+/// «просрочен» на невнятное `invalid_grant`.
+const PENDING_TTL: Duration = Duration::from_secs(540);
+
 static LOGIN_RESULT: std::sync::Mutex<Option<Result<LoginOk, String>>> =
     std::sync::Mutex::new(None);
 static LOGIN_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -515,19 +544,87 @@ pub fn start_login(cfg: GoogleConfig) {
         *slot = None;
     }
     std::thread::spawn(move || {
-        // Флаг снимается и при панике, иначе кнопка навсегда осталась бы «Вход…».
-        struct BusyGuard;
-        impl Drop for BusyGuard {
-            fn drop(&mut self) {
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| login_phase1(&cfg)));
+        match r {
+            Ok(Ok(Some(ok))) => {
+                store_result(Ok(ok));
+                LOGIN_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+            // Код принят: обмен пойдёт на переднем плане, занятость не снимаем.
+            Ok(Ok(None)) => {}
+            Ok(Err(e)) => {
+                store_result(Err(e));
+                LOGIN_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+            Err(_) => {
+                store_result(Err("вход в Google прерван".to_string()));
                 LOGIN_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
             }
         }
-        let _busy = BusyGuard;
-        let r = login(&cfg);
-        if let Ok(mut slot) = LOGIN_RESULT.lock() {
-            *slot = Some(r);
-        }
     });
+}
+
+fn store_result(r: Result<LoginOk, String>) {
+    if let Ok(mut slot) = LOGIN_RESULT.lock() {
+        *slot = Some(r);
+    }
+}
+
+/// Код в очереди дольше срока Google не обмениваем: получили бы `invalid_grant`.
+fn expired(age: Duration) -> bool {
+    age > PENDING_TTL
+}
+
+/// Обмен принятого кода на токен. Вызывается из таймера интерфейса: пока
+/// приложение в фоне, код лежит в очереди и никуда не уходит.
+pub fn exchange_when_ready(cfg: &GoogleConfig) {
+    if !is_foreground() || EXCHANGING.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let pending = PENDING.lock().ok().and_then(|mut s| s.take());
+    let Some(p) = pending else { return };
+    if expired(p.at.elapsed()) {
+        store_result(Err("вход в Google просрочен: код живёт 10 минут".to_string()));
+        LOGIN_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+        return;
+    }
+    EXCHANGING.store(true, std::sync::atomic::Ordering::SeqCst);
+    // Обмен — часть входа: пока он идёт, второй вход не начинаем.
+    LOGIN_BUSY.store(true, std::sync::atomic::Ordering::SeqCst);
+    let cfg = cfg.clone();
+    std::thread::spawn(move || {
+        let res = exchange_code(&cfg, &p.code, &p.verifier, &p.redirect).and_then(
+            |(access, refresh)| {
+                if access.is_empty() && refresh.is_empty() {
+                    Err("Google не выдал токен".to_string())
+                } else {
+                    Ok(LoginOk {
+                        access,
+                        refresh,
+                        expires: now_secs() + 3300,
+                    })
+                }
+            },
+        );
+        store_result(res);
+        EXCHANGING.store(false, std::sync::atomic::Ordering::SeqCst);
+        LOGIN_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+    });
+}
+
+/// Итог входа для таймера интерфейса: сначала пробуем обменять принятый код.
+pub fn poll_login(cfg: &GoogleConfig) -> Option<Result<LoginOk, String>> {
+    exchange_when_ready(cfg);
+    take_login_result()
+}
+
+/// Передний план: Android сообщает о `Resume`/`Pause` через слушатель событий.
+pub fn set_foreground(on: bool) {
+    FOREGROUND.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn is_foreground() -> bool {
+    FOREGROUND.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 pub fn login_busy() -> bool {
@@ -540,26 +637,63 @@ pub fn take_login_result() -> Option<Result<LoginOk, String>> {
 
 /// Один вход: аккаунт телефона либо браузер с локальным приёмом redirect.
 /// Возвращает токены (`LoginOk`), а не только refresh-токен.
-pub fn login(cfg: &GoogleConfig) -> Result<LoginOk, String> {
+/// Разбор ответа браузера: проверка `state` и постановка кода в очередь.
+/// Возвращает, что показать браузеру, и итог приёма кода.
+pub fn accept_redirect(
+    query: &str,
+    state: &str,
+    verifier: &str,
+    redirect: &str,
+) -> (Landing, Result<(), String>) {
+    match parse_redirect(query) {
+        Err(e) => (Landing::Cancelled, Err(e)),
+        Ok((_, got)) if got != state => (
+            Landing::Cancelled,
+            Err("ответ Google не совпал по state".to_string()),
+        ),
+        Ok((code, _)) => {
+            let stored = PENDING
+                .lock()
+                .map(|mut slot| {
+                    *slot = Some(PendingCode {
+                        code,
+                        verifier: verifier.to_string(),
+                        redirect: redirect.to_string(),
+                        at: Instant::now(),
+                    });
+                })
+                .is_ok();
+            if stored {
+                (Landing::Return, Ok(()))
+            } else {
+                (Landing::Cancelled, Err("очередь входа занята".to_string()))
+            }
+        }
+    }
+}
+
+/// Первая фаза входа: токен аккаунта телефона либо приём кода из браузера.
+/// `Ok(None)` — код принят и ждёт обмена на переднем плане (`poll_login`).
+fn login_phase1(cfg: &GoogleConfig) -> Result<Option<LoginOk>, String> {
     if !cfg.can_login() {
         return Err("вход в Google не настроен в этой сборке".to_string());
     }
     // Уже вошли: повторный вход не нужен.
     if cfg.is_authorized() {
-        return Ok(LoginOk {
+        return Ok(Some(LoginOk {
             access: cfg.access_token.trim().to_string(),
             refresh: cfg.refresh_token.trim().to_string(),
             expires: cfg.access_expires,
-        });
+        }));
     }
     // Аккаунт телефона: без браузера и без ввода пароля.
     if !cfg.android_client_id.trim().is_empty() {
         if let Ok(token) = crate::android_glue::google_silent_token(SCOPE) {
-            return Ok(LoginOk {
+            return Ok(Some(LoginOk {
                 access: token,
                 refresh: String::new(),
                 expires: now_secs() + 3300,
-            });
+            }));
         }
     }
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -601,30 +735,18 @@ pub fn login(cfg: &GoogleConfig) -> Result<LoginOk, String> {
                     );
                     continue;
                 }
-                let outcome = parse_redirect(&query).and_then(|(code, got_state)| {
-                    if got_state != state {
-                        return Err("ответ Google не совпал по state".to_string());
-                    }
-                    exchange_code(cfg, &code, &verifier, &redirect)
-                });
-                // Страница отвечает по факту обмена: «вход выполнен» не показываем,
-                // если токен не получен.
-                let page = landing_page(outcome.is_ok());
+                let (landing, accepted) = accept_redirect(&query, &state, &verifier, &redirect);
+                // Страница отдаётся сразу: браузер не ждёт обмена, а обмен идёт
+                // в приложении, когда пользователь вернулся.
+                let page = landing_page(landing);
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
                     page.len()
                 );
                 let _ = stream.write_all(resp.as_bytes());
                 let _ = stream.flush();
-                let (access, refresh) = outcome?;
-                if refresh.is_empty() && access.is_empty() {
-                    return Err("Google не выдал токен".to_string());
-                }
-                return Ok(LoginOk {
-                    access,
-                    refresh,
-                    expires: now_secs() + 3300,
-                });
+                accepted?;
+                return Ok(None);
             }
             Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(120));
@@ -745,7 +867,7 @@ mod tests {
 
     #[test]
     fn landing_page_is_readable_on_phone() {
-        let page = landing_page(true);
+        let page = landing_page(Landing::Return);
         assert!(page.contains("name=\"viewport\""), "без viewport телефон рисует 4-5 px");
         assert!(page.contains("width=device-width"), "масштаб не привязан к экрану");
         assert!(page.contains("charset=\"utf-8\""), "кириллица без кодировки");
@@ -754,20 +876,65 @@ mod tests {
         assert!(page.contains("Вернитесь в «Нейрогрузчик»"), "нет указания вернуться");
         assert!(page.len() < 2000, "страница {} байт — лишний вес для одного экрана", page.len());
         assert!(!page.contains("127.0.0.1"), "адрес в тексте страницы не нужен");
-        let failed = landing_page(false);
-        assert!(failed.contains("Вход не выполнен"), "отказ не отличается от успеха");
-        assert!(!failed.contains("Вход выполнен<"), "успех и отказ перепутаны");
+        let cancelled = landing_page(Landing::Cancelled);
+        assert!(cancelled.contains("Вход отменён"), "отказ не отличается от приёма кода");
+        assert!(!cancelled.contains("Код принят"), "приём и отказ перепутаны");
     }
 
     #[test]
-    fn landing_page_reflects_exchange_result() {
-        // Строка собирается в рантайме: иначе литерал нашёлся бы в тексте самого
-        // теста и мутация «всегда успех» прошла бы незамеченной.
-        let needle = format!("let page = landing_page({});", "outcome.is_ok()");
+    fn redirect_queues_code_and_waits_for_foreground() {
+        // Один тест на общее состояние очереди: параллельные тесты мешали бы друг другу.
+        let redirect = "http://127.0.0.1:1";
+        let (landing, r) = accept_redirect("error=access_denied&state=S", "S", "V", redirect);
+        assert_eq!(landing, Landing::Cancelled, "отказ Google — не «код принят»");
+        assert!(r.is_err());
+
+        let (landing, r) = accept_redirect("code=abc&state=WRONG", "S", "V", redirect);
+        assert_eq!(landing, Landing::Cancelled, "чужой state не принимаем");
+        assert!(r.is_err());
+
+        let (landing, r) = accept_redirect("code=abc&state=S", "S", "V", redirect);
+        assert_eq!(landing, Landing::Return, "код принят — зовём вернуться");
+        assert!(r.is_ok());
+
+        // В фоне код остаётся в очереди: сеть там режется.
+        set_foreground(false);
+        exchange_when_ready(&GoogleConfig::default());
+        assert!(is_pending(), "в фоне код не должен уходить в обмен");
+        set_foreground(true);
+        // На переднем плане обмен забирает код из очереди.
+        exchange_when_ready(&GoogleConfig::default());
+        assert!(!is_pending(), "код не забран из очереди");
+        // Обмен ушёл в сеть с пустым клиентом: дождёмся его итога, чтобы не
+        // оставить занятость входа висеть для других тестов.
+        for _ in 0..100 {
+            if !login_busy() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(!login_busy(), "занятость входа не снята после обмена");
+        let _ = take_login_result();
+    }
+
+    #[test]
+    fn accepted_code_keeps_login_busy_until_exchange() {
+        let keep = format!("Ok(Ok({})) => {{}}", "None");
         assert!(
-            include_str!("google_ocr.rs").contains(&needle),
-            "страница браузера не знает итог обмена: при отказе покажет «вход выполнен»"
+            include_str!("google_ocr.rs").contains(&keep),
+            "занятость входа снимается сразу после приёма кода, до обмена"
         );
+    }
+
+    #[test]
+    fn pending_code_expires_before_google_does() {
+        assert!(!expired(Duration::from_secs(60)), "свежий код обмениваем");
+        assert!(!expired(PENDING_TTL), "на границе ещё обмениваем");
+        assert!(expired(Duration::from_secs(600)), "просроченный не обмениваем");
+    }
+
+    fn is_pending() -> bool {
+        PENDING.lock().map(|s| s.is_some()).unwrap_or(false)
     }
 
     #[test]
