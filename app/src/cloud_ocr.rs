@@ -547,9 +547,18 @@ pub fn recognize_now(img: &image::DynamicImage) -> Result<LabelParse, String> {
     run_cloud(&cfg, img)
 }
 
-/// Нужно ли спросить про Google-аккаунт: выбран Google, входа нет, ещё не спрашивали.
+/// Нужно ли спросить про вход в Google. Спрашиваем при каждом запуске, пока
+/// выбран Google и входа нет: кладовщик должен видеть окно авторизации, а не
+/// молча работать через чужой сервис. Отказ переключает облако на OCR.space.
 pub fn should_ask_google(cfg: &CloudConfig) -> bool {
-    cfg.enabled && cfg.provider == CloudProvider::Google && !cfg.google.is_authorized() && !cfg.google_asked
+    cfg.enabled && cfg.provider == CloudProvider::Google && !cfg.google.is_authorized()
+}
+
+/// Отказ от входа: облако переходит на OCR.space, Google больше не навязывается
+/// до тех пор, пока способ не выберут снова в настройках.
+pub fn decline_google(cfg: &mut CloudConfig) {
+    cfg.google_asked = true;
+    cfg.provider = CloudProvider::OcrSpace;
 }
 
 /// Ручной скан забрал кадр: авто-фолбэк не тратит второй запрос в ту же секунду.
@@ -637,6 +646,39 @@ mod tests {
     }
 
     #[test]
+    fn google_question_repeats_on_every_start_until_login() {
+        let mut cfg = CloudConfig::default();
+        cfg.google.client_id = "id".into();
+        cfg.google.client_secret = "sec".into();
+        cfg.google_asked = true; // спрашивали в прошлый запуск — это не отменяет вопрос
+        assert!(
+            should_ask_google(&cfg),
+            "пока Google выбран и входа нет, окно авторизации показывается при каждом запуске"
+        );
+        cfg.google.access_token = "ya29.token".into();
+        cfg.google.access_expires = super::now_ms() as i64 / 1000 + 3600;
+        assert!(!should_ask_google(&cfg), "со входом окно не нужно");
+    }
+
+    #[test]
+    fn decline_switches_cloud_to_ocr_space() {
+        let mut cfg = CloudConfig::default();
+        assert_eq!(cfg.provider, CloudProvider::Google);
+        decline_google(&mut cfg);
+        assert_eq!(cfg.provider, CloudProvider::OcrSpace, "отказ переключает на OCR.space");
+        assert!(!should_ask_google(&cfg), "после отказа про Google больше не спрашиваем");
+        assert!(!cfg.enabled || cfg.provider == CloudProvider::OcrSpace);
+    }
+
+    /// Реальный ответ OCR.space: текст этикетки достаётся из ParsedResults.
+    #[test]
+    fn real_ocr_space_response_is_parsed() {
+        let body = "{\"ParsedResults\":[{\"TextOverlay\":{\"Lines\":[],\"HasOverlay\":false,\"Message\":\"Text overlay is not provided as it is not requested\"},\"TextOrientation\":\"0\",\"FileParseExitCode\":1,\"ParsedText\":\"Ткань Футер\\r\\nЦвет: синий\\r\\n\",\"ErrorMessage\":\"\",\"ErrorDetails\":\"\"}],\"OCRExitCode\":1,\"IsErroredOnProcessing\":false,\"ProcessingTimeInMilliseconds\":\"947\"}";
+        let lines = text_from_response(body).expect("ответ разобран");
+        assert_eq!(lines, vec!["Ткань Футер".to_string(), "Цвет: синий".to_string()]);
+    }
+
+    #[test]
     fn settings_note_explains_each_state() {
         assert!(st(false, CloudProvider::Google, true, None, 0)
             .settings_note()
@@ -679,12 +721,9 @@ mod tests {
     }
 
     #[test]
-    fn ask_google_only_once_without_login() {
+    fn ask_google_follows_selected_provider() {
         let mut cfg = CloudConfig::default();
         assert!(should_ask_google(&cfg), "по умолчанию Google без входа — спросить");
-        cfg.google_asked = true;
-        assert!(!should_ask_google(&cfg), "второй раз не спрашиваем");
-        cfg.google_asked = false;
         cfg.enabled = false;
         assert!(!should_ask_google(&cfg), "выключенное облако не спрашиваем");
         cfg.enabled = true;

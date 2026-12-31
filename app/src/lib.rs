@@ -469,8 +469,9 @@ impl Controller {
                 dataset::set_autotrain(settings.autotrain);
             }
         }
-        // PLAN §4.1: без входа в Google спрашиваем один раз — при запуске. Если ключей
-        // OAuth в сборке нет, вопрос бессмысленен: входить нечем, работаем на OCR.space.
+        // PLAN §4.1: пока выбран Google и входа нет, окно авторизации показывается при
+        // каждом запуске. Отказ переключает облако на OCR.space. Если ключей OAuth в
+        // сборке нет, вопрос бессмысленен: входить нечем, работаем на OCR.space.
         {
             let cfg = cloud_ocr::config();
             if cfg.google.has_client() && cloud_ocr::should_ask_google(&cfg) {
@@ -3628,7 +3629,7 @@ impl Controller {
                 cfg.google_asked = true;
                 cfg.provider = cloud_ocr::CloudProvider::Google;
                 cloud_ocr::set_config(cfg.clone());
-                s.ui.set_screen(7);
+                s.ui.set_screen(0);
                 s.refresh_all();
                 if cfg.google.has_client() {
                     google_ocr::start_login(cfg.google.clone());
@@ -3644,8 +3645,7 @@ impl Controller {
             ui.on_cloud_ask_no(move || {
                 let s = cc.borrow();
                 let mut cfg = cloud_ocr::config();
-                cfg.google_asked = true;
-                cfg.provider = cloud_ocr::CloudProvider::OcrSpace;
+                cloud_ocr::decline_google(&mut cfg);
                 cloud_ocr::set_config(cfg);
                 s.ui.set_screen(0);
                 s.refresh_all();
@@ -3929,6 +3929,17 @@ mod tests {
         assert!(ui.contains("root.undo();"), "кнопка зовёт колбэк");
         assert!(ui.contains("undo_visible"), "видимость кнопки ведёт Rust");
         assert!(ui.contains("Отменить"), "подпись кнопки на месте");
+    }
+
+    /// Окно про Google говорит правду: спрашиваем при каждом запуске, пока
+    /// выбран Google и входа нет, а «Нет» переключает на OCR.space.
+    #[test]
+    fn ui_google_question_explains_repeat_and_decline() {
+        let ui = include_str!("../ui/app.slint");
+        assert!(ui.contains("при каждом запуске"), "нет объяснения повтора");
+        assert!(ui.contains("переключит облако на OCR.space"), "нет последствия отказа");
+        assert!(ui.contains("root.cloud_ask_yes();"), "кнопка входа связана");
+        assert!(ui.contains("root.cloud_ask_no();"), "кнопка отказа связана");
     }
 
     /// Один номер экрана — один блок контента. Дубль 14 (вопрос про Google и

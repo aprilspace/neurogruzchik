@@ -1561,7 +1561,7 @@ export component MainWindow inherits Window {
                         BigBtn { label: "Да, войти в Google"; kind: 0; bh: 64px; clicked => { root.cloud_ask_yes(); } }
                         BigBtn { label: "Нет, работать без Google"; kind: 1; bh: 64px; clicked => { root.cloud_ask_no(); } }
                         Text {
-                            text: "Спросим один раз. Потом поставщика можно сменить в настройках.";
+                            text: "Пока выбран Google и входа нет, это окно появляется при каждом запуске. «Нет» переключит облако на OCR.space; вернуться к Google можно в настройках.";
                             color: #8FA6BC;
                             font-size: 12px;
                             wrap: word-wrap;
