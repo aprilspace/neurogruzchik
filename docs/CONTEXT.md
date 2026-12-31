@@ -1499,6 +1499,13 @@ integration», публикация 0.8.0 прошла повторным зап
   Проверки перед публикацией те же: `aapt2 dump badging` (package, versionName,
   `native-code: 'arm64-v8a'`), `apksigner verify --print-certs` (DN
   `CN=NeuroGruzchik Release`), наличие `lib/*.so`, строки интерфейса внутри `.so`.
+- **Ключ подписи не меняется.** Отпечаток SHA-1 постоянного ключа
+  `CN=NeuroGruzchik Release` — `57236404b43d22f82a9c7ffddee98d332bd4f7de` — зарегистрирован
+  в OAuth-клиенте Google типа Android (пакет `com.aprilspace.neurogruzchik`). Новый ключ
+  даёт новый SHA-1: вход через аккаунт телефона ломается, а обновление поверх установленного
+  приложения Android не поставит. Ключ, его пароль и OAuth-данные (Desktop: client ID и
+  secret; Android: client ID) лежат в шифрованном архиве `keys/neurogruzchik-secrets.tar.gz.enc`,
+  порядок расшифровки — `keys/README.md`. Пароль архива хранится только у владельца.
 - **Ключ подписи.** Он нужен в окружении сборки: `ANDROID_KEYSTORE_BASE64` или
   `ANDROID_KEYSTORE_PATH` плюс `ANDROID_KEYSTORE_PASSWORD`. Без ключа
   `scripts/local_apk.sh` отказывает **до** установки Android-среды, чтобы отказ не
