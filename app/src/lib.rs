@@ -4526,6 +4526,22 @@ mod tests {
         panic!("блок не закрыт: {header}")
     }
 
+    /// Глубина вложенности вызова: 0 — прямо в теле функции, 1 — внутри `if`.
+    /// Проверка «вызов безусловный» не должна зависеть от текста условия
+    /// (QA 0.12.0 раунд 6, m1/m2).
+    fn call_depth(body: &str, needle: &str) -> usize {
+        let at = body.find(needle).unwrap_or_else(|| panic!("нет вызова {needle}"));
+        let mut depth: usize = 0;
+        for ch in body[..at].chars() {
+            match ch {
+                '{' => depth += 1,
+                '}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        depth
+    }
+
     /// Текст без учёта пробелов и переносов: проверки проводки не должны зависеть от
     /// того, как расставил отступы rustfmt или где прошла строка (QA 0.12.0, раунд 3, n3).
     fn squash(text: &str) -> String {
@@ -4641,6 +4657,16 @@ mod tests {
         assert!(
             edges_at < redraw_at,
             "правка расстояний обновляет список проходов независимо от карты"
+        );
+        assert_eq!(
+            call_depth(&body, &join(&["self.", "refresh_edges();"])),
+            0,
+            "список проходов обновляется в теле функции, без условий"
+        );
+        assert_eq!(
+            call_depth(&body, &join(&["self.", "refresh_map();"])),
+            1,
+            "карта перерисовывается под условием решения и видимости"
         );
         // Один проход узлов на перерисовку карты (QA 0.12.0 раунд 2, m1).
         let map_body = squash(fn_body(&src, "fn refresh_map(&self) {"));
@@ -4772,6 +4798,11 @@ mod tests {
         assert!(
             step_at < floor_at && floor_at < redraw_at,
             "после смены этажа карту нужно перерисовать"
+        );
+        assert_eq!(
+            call_depth(&seg_body, &join(&["self.", "refresh_map();"])),
+            1,
+            "карта перерисовывается только при смене этажа, а не на каждом тике"
         );
     }
 
