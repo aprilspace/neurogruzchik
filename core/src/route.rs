@@ -826,7 +826,8 @@ pub struct RouteStep {
     pub level: u8,
     /// Длина перегона, который закрывает шаг: у остановки — путь от предыдущей
     /// остановки (склада) вместе с заходом внутрь контейнера, у возврата — путь
-    /// до склада, у выхода и лестницы — 0. Сумма по ленте равна `Route::total_m`.
+    /// до склада, у выхода и лестницы — 0. Сумма по ленте равна `Route::total_m`
+    /// с точностью до округления перегонов до 0,1 м (до 0,05 м на шаг).
     pub meters: f64,
     /// Контейнер остановки; пусто у выхода, лестницы и возврата.
     #[serde(default)]
@@ -999,6 +1000,8 @@ mod tests {
     }
 
     /// QA 0.11.0, Minor m2: метры шагов должны складываться в `total_m`.
+    /// Допуск — по 0,05 м на шаг: `travel_m`/`inside_m` округлены до 0,1 м, а
+    /// `total_m` считается из неокруглённых сумм (Nit 3 отчёта QA 0.11.1).
     #[test]
     fn steps_meters_add_up_to_total() {
         let t = seed_territory();
@@ -1011,11 +1014,14 @@ mod tests {
             ],
         ] {
             let r = build_route(&t, &rolls);
-            let sum: f64 = route_steps(&t, &r).iter().map(|s| s.meters).sum();
+            let steps = route_steps(&t, &r);
+            let sum: f64 = steps.iter().map(|s| s.meters).sum();
+            let tolerance = 0.05 * steps.len() as f64;
             assert!(
-                (sum - r.total_m).abs() < 0.1,
-                "сумма шагов {sum:.1} м не равна total_m {:.1} м",
-                r.total_m
+                (sum - r.total_m).abs() <= tolerance,
+                "сумма шагов {sum:.1} м не равна total_m {:.1} м (шагов {}, допуск {tolerance:.2})",
+                r.total_m,
+                steps.len()
             );
         }
     }

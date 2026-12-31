@@ -1394,9 +1394,9 @@ impl Controller {
         if !st.task_id.is_empty() {
             self.refresh_task();
         }
-        if st.route.is_some() {
-            self.refresh_route();
-        }
+        // Безусловно: при исчезнувшем маршруте ветка `None` очищает ленту шагов
+        // и номер задания, иначе экран 5 противоречит подписи «Маршрут не построен».
+        self.refresh_route();
         self.refresh_confirm_labels();
     }
 
@@ -1920,11 +1920,13 @@ impl Controller {
             Some(r) => r,
             None => {
                 // Маршрут пропал (выдали последний ролик, импорт, демо) — лента шагов
-                // прошлого маршрута не должна висеть под «Маршрут не построен».
+                // и кнопка «Маршрут на карте» прошлого маршрута не должны оставаться.
                 ui.set_route_steps(ModelRc::new(VecModel::from(route_step_rows(
                     &st.board.territory,
                     None,
                 ))));
+                ui.set_route_title("Маршрут".into());
+                ui.set_route_task_id("".into());
                 return;
             }
         };
@@ -2143,6 +2145,7 @@ impl Controller {
             .set_unreachable(ModelRc::new(VecModel::from(Vec::<TextRow>::new())));
         self.ui
             .set_route_summary("Маршрут не построен: в нём не осталось роликов".into());
+        self.refresh_route();
         self.refresh_map();
     }
 
@@ -4334,6 +4337,39 @@ mod tests {
         };
         let r = neurocore::route::build_route(&t, &[("A".to_string(), loc)]);
         assert!(!route_step_rows(&t, Some(&r)).is_empty(), "маршрут дал пустую ленту");
+    }
+
+    /// QA 0.11.1, Major M1: очистка ленты должна работать на всех путях, а не только
+    /// в ветке `None` функции, которую зовут под условием `route.is_some()`.
+    /// Функциональный тест выше проверяет чистую функцию, этот — проводку.
+    #[test]
+    fn route_clearing_is_wired_on_all_paths() {
+        let src = include_str!("lib.rs");
+        // Строки собираются из частей: иначе тест находит сам себя в исходнике.
+        let join = |parts: &[&str]| parts.concat();
+        assert!(
+            !src.contains(&join(&["if st.", "route.is_some() {"])),
+            "refresh_route снова вызывается под условием: очистка ленты не сработает"
+        );
+        assert!(
+            src.contains(&join(&["self.refresh_route();", "\n        self.refresh_confirm_labels();"])),
+            "refresh_all_inner должен звать refresh_route безусловно"
+        );
+        assert!(
+            src.contains(&join(&["не осталось роликов\".into());", "\n        self.refresh_route();"])),
+            "refresh_open_route должен очищать ленту после неудачи пересборки"
+        );
+        assert!(
+            src.contains(&join(&["ui.set_route_task_id(\"", "\".into());"])),
+            "ветка без маршрута должна сбрасывать номер задания"
+        );
+        assert!(
+            src.contains(&join(&[
+                "route_step_rows(",
+                "\n                    &st.board.territory,\n                    None,",
+            ])),
+            "ветка без маршрута должна очищать ленту шагов"
+        );
     }
 
     /// QA 0.11.0, Nit n3: подсветка отрезка и подпись лестницы считаются чистой функцией.

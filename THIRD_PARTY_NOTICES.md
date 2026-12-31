@@ -24,9 +24,10 @@ https://www.apache.org/licenses/LICENSE-2.0
 В APK входят веса OCR из `app/models/`:
 
 - `ppocrv6_small_det.onnx` (9 880 512 Б) — детектор PP-OCRv6 small,
-  источник `PaddlePaddle/PP-OCRv6_small_det_onnx`;
+  источник: https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx;
 - `ppocrv6_small_rec_cyrillic.onnx` (12 520 635 Б) — кириллический распознаватель
-  PP-OCRv6 small, источник `metrika-labs/PP-OCRv6_small_rec_cyrillic_onnx`.
+  PP-OCRv6 small, источник:
+  https://huggingface.co/metrika-labs/PP-OCRv6_small_rec_cyrillic_onnx.
 
 Обе модели распространяются под Apache-2.0; тексты лицензий и уведомления лежат
 рядом с весами: `app/models/PP-OCRv6_small_det_LICENSE`,
