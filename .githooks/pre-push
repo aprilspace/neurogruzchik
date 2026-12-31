@@ -22,6 +22,30 @@ if [ "$has_tag" = 1 ] && [ -f scripts/stage_lock.py ]; then
     exit 1
   fi
 fi
+
+# Защёлка отметки в документах (AGENTS.md §0.1): код без правки docs/PLAN.md,
+# docs/PROGRESS.md, docs/CONTEXT.md или docs/TASK.md не пушится.
+if [ -f scripts/doc_gate.py ]; then
+  zero=0000000000000000000000000000000000000000
+  files=""
+  while read -r lref lsha _rref rsha; do
+    case "$lref" in refs/tags/*) continue ;; esac
+    [ -n "$lsha" ] || continue
+    if [ "$rsha" = "$zero" ]; then
+      list="$(git diff --name-only origin/main.."$lsha" 2>/dev/null)"
+    else
+      list="$(git diff --name-only "$rsha..$lsha" 2>/dev/null)"
+    fi
+    files="$files
+$list"
+  done < "$refs"
+  files="$(printf '%s\n' "$files" | sed '/^$/d' | sort -u | tr '\n' ' ')"
+  if ! python3 scripts/doc_gate.py --files $files; then
+    rm -f "$refs"
+    echo "pre-push: пуш отклонён — защёлка отметки в документах." >&2
+    exit 1
+  fi
+fi
 rm -f "$refs"
 
 url="${2:-}"

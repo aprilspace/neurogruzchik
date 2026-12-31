@@ -15,6 +15,8 @@ CASES = [
     ('только документы — можно', ['docs/PLAN.md'], False),
     ('только скрипты — можно', ['scripts/status.sh'], False),
     ('тесты кода без документов — отказ', ['app/src/ocr.rs', 'core/src/route.rs'], True),
+    ('пустой список — можно', [], False),
+    ('похожий путь, но не код — можно', ['app/src-old/x.rs'], False),
 ]
 
 
