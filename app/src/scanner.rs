@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer, Weak};
 
@@ -34,6 +34,8 @@ pub struct ScannerHub {
     acc: Arc<Mutex<ScanAccumulator>>,
     /// Кроп последнего разобранного кадра — пара к подтверждённым полям (A15–A17).
     last_crop: Arc<Mutex<Option<image::GrayImage>>>,
+    /// Нажата «Распознать облаком»: следующий кадр уйдёт в облако.
+    cloud_once: Arc<AtomicBool>,
 }
 
 fn rgba_image(frame: RgbaFrame) -> Image {
@@ -63,6 +65,7 @@ impl ScannerHub {
         let ui_for_ocr = ui.clone();
         let acc = Arc::new(Mutex::new(ScanAccumulator::new()));
         let last_crop = Arc::new(Mutex::new(None));
+        let cloud_once = Arc::new(AtomicBool::new(false));
         let acc_for_ocr = acc.clone();
         let crop_for_ocr = last_crop.clone();
         let ocr = spawn_ocr_worker(move |update: ScanUpdate| {
@@ -91,7 +94,21 @@ impl ScannerHub {
             })),
             photo_mode: Arc::new(AtomicBool::new(false)),
             last_crop,
+            cloud_once,
         }
+    }
+
+    /// Ручной облачный скан: следующий кадр уходит в облако, поля заполняются,
+    /// скан останавливается. Пояснение для человека — «повышенное качество».
+    pub fn request_cloud_scan(&self) {
+        if let Some(ui) = self.ui.upgrade() {
+            if ui.get_scan_frozen() {
+                ui.set_scan_status("Значения уже зафиксированы. «Камера заново» — и снова облако".into());
+                return;
+            }
+            ui.set_scan_status("Облако: отправляю кадр, это 2–5 секунд…".into());
+        }
+        self.cloud_once.store(true, Ordering::SeqCst);
     }
 
     /// Кроп кадра, по которому получены текущие поля: пара для автообучения.
@@ -172,8 +189,38 @@ impl ScannerHub {
             .map(|c| c.running.as_ref().map(|r| r.load(Ordering::SeqCst)).unwrap_or(false))
             .unwrap_or(false);
         if !running {
+            // Сбой не должен запирать камеру навсегда: через 5 с пробуем снова.
+            let retry = self
+                .cam
+                .lock()
+                .map(|c| retry_after_failure(c.failed, c.last_spawn.map(|t| t.elapsed())))
+                .unwrap_or(false);
+            if retry {
+                if let Ok(mut c) = self.cam.lock() {
+                    c.failed = false;
+                }
+            }
             self.start_camera(false);
         }
+    }
+
+    /// Дождаться, пока прошлый поток камеры отпустит устройство: второй
+    /// экземпляр Camera2 на том же устройстве падает и запирает сканер.
+    #[cfg(target_os = "android")]
+    fn wait_camera_stopped(&self) -> bool {
+        let running = match self.cam.lock() {
+            Ok(c) => c.running.clone(),
+            Err(_) => return true,
+        };
+        let Some(r) = running else { return true };
+        let started = Instant::now();
+        while r.load(Ordering::SeqCst) {
+            if started.elapsed() > Duration::from_secs(2) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
     }
 
     pub fn start_camera(&self, force: bool) {
@@ -216,6 +263,10 @@ impl ScannerHub {
             }
             cam.failed = false;
         }
+        if !self.wait_camera_stopped() {
+            self.set_status("Камера останавливается, подождите…".into());
+            return;
+        }
         self.photo_mode.store(false, Ordering::SeqCst);
         self.spawn_camera_thread();
     }
@@ -244,6 +295,8 @@ impl ScannerHub {
         let ui_status = self.ui.clone();
         let cam_state = self.cam.clone();
         let photo_mode = self.photo_mode.clone();
+        let cloud_once = self.cloud_once.clone();
+        let ui_cloud = self.ui.clone();
         let running_for_fail = running.clone();
         let stop_for_fail = stop.clone();
 
@@ -263,6 +316,46 @@ impl ScannerHub {
                 });
             }),
             on_ocr_frame: Box::new(move |rgb, w, h| {
+                if cloud_once.swap(false, Ordering::SeqCst) {
+                    let weak = ui_cloud.clone();
+                    let frame = rgb.clone();
+                    std::thread::spawn(move || {
+                        let img = match image::RgbImage::from_raw(w, h, frame) {
+                            Some(i) => image::DynamicImage::ImageRgb8(i),
+                            None => return,
+                        };
+                        let res = crate::cloud_ocr::recognize_now(&img);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            let Some(ui) = weak.upgrade() else { return };
+                            if ui.get_screen() != 12 {
+                                return;
+                            }
+                            match res {
+                                Ok(p) => {
+                                    if !p.name.is_empty() {
+                                        ui.set_scan_name(p.name.clone().into());
+                                    }
+                                    if !p.color.is_empty() {
+                                        ui.set_scan_color(p.color.clone().into());
+                                    }
+                                    if let Some(m) = p.meters {
+                                        ui.set_scan_meters(
+                                            neurocore::label::format_meters(m).into(),
+                                        );
+                                    }
+                                    ui.set_scan_has_result(true);
+                                    ui.set_scan_frozen(true);
+                                    ui.set_scan_status(
+                                        "Облако: прочитано, скан остановлен".into(),
+                                    );
+                                }
+                                Err(e) => ui.set_scan_status(
+                                    format!("Облако не помогло: {e}").into(),
+                                ),
+                            }
+                        });
+                    });
+                }
                 let _ = ocr_prev.submit_camera(rgb, w, h);
             }),
             on_status: Box::new(move |msg| {
@@ -358,6 +451,11 @@ impl ScannerHub {
         }
         self.ocr.submit_photo(path);
     }
+}
+
+/// Пора ли повторить подъём камеры после сбоя: не чаще раза в 5 с.
+fn retry_after_failure(failed: bool, since: Option<Duration>) -> bool {
+    failed && since.map(|d| d > Duration::from_secs(5)).unwrap_or(true)
 }
 
 fn apply_update(
@@ -523,5 +621,18 @@ mod slow_mark_tests {
         let s = with_slow_mark("Наведите камеру на этикетку...".to_string(), true);
         assert!(s.contains("Наведите камеру"), "подсказка не потеряна");
         assert!(s.contains("пропускает"), "предупреждение потеряно");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_camera_retries_after_pause() {
+        assert!(!retry_after_failure(false, None), "без сбоя повтор не нужен");
+        assert!(!retry_after_failure(true, Some(Duration::from_secs(2))), "рано повторять");
+        assert!(retry_after_failure(true, Some(Duration::from_secs(6))), "через 5 с пора");
+        assert!(retry_after_failure(true, None), "первый сбой повторяем сразу");
     }
 }

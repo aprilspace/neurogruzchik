@@ -95,6 +95,44 @@ mod imp {
         }
     }
 
+    /// Открыть ссылку в браузере телефона (вход в Google, PLAN §4.1).
+    pub fn open_url(url: &str) {
+        let Some(app) = app() else { return };
+        let url = url.to_string();
+        app.clone().run_on_java_main_thread(Box::new(move || {
+            let Ok(vm) = (unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) }) else {
+                return;
+            };
+            let Ok(mut guard) = vm.attach_current_thread() else { return };
+            let env = &mut *guard;
+            let _: jni::errors::Result<()> = (|| {
+                let act = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
+                let action = env.new_string("android.intent.action.VIEW")?;
+                let data = env.new_string(&url)?;
+                let uri = env.call_static_method(
+                    "android/net/Uri",
+                    "parse",
+                    "(Ljava/lang/String;)Landroid/net/Uri;",
+                    &[JValue::Object(&data)],
+                )?;
+                let intent = env.new_object(
+                    "android/content/Intent",
+                    "(Ljava/lang/String;Landroid/net/Uri;)V",
+                    &[JValue::Object(&action), JValue::Object(&uri.l()?)],
+                )?;
+                let r = env.call_method(
+                    &act,
+                    "startActivity",
+                    "(Landroid/content/Intent;)V",
+                    &[JValue::Object(&intent)],
+                );
+                std::mem::forget(act);
+                r?;
+                Ok(())
+            })();
+        }));
+    }
+
     pub fn images_granted() -> bool {
         match app() {
             Some(a) => {
@@ -131,6 +169,9 @@ mod desktop {
         false
     }
     pub fn request_camera() {}
+    pub fn open_url(url: &str) {
+        eprintln!("ссылка для входа: {url}");
+    }
     pub fn images_granted() -> bool {
         true
     }

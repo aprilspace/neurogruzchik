@@ -1,0 +1,457 @@
+//! Google Drive OCR (docs/PLAN.md §4.1): фото этикетки конвертируется в Google
+//! Документ, текст выгружается обратно. Ответ 2–5 с, денег не требует.
+//!
+//! Авторизация — OAuth 2.0, Authorization Code + PKCE. Приложение открывает
+//! браузер телефона и ждёт redirect на `http://127.0.0.1:<порт>`, который ловит
+//! свой маленький HTTP-сервер. Токен обновления хранится на устройстве.
+//! Клиентские ключи OAuth вводятся в режиме эксперта: в APK они не вшиты.
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
+
+use base64::Engine as _;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
+const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+const UPLOAD_URL: &str = "https://www.googleapis.com/upload/drive/v3/files";
+const FILES_URL: &str = "https://www.googleapis.com/drive/v3/files";
+/// Читаем документ из Drive: только текст этикетки, ничего больше.
+const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
+const TIMEOUT: Duration = Duration::from_secs(30);
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(180);
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GoogleConfig {
+    pub client_id: String,
+    pub client_secret: String,
+    pub refresh_token: String,
+}
+
+impl GoogleConfig {
+    /// Ключи введены — можно начинать вход.
+    pub fn has_client(&self) -> bool {
+        !self.client_id.trim().is_empty() && !self.client_secret.trim().is_empty()
+    }
+
+    pub fn is_authorized(&self) -> bool {
+        self.has_client() && !self.refresh_token.trim().is_empty()
+    }
+}
+
+fn b64url(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Случайные байты из /dev/urandom; на Android он есть всегда.
+fn random_bytes(n: usize) -> Result<Vec<u8>, String> {
+    let mut buf = vec![0u8; n];
+    let mut f = std::fs::File::open("/dev/urandom").map_err(|e| format!("нет источника случайности: {e}"))?;
+    f.read_exact(&mut buf).map_err(|e| format!("нет случайности: {e}"))?;
+    Ok(buf)
+}
+
+/// PKCE: verifier и его S256-вызов (RFC 7636 §4.2).
+pub fn pkce_pair() -> Result<(String, String), String> {
+    let verifier = b64url(&random_bytes(32)?);
+    Ok((verifier.clone(), code_challenge(&verifier)))
+}
+
+pub fn code_challenge(verifier: &str) -> String {
+    b64url(&Sha256::digest(verifier.as_bytes()))
+}
+
+/// Адрес страницы согласия. `redirect_uri` — loopback с выбранным портом.
+pub fn auth_url(client_id: &str, redirect_uri: &str, challenge: &str, state: &str) -> String {
+    format!(
+        "{AUTH_URL}?response_type=code&client_id={}&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}&access_type=offline&prompt=consent",
+        url_encode(client_id),
+        url_encode(redirect_uri),
+        url_encode(SCOPE),
+        url_encode(challenge),
+        url_encode(state)
+    )
+}
+
+fn url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 3);
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+fn decode_url(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+                match u8::from_str_radix(hex, 16) {
+                    Ok(v) => {
+                        out.push(v);
+                        i += 3;
+                    }
+                    Err(_) => {
+                        out.push(bytes[i]);
+                        i += 1;
+                    }
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Разбор строки запроса redirect: `code` и `state`, либо текст ошибки Google.
+pub fn parse_redirect(query: &str) -> Result<(String, String), String> {
+    let mut code = None;
+    let mut state = None;
+    let mut error = None;
+    for pair in query.split('&') {
+        let mut kv = pair.splitn(2, '=');
+        let k = kv.next().unwrap_or("");
+        let v = decode_url(kv.next().unwrap_or(""));
+        match k {
+            "code" => code = Some(v),
+            "state" => state = Some(v),
+            "error" => error = Some(v),
+            _ => {}
+        }
+    }
+    if let Some(e) = error {
+        return Err(format!("Google отказал во входе: {e}"));
+    }
+    match (code, state) {
+        (Some(c), Some(s)) if !c.is_empty() => Ok((c, s)),
+        _ => Err("Google не вернул код авторизации".to_string()),
+    }
+}
+
+fn post_form(url: &str, fields: &[(&str, &str)]) -> Result<Value, String> {
+    let body = fields
+        .iter()
+        .map(|(k, v)| format!("{}={}", url_encode(k), url_encode(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let agent = ureq::AgentBuilder::new().timeout(TIMEOUT).build();
+    let resp = agent
+        .post(url)
+        .set("Content-Type", "application/x-www-form-urlencoded")
+        .send_bytes(body.as_bytes());
+    let text = match resp {
+        Ok(r) => r.into_string().map_err(|e| format!("ответ Google не прочитан: {e}"))?,
+        Err(ureq::Error::Status(_, r)) => {
+            let t = r.into_string().unwrap_or_default();
+            return Err(format!("Google отказал: {}", token_error(&t)));
+        }
+        Err(e) => return Err(format!("Google недоступен: {e}")),
+    };
+    serde_json::from_str(&text).map_err(|e| format!("ответ Google не JSON: {e}"))
+}
+
+fn token_error(body: &str) -> String {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| {
+            let d = v.get("error_description").and_then(Value::as_str);
+            let e = v.get("error").and_then(Value::as_str);
+            d.or(e).map(str::to_string)
+        })
+        .unwrap_or_else(|| body.chars().take(120).collect())
+}
+
+/// Обмен кода авторизации на токены. Возвращает (access, refresh).
+pub fn exchange_code(
+    cfg: &GoogleConfig,
+    code: &str,
+    verifier: &str,
+    redirect_uri: &str,
+) -> Result<(String, String), String> {
+    let v = post_form(
+        TOKEN_URL,
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("client_id", cfg.client_id.trim()),
+            ("client_secret", cfg.client_secret.trim()),
+            ("redirect_uri", redirect_uri),
+            ("code_verifier", verifier),
+        ],
+    )?;
+    let access = v
+        .get("access_token")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Google не вернул access_token".to_string())?;
+    let refresh = v.get("refresh_token").and_then(Value::as_str).unwrap_or("");
+    Ok((access.to_string(), refresh.to_string()))
+}
+
+/// Свежий access_token по сохранённому refresh_token.
+pub fn access_token(cfg: &GoogleConfig) -> Result<String, String> {
+    let v = post_form(
+        TOKEN_URL,
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", cfg.refresh_token.trim()),
+            ("client_id", cfg.client_id.trim()),
+            ("client_secret", cfg.client_secret.trim()),
+        ],
+    )?;
+    v.get("access_token")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| "Google не вернул access_token".to_string())
+}
+
+fn multipart_body(boundary: &str, jpeg: &[u8]) -> Vec<u8> {
+    let mut body = Vec::with_capacity(jpeg.len() + 512);
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(b"Content-Type: application/json; charset=UTF-8\r\n\r\n");
+    body.extend_from_slice(b"{\"name\":\"label\",\"mimeType\":\"application/vnd.google-apps.document\"}\r\n");
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(b"Content-Type: image/jpeg\r\n\r\n");
+    body.extend_from_slice(jpeg);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
+}
+
+fn upload_document(token: &str, jpeg: &[u8]) -> Result<String, String> {
+    let boundary = "neurogruzchik-drive-boundary";
+    let body = multipart_body(boundary, jpeg);
+    let agent = ureq::AgentBuilder::new().timeout(TIMEOUT).build();
+    let resp = agent
+        .post(&format!("{UPLOAD_URL}?uploadType=multipart&fields=id"))
+        .set("Authorization", &format!("Bearer {token}"))
+        .set(
+            "Content-Type",
+            &format!("multipart/related; boundary={boundary}"),
+        )
+        .send_bytes(&body);
+    let text = match resp {
+        Ok(r) => r.into_string().map_err(|e| format!("ответ Drive не прочитан: {e}"))?,
+        Err(ureq::Error::Status(_, r)) => {
+            let t = r.into_string().unwrap_or_default();
+            return Err(format!("Drive не принял файл: {}", token_error(&t)));
+        }
+        Err(e) => return Err(format!("Drive недоступен: {e}")),
+    };
+    serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_string))
+        .ok_or_else(|| "Drive не вернул id файла".to_string())
+}
+
+fn export_text(token: &str, id: &str) -> Result<String, String> {
+    let agent = ureq::AgentBuilder::new().timeout(TIMEOUT).build();
+    agent
+        .get(&format!("{FILES_URL}/{id}/export?mimeType=text%2Fplain"))
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|e| format!("Drive не отдал текст: {e}"))?
+        .into_string()
+        .map_err(|e| format!("текст Drive не прочитан: {e}"))
+}
+
+fn delete_file(token: &str, id: &str) {
+    let agent = ureq::AgentBuilder::new().timeout(TIMEOUT).build();
+    let _ = agent
+        .delete(&format!("{FILES_URL}/{id}"))
+        .set("Authorization", &format!("Bearer {token}"))
+        .call();
+}
+
+/// Строки этикетки из текста Google Документа. Пустой вектор — «не прочли».
+pub fn lines_from_text(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|l| l.trim_end_matches('\r').trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// Распознать этикетку через Drive: загрузить, выгрузить текст, удалить файл.
+/// Ошибка означает «Google не помог»: вызывающий оставляет локальный результат.
+pub fn recognize(cfg: &GoogleConfig, jpeg: &[u8]) -> Result<Vec<String>, String> {
+    if !cfg.is_authorized() {
+        return Err("нет входа в Google".to_string());
+    }
+    let token = access_token(cfg)?;
+    let id = upload_document(&token, jpeg)?;
+    let text = export_text(&token, &id);
+    delete_file(&token, &id);
+    let lines = lines_from_text(&text?);
+    if lines.is_empty() {
+        return Err("Google не нашёл текста на этикетке".to_string());
+    }
+    Ok(lines)
+}
+
+/// Результат фонового входа: забирает тот, кто обновляет интерфейс (таймер).
+static LOGIN_RESULT: std::sync::Mutex<Option<Result<String, String>>> = std::sync::Mutex::new(None);
+static LOGIN_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Начать вход в фоне: браузер откроется, интерфейс не замирает.
+pub fn start_login(cfg: GoogleConfig) {
+    if LOGIN_BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    if let Ok(mut slot) = LOGIN_RESULT.lock() {
+        *slot = None;
+    }
+    std::thread::spawn(move || {
+        let r = login(&cfg);
+        if let Ok(mut slot) = LOGIN_RESULT.lock() {
+            *slot = Some(r);
+        }
+        LOGIN_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+    });
+}
+
+pub fn login_busy() -> bool {
+    LOGIN_BUSY.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn take_login_result() -> Option<Result<String, String>> {
+    LOGIN_RESULT.lock().ok().and_then(|mut s| s.take())
+}
+
+/// Один вход: браузер + локальный приём redirect. Возвращает refresh_token.
+pub fn login(cfg: &GoogleConfig) -> Result<String, String> {
+    if !cfg.has_client() {
+        return Err("не заданы client ID и client secret Google".to_string());
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("нет локального порта: {e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("адрес не получен: {e}"))?
+        .port();
+    let redirect = format!("http://127.0.0.1:{port}");
+    let (verifier, challenge) = pkce_pair()?;
+    let state = b64url(&random_bytes(16)?);
+    let url = auth_url(cfg.client_id.trim(), &redirect, &challenge, &state);
+    crate::android_glue::open_url(&url);
+
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("слушатель не настроен: {e}"))?;
+    let started = Instant::now();
+    loop {
+        if started.elapsed() > LOGIN_TIMEOUT {
+            return Err("вход в Google не завершён за 3 минуты".to_string());
+        }
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let query = req
+                    .split_whitespace()
+                    .nth(1)
+                    .and_then(|p| p.split_once('?').map(|(_, q)| q.to_string()))
+                    .unwrap_or_default();
+                let page = "<html><meta charset=\"utf-8\"><body style=\"font-family:sans-serif;padding:24px\">Можно вернуться в Нейрогрузчик.</body></html>";
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                    page.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let (code, got_state) = parse_redirect(&query)?;
+                if got_state != state {
+                    return Err("ответ Google не совпал по state".to_string());
+                }
+                let (_access, refresh) = exchange_code(cfg, &code, &verifier, &redirect)?;
+                if refresh.is_empty() {
+                    return Err("Google не выдал токен обновления".to_string());
+                }
+                return Ok(refresh);
+            }
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(120));
+            }
+            Err(e) => return Err(format!("приём ответа Google не удался: {e}")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pkce_matches_rfc7636_example() {
+        // RFC 7636, Appendix B.
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        assert_eq!(
+            code_challenge(verifier),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+    }
+
+    #[test]
+    fn auth_url_has_pkce_and_offline() {
+        let url = auth_url("id.apps.googleusercontent.com", "http://127.0.0.1:8080", "CH", "st");
+        assert!(url.starts_with(AUTH_URL));
+        assert!(url.contains("code_challenge=CH"));
+        assert!(url.contains("code_challenge_method=S256"));
+        assert!(url.contains("access_type=offline"));
+        assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A8080"));
+        assert!(url.contains("scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.file"));
+    }
+
+    #[test]
+    fn redirect_parsed_and_error_reported() {
+        let (code, state) = parse_redirect("state=abc&code=4%2F0Ab&scope=x").unwrap();
+        assert_eq!(code, "4/0Ab");
+        assert_eq!(state, "abc");
+        let err = parse_redirect("error=access_denied").unwrap_err();
+        assert!(err.contains("access_denied"), "нет причины: {err}");
+    }
+
+    #[test]
+    fn multipart_has_metadata_and_jpeg() {
+        let body = multipart_body("B", b"\xFF\xD8jpeg");
+        let text = String::from_utf8_lossy(&body).into_owned();
+        assert!(text.contains("\"mimeType\":\"application/vnd.google-apps.document\""));
+        assert!(text.contains("Content-Type: image/jpeg"));
+        assert!(text.ends_with("--B--\r\n"));
+        assert!(body.windows(2).any(|w| w == b"\xFF\xD8"));
+    }
+
+    #[test]
+    fn text_lines_trimmed_and_empties_dropped() {
+        assert_eq!(
+            lines_from_text("Футер\r\n\r\n  Цвет: синий \n"),
+            vec!["Футер", "Цвет: синий"]
+        );
+    }
+
+    #[test]
+    fn unauthorized_config_is_not_ready() {
+        let mut cfg = GoogleConfig::default();
+        assert!(!cfg.is_authorized());
+        cfg.client_id = "id".into();
+        cfg.client_secret = "secret".into();
+        assert!(cfg.has_client());
+        assert!(!cfg.is_authorized(), "без refresh_token входа нет");
+        cfg.refresh_token = "r".into();
+        assert!(cfg.is_authorized());
+    }
+}

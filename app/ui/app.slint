@@ -381,6 +381,12 @@ export component MainWindow inherits Window {
     in-out property <bool> cloud_enabled: true;
     in-out property <string> cloud_key: "";
     in-out property <string> cloud_label: "Облако: включено";
+    in-out property <string> cloud_provider_label: "Поставщик: Google";
+    in-out property <string> cloud_status_note: "";
+    in-out property <string> cloud_google_label: "Войти в Google";
+    in-out property <string> cloud_google_id: "";
+    in-out property <string> cloud_google_secret: "";
+    in-out property <string> scan_cloud_note: "";
     in-out property <bool> autotrain_enabled: true;
     in-out property <string> autotrain_label: "Автообучение: включено";
     in-out property <string> autotrain_limit: "150";
@@ -556,6 +562,12 @@ export component MainWindow inherits Window {
     callback map_back();
     callback settings_save();
     callback cloud_toggle();
+    callback cloud_provider_toggle();
+    callback cloud_google_save();
+    callback cloud_google_login();
+    callback cloud_google_logout();
+    callback cloud_ask_yes();
+    callback cloud_ask_no();
     callback autotrain_toggle();
     callback autotrain_save();
     callback cloud_save_key();
@@ -566,6 +578,7 @@ export component MainWindow inherits Window {
     callback scan_close();
     callback scan_tick();
     callback scan_from_photo();
+    callback scan_cloud();
     callback scan_photo_back();
     callback scan_photo_open(string);
     callback scan_photo_refresh();
@@ -1106,6 +1119,14 @@ export component MainWindow inherits Window {
                             bh: 66px;
                             clicked => { root.cloud_toggle(); }
                         }
+                        Text { text: root.cloud_status_note; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                        BigBtn {
+                            label: root.cloud_provider_label;
+                            sub: "Google - вход в аккаунт, фото в Google Документ; OCR.space - без аккаунта";
+                            kind: 1;
+                            bh: 60px;
+                            clicked => { root.cloud_provider_toggle(); }
+                        }
                         Text {
                             text: "Облако необязательно: без сети, без лимита или с выключенным облаком сканер работает локально. Бесплатно до 500 фото в сутки; ключ по умолчанию общий, свой ключ OCR.space вводится в режиме эксперта.";
                             color: #8FA6BC;
@@ -1128,6 +1149,12 @@ export component MainWindow inherits Window {
                             spacing: 8px;
                             FieldBox { label: "Ключ OCR.space"; placeholder: "helloworld"; hint: "Свой ключ с ocr.space/ocrapi снимает общий лимит. Пусто — общий тестовый ключ."; ih: 48px; text <=> root.cloud_key; }
                             BigBtn { label: "Сохранить ключ"; kind: 1; bh: 48px; clicked => { root.cloud_save_key(); } }
+                            Text { text: "Google Drive (OAuth)"; color: #A9C0D8; font-size: 13px; font-weight: 700; }
+                            FieldBox { label: "Google client ID"; placeholder: "xxxx.apps.googleusercontent.com"; hint: "Из Google Cloud Console, тип клиента «Desktop». В APK ключи не вшиты."; ih: 48px; text <=> root.cloud_google_id; }
+                            FieldBox { label: "Google client secret"; placeholder: "GOCSPX-..."; hint: "Секрет того же клиента OAuth."; ih: 48px; text <=> root.cloud_google_secret; }
+                            BigBtn { label: "Сохранить ключи Google"; kind: 1; bh: 48px; clicked => { root.cloud_google_save(); } }
+                            BigBtn { label: root.cloud_google_label; kind: 0; bh: 52px; clicked => { root.cloud_google_login(); } }
+                            BigBtn { label: "Выйти из Google"; kind: 4; bh: 48px; clicked => { root.cloud_google_logout(); } }
                             Text { text: "Параметры маршрута"; color: #A9C0D8; font-size: 13px; font-weight: 700; }
                             FieldBox { label: "Скорость шага с грузом"; unit: "м/мин"; placeholder: "Обычно 60"; hint: "Сколько метров вы проходите за минуту. Влияет на оценку времени маршрута."; ih: 48px; text <=> root.settings_speed; }
                             FieldBox { label: "Штраф за подъём"; unit: "усл. м"; placeholder: "Обычно 12"; hint: "Насколько подъём по лестнице «дороже» метра пути. Больше значение — реже выбираются контейнеры 5–8."; ih: 48px; text <=> root.settings_climb_penalty; }
@@ -1486,6 +1513,7 @@ export component MainWindow inherits Window {
                             edited(t) => { root.scan_edit_changed(); }
                         }
                         if (root.scan_support != "") : Text { text: root.scan_support; color: #F2C14E; font-size: 12px; wrap: word-wrap; }
+                        if (root.scan_cloud_note != "") : Text { text: root.scan_cloud_note; color: #A9C0D8; font-size: 11px; wrap: word-wrap; }
                         if (root.scan_autotrain_note != "") : Text { text: root.scan_autotrain_note; color: #8FA6BC; font-size: 11px; wrap: word-wrap; }
                         BigBtn {
                             label: root.scan_frozen ? "Значения зафиксированы" : "Зафиксировать значения";
@@ -1501,6 +1529,13 @@ export component MainWindow inherits Window {
                             BigBtn { label: "Камера заново"; kind: 4; bh: 56px; horizontal-stretch: 1; clicked => { root.scan_reset(); } }
                         }
                         BigBtn {
+                            label: "Распознать облаком";
+                            sub: "повышенное качество: кадр уходит в облако, поля заполняются, скан останавливается";
+                            kind: 1;
+                            bh: 66px;
+                            clicked => { root.scan_cloud(); }
+                        }
+                        BigBtn {
                             label: "Подтвердить и выбрать место";
                             sub: "проверьте поля, затем укажите контейнер и ячейку";
                             kind: root.scan_has_result ? 0 : 1;
@@ -1509,9 +1544,29 @@ export component MainWindow inherits Window {
                             clicked => { root.scan_confirm(); }
                         }
                         Text {
-                            text: "Скан идёт непрерывно, пока открыт этот экран. Метраж берётся наименьший из двух (Gross/Net). Правка полей останавливает автообновление; «Камера заново» продолжает скан. Кадр разворачивается сам: держите телефон как удобно, под любым углом.";
+                            text: "Скан идёт непрерывно, пока открыт этот экран. Метраж берётся наименьший из двух (Gross/Net). Правка полей останавливает автообновление; «Камера заново» продолжает скан. Картинка всегда прямая, без разворотов: ориентацию текста OCR находит сам, телефон можно держать как удобно. «Распознать облаком» — один кадр в облако для повышенного качества, после него скан останавливается.";
                             color: #8FA6BC;
                             font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    // ================= ВОПРОС ПРО GOOGLE =================
+                    if (root.screen == 14) : VerticalLayout {
+                        spacing: 14px;
+                        Text { text: "Повысить качество распознавания этикеток с помощью Google аккаунта?"; color: #F2C14E; font-size: 18px; font-weight: 700; wrap: word-wrap; }
+                        Text {
+                            text: "Фото этикетки уходит в ваш Google Диск, превращается в Google Документ, текст возвращается в приложение, файл удаляется. Ответ 2-5 секунд, денег не требует. Без входа работает OCR.space: 500 фото в сутки, без аккаунта.";
+                            color: #A9C0D8;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                        BigBtn { label: "Да, войти в Google"; kind: 0; bh: 64px; clicked => { root.cloud_ask_yes(); } }
+                        BigBtn { label: "Нет, работать без Google"; kind: 1; bh: 64px; clicked => { root.cloud_ask_no(); } }
+                        Text {
+                            text: "Спросим один раз. Потом поставщика можно сменить в настройках.";
+                            color: #8FA6BC;
+                            font-size: 12px;
                             wrap: word-wrap;
                         }
                     }

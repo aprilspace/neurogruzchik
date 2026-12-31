@@ -1,9 +1,10 @@
-//! Облачный фолбэк распознавания этикетки (docs/PLAN.md §4).
+//! Облачный фолбэк распознавания этикетки (docs/PLAN.md §4.1).
 //!
-//! Один HTTPS-запрос на кадр, никаких моделей в APK. По умолчанию — OCR.space:
-//! аккаунт не нужен, ключ `helloworld` публичный и ограничен по частоте, поэтому
-//! в настройках можно указать свой. Сеть недоступна или лимит исчерпан — молча
-//! остаёмся на локальном результате: сканер не должен ждать облако.
+//! Один HTTPS-запрос на кадр, никаких моделей в APK. Поставщик выбирается в
+//! настройках: Google Drive (по умолчанию; вход в аккаунт, фото → Google Документ
+//! → текст) или OCR.space (аккаунт не нужен, 500 запросов в сутки с IP, ключ
+//! `helloworld` публичный). Сеть недоступна, лимит исчерпан или вход в Google не
+//! выполнен — молча остаёмся на локальном результате: сканер не ждёт облако.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,6 +13,8 @@ use std::time::Duration;
 
 use neurocore::label::{parse_label, LabelLine, LabelParse};
 use serde_json::Value;
+
+use crate::google_ocr::{self, GoogleConfig};
 
 const ENDPOINT: &str = "https://api.ocr.space/parse/image";
 /// Публичный тестовый ключ OCR.space: работает без регистрации, лимит общий.
@@ -29,18 +32,158 @@ static CALLS_TODAY: AtomicU64 = AtomicU64::new(0);
 static DAY_START: AtomicU64 = AtomicU64::new(0);
 /// Последний результат пришёл из облака (для пометки в интерфейсе).
 static LAST_CLOUD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Последняя облачная попытка: когда, чем, чем кончилась (экран сканера).
+static LAST_ATTEMPT_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LAST_PROVIDER: AtomicU64 = AtomicU64::new(0);
+static LAST_ERROR: Mutex<String> = Mutex::new(String::new());
+
+/// Что показать про облако: настройки, вход и последняя попытка.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CloudStatus {
+    pub enabled: bool,
+    pub provider: CloudProvider,
+    pub google_authorized: bool,
+    pub calls_today: u64,
+    pub daily_limit: u64,
+    pub last_attempt_ms: u64,
+    pub last_ok: bool,
+    pub last_provider: Option<CloudProvider>,
+    pub last_error: String,
+}
+
+pub fn status() -> CloudStatus {
+    let cfg = config();
+    let provider = match LAST_PROVIDER.load(Ordering::Relaxed) {
+        1 => Some(CloudProvider::Google),
+        2 => Some(CloudProvider::OcrSpace),
+        _ => None,
+    };
+    CloudStatus {
+        enabled: cfg.enabled,
+        provider: cfg.provider,
+        google_authorized: cfg.google.is_authorized(),
+        calls_today: CALLS_TODAY.load(Ordering::Relaxed),
+        daily_limit: DAILY_LIMIT,
+        last_attempt_ms: LAST_ATTEMPT_MS.load(Ordering::Relaxed),
+        last_ok: LAST_OK.load(Ordering::Relaxed),
+        last_provider: provider,
+        last_error: LAST_ERROR.lock().map(|e| e.clone()).unwrap_or_default(),
+    }
+}
+
+fn ago(ms: u64, now: u64) -> String {
+    let d = now.saturating_sub(ms) / 1000;
+    match d {
+        0..=4 => "только что".to_string(),
+        5..=59 => format!("{d} с назад"),
+        60..=3599 => format!("{} мин назад", d / 60),
+        _ => format!("{} ч назад", d / 3600),
+    }
+}
+
+impl CloudStatus {
+    /// Строка для экрана сканера: видно, включено ли облако и был ли облачный скан.
+    pub fn scanner_note(&self) -> String {
+        if !self.enabled {
+            return "Облако выключено: только локальное распознавание".to_string();
+        }
+        let who = match (self.provider, self.google_authorized) {
+            (CloudProvider::Google, true) => "Google (вход выполнен)".to_string(),
+            (CloudProvider::Google, false) => {
+                "Google без входа — сейчас работает OCR.space".to_string()
+            }
+            (CloudProvider::OcrSpace, _) => {
+                format!("OCR.space, сегодня {} из {}", self.calls_today, self.daily_limit)
+            }
+        };
+        let last = if self.last_attempt_ms == 0 {
+            "облачных сканов ещё не было".to_string()
+        } else {
+            let name = self.last_provider.map(|p| p.title()).unwrap_or("облако");
+            let tail = if self.last_ok {
+                "прочитано".to_string()
+            } else if self.last_error.is_empty() {
+                "не помогло".to_string()
+            } else {
+                format!("не помогло: {}", self.last_error)
+            };
+            format!(
+                "последний облачный скан: {name}, {} — {tail}",
+                ago(self.last_attempt_ms, now_ms())
+            )
+        };
+        format!("Облако: {who}. {last}")
+    }
+
+    /// Короткая строка для настроек: состояние входа и лимита.
+    pub fn settings_note(&self) -> String {
+        if !self.enabled {
+            return "Облачное распознавание выключено: сканер работает только локально.".to_string();
+        }
+        match (self.provider, self.google_authorized) {
+            (CloudProvider::Google, true) => {
+                "Google: вход выполнен, фото уходит в Google Документ и возвращается текстом.".to_string()
+            }
+            (CloudProvider::Google, false) => {
+                "Google выбран, но входа нет: пока работает OCR.space. Войдите, чтобы включить Google.".to_string()
+            }
+            (CloudProvider::OcrSpace, _) => format!(
+                "OCR.space: без аккаунта, 500 запросов в сутки с одного IP. Сегодня {} из {}.",
+                self.calls_today, self.daily_limit
+            ),
+        }
+    }
+}
+
+/// Поставщик облачного OCR (PLAN §4.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloudProvider {
+    Google,
+    OcrSpace,
+}
+
+impl CloudProvider {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CloudProvider::Google => "google",
+            CloudProvider::OcrSpace => "ocr_space",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "ocr_space" => CloudProvider::OcrSpace,
+            _ => CloudProvider::Google,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            CloudProvider::Google => "Google",
+            CloudProvider::OcrSpace => "OCR.space",
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CloudConfig {
     pub enabled: bool,
+    pub provider: CloudProvider,
     pub api_key: String,
+    pub google: GoogleConfig,
+    /// Спрашивали ли уже про вход в Google (PLAN §4.1: один раз).
+    pub google_asked: bool,
 }
 
 impl Default for CloudConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            provider: CloudProvider::Google,
             api_key: DEFAULT_KEY.to_string(),
+            google: GoogleConfig::default(),
+            google_asked: false,
         }
     }
 }
@@ -132,6 +275,11 @@ fn jpeg_for_upload(img: &image::DynamicImage) -> Result<Vec<u8>, String> {
 /// вызывающий обязан оставить локальный результат.
 pub fn recognize(cfg: &CloudConfig, img: &image::DynamicImage) -> Result<Vec<String>, String> {
     let jpeg = jpeg_for_upload(img)?;
+    recognize_jpeg(cfg, &jpeg)
+}
+
+/// OCR.space по готовому JPEG: один multipart-запрос.
+pub fn recognize_jpeg(cfg: &CloudConfig, jpeg: &[u8]) -> Result<Vec<String>, String> {
     let boundary = "----neurogruzchik-boundary";
     let mut body: Vec<u8> = Vec::with_capacity(jpeg.len() + 1024);
     let mut field = |name: &str, value: &str| {
@@ -149,7 +297,7 @@ pub fn recognize(cfg: &CloudConfig, img: &image::DynamicImage) -> Result<Vec<Str
     body.extend_from_slice(
         b"Content-Disposition: form-data; name=\"file\"; filename=\"label.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n",
     );
-    body.extend_from_slice(&jpeg);
+    body.extend_from_slice(jpeg);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
 
     let agent = ureq::AgentBuilder::new().timeout(TIMEOUT).build();
@@ -200,11 +348,35 @@ pub fn config() -> CloudConfig {
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
             .map(|v| CloudConfig {
                 enabled: v.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+                provider: CloudProvider::from_str(
+                    v.get("provider").and_then(Value::as_str).unwrap_or("google"),
+                ),
                 api_key: v
                     .get("api_key")
                     .and_then(Value::as_str)
                     .unwrap_or(DEFAULT_KEY)
                     .to_string(),
+                google: GoogleConfig {
+                    client_id: v
+                        .get("google")
+                        .and_then(|g| g.get("client_id"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    client_secret: v
+                        .get("google")
+                        .and_then(|g| g.get("client_secret"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    refresh_token: v
+                        .get("google")
+                        .and_then(|g| g.get("refresh_token"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                },
+                google_asked: v.get("google_asked").and_then(Value::as_bool).unwrap_or(false),
             })
             .unwrap_or_default();
         *guard = Some(loaded);
@@ -225,10 +397,16 @@ pub fn set_config(cfg: CloudConfig) {
     }
     let path = CONFIG_PATH.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(p) = path {
+        let q = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".to_string());
         let json = format!(
-            "{{\"enabled\":{},\"api_key\":{}}}",
+            "{{\"enabled\":{},\"provider\":{},\"api_key\":{},\"google_asked\":{},\"google\":{{\"client_id\":{},\"client_secret\":{},\"refresh_token\":{}}}}}",
             cfg.enabled,
-            serde_json::to_string(cfg.api_key.trim()).unwrap_or_else(|_| "\"\"".to_string())
+            q(cfg.provider.as_str()),
+            q(cfg.api_key.trim()),
+            cfg.google_asked,
+            q(cfg.google.client_id.trim()),
+            q(cfg.google.client_secret.trim()),
+            q(cfg.google.refresh_token.trim())
         );
         let _ = std::fs::write(p, json);
     }
@@ -275,10 +453,80 @@ pub fn try_recognize(img: &image::DynamicImage) -> Option<LabelParse> {
     }
     LAST_CALL_MS.store(now, Ordering::Relaxed);
     CALLS_TODAY.fetch_add(1, Ordering::Relaxed);
-    match recognize(&cfg, img) {
-        Ok(lines) => Some(parse_cloud_lines(&lines)),
-        Err(_) => None,
+    LAST_ATTEMPT_MS.store(now, Ordering::Relaxed);
+    // Google выбран, но входа нет — молча работаем через OCR.space (PLAN §4.1).
+    let used_google = cfg.provider == CloudProvider::Google && cfg.google.is_authorized();
+    LAST_PROVIDER.store(if used_google { 1 } else { 2 }, Ordering::Relaxed);
+    let result = if used_google {
+        jpeg_for_upload(img).and_then(|jpeg| google_ocr::recognize(&cfg.google, &jpeg))
+    } else {
+        recognize(&cfg, img)
+    };
+    match result {
+        Ok(lines) => {
+            LAST_OK.store(true, Ordering::Relaxed);
+            if let Ok(mut e) = LAST_ERROR.lock() {
+                e.clear();
+            }
+            Some(parse_cloud_lines(&lines))
+        }
+        Err(e) => {
+            LAST_OK.store(false, Ordering::Relaxed);
+            if let Ok(mut slot) = LAST_ERROR.lock() {
+                *slot = e;
+            }
+            None
+        }
     }
+}
+
+/// Ручной облачный скан по кнопке: игнорирует паузу между кадрами, но не
+/// суточный лимит. Возвращает разбор и причину ошибки для интерфейса.
+pub fn recognize_now(img: &image::DynamicImage) -> Result<LabelParse, String> {
+    let cfg = config();
+    if !cfg.enabled {
+        return Err("облако выключено в настройках".to_string());
+    }
+    let now = now_ms();
+    let day = day_number(now);
+    if DAY_START.load(Ordering::Relaxed) != day {
+        DAY_START.store(day, Ordering::Relaxed);
+        CALLS_TODAY.store(0, Ordering::Relaxed);
+    }
+    if CALLS_TODAY.load(Ordering::Relaxed) >= DAILY_LIMIT {
+        return Err(format!("суточный лимит облака исчерпан: {DAILY_LIMIT}"));
+    }
+    LAST_CALL_MS.store(now, Ordering::Relaxed);
+    CALLS_TODAY.fetch_add(1, Ordering::Relaxed);
+    LAST_ATTEMPT_MS.store(now, Ordering::Relaxed);
+    let used_google = cfg.provider == CloudProvider::Google && cfg.google.is_authorized();
+    LAST_PROVIDER.store(if used_google { 1 } else { 2 }, Ordering::Relaxed);
+    let result = if used_google {
+        jpeg_for_upload(img).and_then(|jpeg| google_ocr::recognize(&cfg.google, &jpeg))
+    } else {
+        recognize(&cfg, img)
+    };
+    match result {
+        Ok(lines) => {
+            LAST_OK.store(true, Ordering::Relaxed);
+            if let Ok(mut e) = LAST_ERROR.lock() {
+                e.clear();
+            }
+            Ok(parse_cloud_lines(&lines))
+        }
+        Err(e) => {
+            LAST_OK.store(false, Ordering::Relaxed);
+            if let Ok(mut slot) = LAST_ERROR.lock() {
+                *slot = e.clone();
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Нужно ли спросить про Google-аккаунт: выбран Google, входа нет, ещё не спрашивали.
+pub fn should_ask_google(cfg: &CloudConfig) -> bool {
+    cfg.enabled && cfg.provider == CloudProvider::Google && !cfg.google.is_authorized() && !cfg.google_asked
 }
 
 pub fn mark_cloud(was: bool) {
@@ -293,6 +541,125 @@ mod tests {
         "IsErroredOnProcessing": false,
         "ErrorMessage": null
     }"#;
+
+    fn st(
+        enabled: bool,
+        provider: CloudProvider,
+        authorized: bool,
+        last: Option<(u64, bool, CloudProvider, &str)>,
+        calls: u64,
+    ) -> CloudStatus {
+        CloudStatus {
+            enabled,
+            provider,
+            google_authorized: authorized,
+            calls_today: calls,
+            daily_limit: DAILY_LIMIT,
+            last_attempt_ms: last.map(|l| l.0).unwrap_or(0),
+            last_ok: last.map(|l| l.1).unwrap_or(false),
+            last_provider: last.map(|l| l.2),
+            last_error: last.map(|l| l.3.to_string()).unwrap_or_default(),
+        }
+    }
+
+    #[test]
+    fn scanner_note_says_cloud_is_off() {
+        let note = st(false, CloudProvider::Google, true, None, 0).scanner_note();
+        assert!(note.contains("Облако выключено"), "нет явного выключения: {note}");
+    }
+
+    #[test]
+    fn scanner_note_names_provider_and_last_scan() {
+        let now = super::now_ms();
+        let note = st(
+            true,
+            CloudProvider::Google,
+            true,
+            Some((now.saturating_sub(120_000), true, CloudProvider::Google, "")),
+            1,
+        )
+        .scanner_note();
+        assert!(note.contains("Google (вход выполнен)"), "нет поставщика: {note}");
+        assert!(note.contains("последний облачный скан: Google"), "нет факта скана: {note}");
+        assert!(note.contains("прочитано"), "нет результата: {note}");
+        assert!(note.contains("мин назад"), "нет времени: {note}");
+    }
+
+    #[test]
+    fn scanner_note_shows_google_fallback_and_errors() {
+        let now = super::now_ms();
+        let note = st(
+            true,
+            CloudProvider::Google,
+            false,
+            Some((now, false, CloudProvider::OcrSpace, "лимит")),
+            0,
+        )
+        .scanner_note();
+        assert!(note.contains("Google без входа"), "нет фолбэка: {note}");
+        assert!(note.contains("OCR.space"), "не назван фактический поставщик: {note}");
+        assert!(note.contains("не помогло: лимит"), "нет причины: {note}");
+    }
+
+    #[test]
+    fn scanner_note_counts_ocr_space_quota() {
+        let note = st(true, CloudProvider::OcrSpace, false, None, 3).scanner_note();
+        assert!(note.contains("сегодня 3 из"), "нет счётчика: {note}");
+        assert!(note.contains("ещё не было"), "нет отметки об отсутствии сканов: {note}");
+    }
+
+    #[test]
+    fn settings_note_explains_each_state() {
+        assert!(st(false, CloudProvider::Google, true, None, 0)
+            .settings_note()
+            .contains("выключено"));
+        assert!(st(true, CloudProvider::Google, true, None, 0)
+            .settings_note()
+            .contains("вход выполнен"));
+        assert!(st(true, CloudProvider::Google, false, None, 0)
+            .settings_note()
+            .contains("входа нет"));
+        assert!(st(true, CloudProvider::OcrSpace, false, None, 7)
+            .settings_note()
+            .contains("7 из"));
+    }
+
+    #[test]
+    fn config_roundtrip_keeps_provider_and_google() {
+        let dir = std::env::temp_dir().join(format!("ng-cloud-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        init(&dir);
+        let cfg = CloudConfig {
+            enabled: false,
+            provider: CloudProvider::OcrSpace,
+            api_key: "k".into(),
+            google: GoogleConfig {
+                client_id: "id".into(),
+                client_secret: "sec".into(),
+                refresh_token: "ref".into(),
+            },
+            google_asked: true,
+        };
+        set_config(cfg.clone());
+        // Сбросить кэш: читаем из файла заново.
+        *CONFIG.lock().unwrap() = None;
+        assert_eq!(config(), cfg);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ask_google_only_once_without_login() {
+        let mut cfg = CloudConfig::default();
+        assert!(should_ask_google(&cfg), "по умолчанию Google без входа — спросить");
+        cfg.google_asked = true;
+        assert!(!should_ask_google(&cfg), "второй раз не спрашиваем");
+        cfg.google_asked = false;
+        cfg.enabled = false;
+        assert!(!should_ask_google(&cfg), "выключенное облако не спрашиваем");
+        cfg.enabled = true;
+        cfg.provider = CloudProvider::OcrSpace;
+        assert!(!should_ask_google(&cfg), "OCR.space не требует входа");
+    }
 
     #[test]
     fn reads_lines_from_ocr_space_answer() {
@@ -352,8 +719,8 @@ mod tests {
     #[test]
     fn default_key_is_used_when_field_is_blank() {
         let cfg = CloudConfig {
-            enabled: true,
             api_key: "   ".to_string(),
+            ..CloudConfig::default()
         };
         assert_eq!(cfg.key(), DEFAULT_KEY);
     }

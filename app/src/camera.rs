@@ -13,7 +13,7 @@ use camera::{
     RgbConverter, SubscriptionOptions,
 };
 
-use crate::image_ops::{downscale_rgba, rotate_rgb_into, rotate_rgba};
+use crate::image_ops::{downscale_rgba, rotate_rgb_into};
 
 pub struct CameraCallbacks {
     pub on_preview: Box<dyn Fn(Vec<u8>, u32, u32) + Send>,
@@ -146,17 +146,13 @@ fn run_camera(
         };
         if need_preview {
             last_preview = now;
-            // Человеку показываем кадр так, как его видит OCR: ориентацию выбирает программа.
-            let upright = crate::ocr::preferred_rotation() % 360;
+            // Превью всегда прямое (docs/CONTEXT.md §0.4): только сенсорный поворот,
+            // без доворотов по `preferred_rotation`. Иначе картинка «прыгает» между
+            // кадрами, пока OCR перебирает ориентации.
             let src: &[u8] = ocr_frame
                 .as_deref()
                 .unwrap_or(if rot % 360 == 0 { &rgb_buf } else { &rot_buf });
             let (rgba, pw, ph) = downscale_rgba(src, rw, rh, 480);
-            let (rgba, pw, ph) = if upright == 0 {
-                (rgba, pw, ph)
-            } else {
-                rotate_rgba(&rgba, pw, ph, upright)
-            };
             (cb.on_preview)(rgba, pw, ph);
         }
         if need_ocr {

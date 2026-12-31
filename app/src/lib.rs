@@ -11,6 +11,7 @@ mod android_glue;
 #[cfg(target_os = "android")]
 mod camera;
 mod cloud_ocr;
+mod google_ocr;
 mod dataset;
 mod image_ops;
 mod ocr;
@@ -461,6 +462,10 @@ impl Controller {
                 dataset::init(dir, (settings.autotrain_limit_mb.max(0.0) * 1024.0 * 1024.0) as u64);
                 dataset::set_autotrain(settings.autotrain);
             }
+        }
+        // PLAN §4.1: без входа в Google спрашиваем один раз — при запуске.
+        if cloud_ocr::should_ask_google(&cloud_ocr::config()) {
+            c.borrow().ui.set_screen(14);
         }
         c
     }
@@ -1197,6 +1202,26 @@ impl Controller {
         ui.set_settings_descent_penalty(format!("{}", round1(s.descent_penalty_m)).into());
         ui.set_settings_climb_seconds(format!("{}", round1(s.climb_seconds)).into());
         ui.set_settings_descent_seconds(format!("{}", round1(s.descent_seconds)).into());
+        let cloud = cloud_ocr::config();
+        let cloud_status = cloud_ocr::status();
+        ui.set_cloud_enabled(cloud.enabled);
+        ui.set_cloud_label(
+            if cloud.enabled { "Облако: включено" } else { "Облако: выключено" }.into(),
+        );
+        ui.set_cloud_provider_label(format!("Поставщик: {}", cloud.provider.title()).into());
+        ui.set_cloud_status_note(cloud_status.settings_note().into());
+        ui.set_cloud_google_id(cloud.google.client_id.clone().into());
+        ui.set_cloud_google_secret(cloud.google.client_secret.clone().into());
+        ui.set_cloud_google_label(
+            if google_ocr::login_busy() {
+                "Вход в Google…"
+            } else if cloud.google.is_authorized() {
+                "Google: вход выполнен"
+            } else {
+                "Войти в Google"
+            }
+            .into(),
+        );
         ui.set_autotrain_enabled(s.autotrain);
         ui.set_autotrain_label(
             if s.autotrain { "Автообучение: включено" } else { "Автообучение: выключено" }.into(),
@@ -2220,9 +2245,9 @@ impl Controller {
                         s.ui.set_scan_frozen(true);
                         s.ui.set_scan_user_edited(true);
                         s.ui.set_scan_status(
-                            "Восстановлено после сбоя — проверьте поля и подтвердите".into(),
+                            "Черновик этикетки восстановлен — проверьте поля и подтвердите".into(),
                         );
-                        s.toast("Поля восстановлены после сбоя");
+                        s.toast("Поля восстановлены из черновика");
                     }
                     None => s.toast(""),
                 }
@@ -2243,7 +2268,15 @@ impl Controller {
                 let s = cc.borrow();
                 s.scanner.tick();
                 s.refresh_autotrain_note();
+                s.ui.set_scan_cloud_note(cloud_ocr::status().scanner_note().into());
                 s.save_scan_draft();
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_scan_cloud(move || {
+                let s = cc.borrow();
+                s.scanner.request_cloud_scan();
             });
         }
         {
@@ -3442,6 +3475,23 @@ impl Controller {
                     s.state.confirm_schema_until = None;
                     s.refresh_confirm_labels();
                 }
+                if let Some(result) = google_ocr::take_login_result() {
+                    match result {
+                        Ok(refresh) => {
+                            let mut cfg = cloud_ocr::config();
+                            cfg.google.refresh_token = refresh;
+                            cfg.provider = cloud_ocr::CloudProvider::Google;
+                            cfg.google_asked = true;
+                            cloud_ocr::set_config(cfg);
+                            s.refresh_all();
+                            s.toast("Google: вход выполнен, облако работает через Google");
+                        }
+                        Err(e) => {
+                            s.toast(&format!("Google: {e}"));
+                            s.refresh_all();
+                        }
+                    }
+                }
             });
         }
 
@@ -3475,6 +3525,126 @@ impl Controller {
                 s.after_territory_change();
                 s.refresh_all();
                 s.toast("Настройки сохранены, время маршрута пересчитано");
+            });
+        }
+
+        // Облако: включение, поставщик, ключи, вход в Google (PLAN §4.1).
+        {
+            let cc = c.clone();
+            ui.on_cloud_toggle(move || {
+                let s = cc.borrow();
+                let mut cfg = cloud_ocr::config();
+                cfg.enabled = !cfg.enabled;
+                cloud_ocr::set_config(cfg.clone());
+                s.refresh_all();
+                s.toast(if cfg.enabled {
+                    "Облако включено: неполный разбор перечитывается облаком"
+                } else {
+                    "Облако выключено: только локальное распознавание"
+                });
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_cloud_provider_toggle(move || {
+                let s = cc.borrow();
+                let mut cfg = cloud_ocr::config();
+                cfg.provider = match cfg.provider {
+                    cloud_ocr::CloudProvider::Google => cloud_ocr::CloudProvider::OcrSpace,
+                    cloud_ocr::CloudProvider::OcrSpace => cloud_ocr::CloudProvider::Google,
+                };
+                cloud_ocr::set_config(cfg.clone());
+                s.refresh_all();
+                s.toast(&format!("Поставщик облака: {}", cfg.provider.title()));
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_cloud_save_key(move || {
+                let s = cc.borrow();
+                let mut cfg = cloud_ocr::config();
+                cfg.api_key = s.ui.get_cloud_key().trim().to_string();
+                cloud_ocr::set_config(cfg);
+                s.refresh_all();
+                s.toast("Ключ OCR.space сохранён");
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_cloud_google_save(move || {
+                let s = cc.borrow();
+                let mut cfg = cloud_ocr::config();
+                cfg.google.client_id = s.ui.get_cloud_google_id().trim().to_string();
+                cfg.google.client_secret = s.ui.get_cloud_google_secret().trim().to_string();
+                cloud_ocr::set_config(cfg.clone());
+                s.refresh_all();
+                s.toast(if cfg.google.has_client() {
+                    "Ключи Google сохранены, теперь «Войти в Google»"
+                } else {
+                    "Нужны и client ID, и client secret"
+                });
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_cloud_google_login(move || {
+                let s = cc.borrow();
+                let cfg = cloud_ocr::config();
+                if cfg.google.is_authorized() {
+                    s.toast("Google: вход уже выполнен");
+                    return;
+                }
+                if !cfg.google.has_client() {
+                    s.toast("Сначала сохраните client ID и client secret Google");
+                    return;
+                }
+                google_ocr::start_login(cfg.google.clone());
+                s.ui.set_cloud_google_label("Вход в Google…".into());
+                s.toast("Открываю браузер: войдите в Google и вернитесь в приложение");
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_cloud_google_logout(move || {
+                let s = cc.borrow();
+                let mut cfg = cloud_ocr::config();
+                cfg.google.refresh_token.clear();
+                cloud_ocr::set_config(cfg);
+                s.refresh_all();
+                s.toast("Google: выход выполнен, облако работает через OCR.space");
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_cloud_ask_yes(move || {
+                let s = cc.borrow();
+                let cfg = cloud_ocr::config();
+                let mut cfg = cfg;
+                cfg.google_asked = true;
+                cfg.provider = cloud_ocr::CloudProvider::Google;
+                cloud_ocr::set_config(cfg.clone());
+                s.ui.set_screen(7);
+                s.refresh_all();
+                if cfg.google.has_client() {
+                    google_ocr::start_login(cfg.google.clone());
+                    s.ui.set_cloud_google_label("Вход в Google…".into());
+                    s.toast("Открываю браузер для входа в Google");
+                } else {
+                    s.toast("Введите client ID и client secret Google ниже и нажмите «Войти»");
+                }
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_cloud_ask_no(move || {
+                let s = cc.borrow();
+                let mut cfg = cloud_ocr::config();
+                cfg.google_asked = true;
+                cfg.provider = cloud_ocr::CloudProvider::OcrSpace;
+                cloud_ocr::set_config(cfg);
+                s.ui.set_screen(0);
+                s.refresh_all();
+                s.toast("Работаем без Google: облако через OCR.space");
             });
         }
 
