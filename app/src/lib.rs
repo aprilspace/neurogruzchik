@@ -33,6 +33,12 @@ use std::rc::Rc;
 /// Ключ черновика распознанной этикетки в базе (восстановление после сбоя).
 const SCAN_DRAFT_KEY: &str = "scan_draft";
 
+/// Номера экранов `app/ui/app.slint`. Один номер — один экран: 14 был занят дважды
+/// (вопрос про Google и редактор схемы), из-за чего первый запуск открывался в
+/// редакторе схемы и вопрос был недоступен.
+const SCREEN_ASK_GOOGLE: i32 = 16;
+const SCREEN_MAP_EDIT: i32 = 14;
+
 /// Откуда построен текущий маршрут: нужен, чтобы пересобрать его после
 /// перетаскивания контейнера и правки расстояний.
 #[derive(Clone)]
@@ -465,7 +471,7 @@ impl Controller {
         }
         // PLAN §4.1: без входа в Google спрашиваем один раз — при запуске.
         if cloud_ocr::should_ask_google(&cloud_ocr::config()) {
-            c.borrow().ui.set_screen(14);
+            c.borrow().ui.set_screen(SCREEN_ASK_GOOGLE);
         }
         c
     }
@@ -2805,6 +2811,13 @@ impl Controller {
             ui.on_map_edit_toggle(move || {
                 let mut s = cc.borrow_mut();
                 if !s.state.expert {
+                    // Страховка от застревания: экран редактора всегда должен закрываться.
+                    if s.ui.get_screen() == SCREEN_MAP_EDIT {
+                        s.state.map_edit = false;
+                        s.state.map_lock = None;
+                        s.ui.set_map_edit(false);
+                        s.ui.set_screen(6);
+                    }
                     s.toast("Редактор схемы доступен только в режиме эксперта");
                     return;
                 }
@@ -2814,8 +2827,8 @@ impl Controller {
                     s.state.map_lock = Some(map_view(&s.state.board.territory));
                     s.refresh_map();
                     s.ui.set_map_edit(true);
-                    // Отдельный экран 14 вне ScrollView: прокрутка не перехватывает перетаскивание пальцем.
-                    s.ui.set_screen(14);
+                    // Отдельный экран вне ScrollView: прокрутка не перехватывает перетаскивание пальцем.
+                    s.ui.set_screen(SCREEN_MAP_EDIT);
                     s.toast("Редактор схемы включён: перетаскивайте контейнеры");
                 } else {
                     s.state.map_edit = false;
@@ -3930,6 +3943,32 @@ mod tests {
         assert!(ui.contains("root.undo();"), "кнопка зовёт колбэк");
         assert!(ui.contains("undo_visible"), "видимость кнопки ведёт Rust");
         assert!(ui.contains("Отменить"), "подпись кнопки на месте");
+    }
+
+    /// Один номер экрана — один блок контента. Дубль 14 (вопрос про Google и
+    /// редактор схемы) запирал приложение в редакторе при первом запуске.
+    #[test]
+    fn ui_screen_numbers_are_unique() {
+        let ui = include_str!("../ui/app.slint");
+        let mut seen: Vec<i32> = Vec::new();
+        for line in ui.lines() {
+            let t = line.trim();
+            let Some(rest) = t.strip_prefix("if (root.screen == ") else {
+                continue;
+            };
+            let Some((num, tail)) = rest.split_once(')') else {
+                continue;
+            };
+            if !tail.trim_start().starts_with(':') {
+                continue;
+            }
+            let n: i32 = num.trim().parse().expect("номер экрана");
+            assert!(!seen.contains(&n), "экран {n} описан в app.slint дважды");
+            seen.push(n);
+        }
+        assert!(seen.contains(&SCREEN_MAP_EDIT), "редактор схемы есть");
+        assert!(seen.contains(&SCREEN_ASK_GOOGLE), "вопрос про Google есть");
+        assert_ne!(SCREEN_ASK_GOOGLE, SCREEN_MAP_EDIT, "разные экраны");
     }
 
     #[test]

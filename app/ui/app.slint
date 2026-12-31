@@ -1552,7 +1552,8 @@ export component MainWindow inherits Window {
                     }
 
                     // ================= ВОПРОС ПРО GOOGLE =================
-                    if (root.screen == 14) : VerticalLayout {
+                    // Экран 16, не 14: 14 занят редактором схемы вне ScrollView.
+                    if (root.screen == 16) : VerticalLayout {
                         spacing: 14px;
                         Text { text: "Повысить качество распознавания этикеток с помощью Google аккаунта?"; color: #F2C14E; font-size: 18px; font-weight: 700; wrap: word-wrap; }
                         Text {
