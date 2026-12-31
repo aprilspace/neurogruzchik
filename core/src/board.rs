@@ -70,6 +70,21 @@ impl Board {
         self.rolls.iter_mut().find(|r| r.id == id)
     }
 
+    /// Задания для списка: подстрока `query` (id или название, регистр не важен) и,
+    /// при `only_incomplete`, только задания, где остались несобранные ролики.
+    pub fn filter_tasks<'a>(&'a self, query: &str, only_incomplete: bool) -> Vec<&'a Task> {
+        let q = query.trim().to_lowercase();
+        self.tasks
+            .iter()
+            .filter(|t| {
+                (!only_incomplete || t.collected_count() < t.items.len())
+                    && (q.is_empty()
+                        || t.id.to_lowercase().contains(&q)
+                        || t.title.to_lowercase().contains(&q))
+            })
+            .collect()
+    }
+
     pub fn task(&self, id: &str) -> Option<&Task> {
         self.tasks.iter().find(|t| t.id == id)
     }
@@ -917,6 +932,33 @@ mod tests {
             next_task: 1,
             next_history: 1,
         }
+    }
+
+    #[test]
+    fn filter_tasks_by_title_and_id() {
+        let mut b = fresh_board();
+        let a = b.create_task("Заказ 42", &[], 1_700_000_000);
+        let _c = b.create_task("Сборка утра", &[], 1_700_000_000);
+        let hit = b.filter_tasks("заказ", false);
+        assert_eq!(hit.len(), 1, "по названию");
+        assert_eq!(hit[0].id, a);
+        assert_eq!(b.filter_tasks(&a.to_lowercase(), false).len(), 1, "по id");
+        assert_eq!(b.filter_tasks("  ", false).len(), b.tasks.len(), "пустой запрос — все");
+        assert!(b.filter_tasks("нет такого", false).is_empty());
+    }
+
+    #[test]
+    fn filter_tasks_only_incomplete_skips_fully_collected() {
+        let mut b = fresh_board();
+        let ids: Vec<String> = b.rolls.iter().take(2).map(|r| r.id.clone()).collect();
+        let t = b.create_task("Полный", &ids, 1_700_000_000);
+        for id in &ids {
+            assert!(b.mark_collected(&t, id, true, 1_700_000_000));
+        }
+        let partial = b.create_task("Частичный", &ids[..1], 1_700_000_000);
+        let open = b.filter_tasks("", true);
+        assert!(open.iter().all(|x| x.id != t), "собранное задание скрыто");
+        assert!(open.iter().any(|x| x.id == partial), "частичное задание видно");
     }
 
     #[test]

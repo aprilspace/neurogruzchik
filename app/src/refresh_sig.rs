@@ -99,9 +99,11 @@ pub fn rolls_sig(rolls: &[Roll], selected: &BTreeSet<String>, query: &str, tsig:
 }
 
 /// Всё, от чего зависит список заданий.
-pub fn tasks_sig(tasks: &[Task], tsig: u64) -> u64 {
+pub fn tasks_sig(tasks: &[Task], tsig: u64, query: &str, only_incomplete: bool) -> u64 {
     finish(|h| {
         tsig.hash(h);
+        query.hash(h);
+        only_incomplete.hash(h);
         tasks.len().hash(h);
         for t in tasks {
             t.id.hash(h);
@@ -160,6 +162,15 @@ mod tests {
             created_at: 0,
             updated_at: 0,
         }
+    }
+
+    #[test]
+    fn tasks_sig_reacts_to_filter() {
+        let t: Vec<neurocore::Task> = Vec::new();
+        let base = super::tasks_sig(&t, 7, "", false);
+        assert_ne!(base, super::tasks_sig(&t, 7, "заказ", false), "запрос не влияет");
+        assert_ne!(base, super::tasks_sig(&t, 7, "", true), "флаг не влияет");
+        assert_eq!(base, super::tasks_sig(&t, 7, "", false), "одинаковые данные — одинаковый отпечаток");
     }
 
     #[test]

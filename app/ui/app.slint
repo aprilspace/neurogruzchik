@@ -364,6 +364,9 @@ export component MainWindow inherits Window {
     // Ролики
     in-out property <[RollRow]> rolls;
     in-out property <string> search_text: "";
+    in-out property <string> task_search_text: "";
+    in-out property <bool> task_only_incomplete: false;
+    in-out property <string> tasks_count: "";
     in-out property <string> rolls_info: "";
 
     // Карточка ролика
@@ -486,6 +489,8 @@ export component MainWindow inherits Window {
     callback territory_reset();
     callback set_mode(bool);
     callback search_changed(string);
+    callback task_search_changed(string);
+    callback task_filter_toggle();
     callback search_clear();
     callback detail_back();
     callback route_open();
@@ -862,6 +867,27 @@ export component MainWindow inherits Window {
                     if (root.screen == 3) : VerticalLayout {
                         spacing: 10px;
                         Text { text: "Задания"; color: #F2C14E; font-size: 20px; font-weight: 700; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text { text: "Поиск по заданиям"; color: #A9C0D8; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                            LineEdit {
+                                text <=> root.task_search_text;
+                                placeholder-text: "Номер или название";
+                                height: 52px;
+                                font-size: 16px;
+                                horizontal-stretch: 1;
+                                edited(t) => { root.task_search_changed(t); }
+                            }
+                            MiniBtn {
+                                label: root.task_only_incomplete ? "Все" : "Несобранные";
+                                kind: root.task_only_incomplete ? 0 : 1;
+                                bw: 132px;
+                                bh: 52px;
+                                fs: 13px;
+                                clicked => { root.task_filter_toggle(); }
+                            }
+                        }
+                        Text { text: root.tasks_count; color: #8FA6BC; font-size: 12px; }
                         BigBtn { label: root.sel_task_label; kind: 0; bh: 58px; clicked => { root.task_new(); } }
                         FieldBox { label: "Название нового задания"; placeholder: "Например: Заказ № 42"; hint: "Необязательно. Если пусто, задание получит номер автоматически."; ih: 50px; text <=> root.new_task_title; }
                         Text { text: root.tasks_info; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }

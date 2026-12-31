@@ -50,6 +50,8 @@ struct AppState {
     route_back_screen: i32,
     anim_t: f64,
     search: String,
+    task_search: String,
+    task_only_incomplete: bool,
     expert: bool,
     picker_mode: i32,
     picker_step: i32,
@@ -100,6 +102,8 @@ impl AppState {
             route_back_screen: 0,
             anim_t: 0.0,
             search: String::new(),
+            task_search: String::new(),
+            task_only_incomplete: false,
             expert: false,
             picker_mode: 0,
             picker_step: 0,
@@ -410,6 +414,17 @@ struct Controller {
 struct BuiltSigs {
     rolls: refresh_sig::Built,
     rolls_model: Option<Rc<VecModel<RollRow>>>,
+    tasks: Option<u64>,
+}
+
+impl BuiltSigs {
+    fn tasks_needs_build(&self, sig: u64) -> bool {
+        self.tasks != Some(sig)
+    }
+
+    fn set_tasks(&mut self, sig: u64) {
+        self.tasks = Some(sig);
+    }
 }
 
 impl Controller {
@@ -1104,23 +1119,35 @@ impl Controller {
             }
         }
 
-        // Экран заданий.
-        let mut trows: Vec<TextRow> = Vec::new();
-        for t in &b.tasks {
-            trows.push(TextRow {
-                id: t.id.clone().into(),
-                title: format!("{} - {}", t.id, t.title).into(),
-                subtitle: format!(
-                    "{} | собрано {} из {} | создано {}",
-                    t.status.label(),
-                    t.collected_count(),
-                    t.items.len(),
-                    fmt_time(t.created_at)
-                )
-                .into(),
+        // Экран заданий: фильтр «только несобранные» и поиск по id/названию.
+        // Список перестраивается только при изменении данных или фильтра (A23).
+        let tsig = refresh_sig::territory_sig(&b.territory);
+        let sig = refresh_sig::tasks_sig(&b.tasks, tsig, &st.task_search, st.task_only_incomplete);
+        if self.built.borrow().tasks_needs_build(sig) {
+            let shown = b.filter_tasks(&st.task_search, st.task_only_incomplete);
+            let mut trows: Vec<TextRow> = Vec::new();
+            for t in &shown {
+                trows.push(TextRow {
+                    id: t.id.clone().into(),
+                    title: format!("{} - {}", t.id, t.title).into(),
+                    subtitle: format!(
+                        "{} | собрано {} из {} | создано {}",
+                        t.status.label(),
+                        t.collected_count(),
+                        t.items.len(),
+                        fmt_time(t.created_at)
+                    )
+                    .into(),
+                });
+            }
+            ui.set_tasks(ModelRc::new(VecModel::from(trows)));
+            ui.set_tasks_count(if shown.len() == b.tasks.len() {
+                format!("Всего заданий: {}", b.tasks.len()).into()
+            } else {
+                format!("Показано {} из {}", shown.len(), b.tasks.len()).into()
             });
+            self.built.borrow_mut().set_tasks(sig);
         }
-        ui.set_tasks(ModelRc::new(VecModel::from(trows)));
         ui.set_tasks_info(
             "Отметьте ролики в списке «Ролики» кнопкой «+» или создайте задание и добавьте ролики прямо в нём кнопкой «+ Добавить ролики в задание». Кнопка «Забрал» отмечает ролик выданным и обновляет прогресс."
                 .into(),
@@ -2044,6 +2071,35 @@ impl Controller {
                     },
                 );
                 s.search_timer.replace(Some(timer));
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_task_search_changed(move |t| {
+                let mut s = cc.borrow_mut();
+                s.state.task_search = t.to_string();
+                // Тот же приём, что для роликов: пересчёт после паузы, не на каждую букву.
+                let again = cc.clone();
+                let timer = slint::Timer::default();
+                timer.start(
+                    slint::TimerMode::SingleShot,
+                    std::time::Duration::from_millis(120),
+                    move || {
+                        again.borrow().refresh_all();
+                    },
+                );
+                s.search_timer.replace(Some(timer));
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_task_filter_toggle(move || {
+                let mut s = cc.borrow_mut();
+                s.state.task_only_incomplete = !s.state.task_only_incomplete;
+                let on = s.state.task_only_incomplete;
+                s.ui.set_task_only_incomplete(on);
+                drop(s);
+                cc.borrow().refresh_all();
             });
         }
         {
@@ -3681,6 +3737,15 @@ mod tests {
         let raw = encode_draft("2608", "14", "12,5").unwrap();
         assert!(decode_draft(&raw).is_some());
         assert_eq!(decode_draft(""), None, "после сохранения черновик пуст");
+    }
+
+    #[test]
+    fn ui_tasks_have_search_and_incomplete_filter() {
+        let ui = include_str!("../ui/app.slint");
+        assert!(ui.contains("callback task_search_changed(string);"), "нет поиска по заданиям");
+        assert!(ui.contains("root.task_filter_toggle()"), "нет переключателя фильтра");
+        assert!(ui.contains("\"Несобранные\""), "нет подписи фильтра");
+        assert!(ui.contains("root.tasks_count"), "нет строки «Показано N из M»");
     }
 
     #[test]
