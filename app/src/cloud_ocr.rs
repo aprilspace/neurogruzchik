@@ -24,9 +24,10 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 const DAILY_LIMIT: u64 = 400;
 /// Не чаще одного запроса в 8 с: камера шлёт кадры потоком, облако — не для потока.
 const MIN_GAP_MS: u64 = 8_000;
-/// Пауза после отказа провайдера по лимиту: 429 приходит волнами, а частые
-/// повторы только продлевают блокировку.
-const LIMIT_PAUSE_MS: u64 = 5 * 60 * 1000;
+/// Пауза после отказа по лимиту: первый 429 — минута, повторный подряд — пять.
+/// Долгая пауза сразу выглядела бы как «облако сломалось».
+const LIMIT_PAUSE_FIRST_MS: u64 = 60_000;
+const LIMIT_PAUSE_REPEAT_MS: u64 = 5 * 60 * 1000;
 
 static CONFIG: Mutex<Option<CloudConfig>> = Mutex::new(None);
 static CONFIG_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -42,11 +43,15 @@ static LAST_PROVIDER: AtomicU64 = AtomicU64::new(0);
 static LAST_ERROR: Mutex<String> = Mutex::new(String::new());
 /// До этого момента облако не трогаем: провайдер ответил 429.
 static LIMIT_UNTIL: AtomicU64 = AtomicU64::new(0);
+/// Сколько отказов по лимиту подряд: от этого зависит длина паузы.
+static LIMIT_HITS: AtomicU64 = AtomicU64::new(0);
 
 /// Что показать про облако: настройки, вход и последняя попытка.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CloudStatus {
     pub enabled: bool,
+    /// Сколько секунд ещё действует пауза после ответа 429.
+    pub pause_left_sec: u64,
     pub provider: CloudProvider,
     pub google_authorized: bool,
     pub calls_today: u64,
@@ -64,8 +69,11 @@ pub fn status() -> CloudStatus {
         2 => Some(CloudProvider::OcrSpace),
         _ => None,
     };
+    let now = now_ms();
+    let until = LIMIT_UNTIL.load(Ordering::Relaxed);
     CloudStatus {
         enabled: cfg.enabled,
+        pause_left_sec: until.saturating_sub(now) / 1000,
         provider: cfg.provider,
         google_authorized: cfg.google.is_authorized(),
         calls_today: CALLS_TODAY.load(Ordering::Relaxed),
@@ -102,6 +110,12 @@ impl CloudStatus {
                 format!("OCR.space, сегодня {} из {}", self.calls_today, self.daily_limit)
             }
         };
+        if self.pause_left_sec > 0 {
+            let mins = self.pause_left_sec.div_ceil(60).max(1);
+            return format!(
+                "Облако: {who}. Провайдер ответил «слишком часто», пауза ещё {mins} мин, дальше снова пробуем"
+            );
+        }
         let last = if self.last_attempt_ms == 0 {
             "облачных сканов ещё не было".to_string()
         } else {
@@ -325,6 +339,15 @@ pub fn recognize_jpeg(cfg: &CloudConfig, jpeg: &[u8]) -> Result<Vec<String>, Str
     Ok(lines)
 }
 
+/// Длина паузы по числу отказов подряд: 1 → минута, 2 и больше → пять минут.
+pub fn pause_for_hits(hits: u64) -> u64 {
+    if hits >= 2 {
+        LIMIT_PAUSE_REPEAT_MS
+    } else {
+        LIMIT_PAUSE_FIRST_MS
+    }
+}
+
 /// Отказ по лимиту провайдера (429, «rate limit», «too many»): нужна пауза,
 /// а не повтор на следующем кадре.
 pub fn is_limit_error(message: &str) -> bool {
@@ -543,6 +566,7 @@ fn run_cloud(cfg: &CloudConfig, img: &image::DynamicImage) -> Result<LabelParse,
     };
     match result {
         Ok(lines) => {
+            LIMIT_HITS.store(0, Ordering::Relaxed);
             LAST_OK.store(true, Ordering::Relaxed);
             if let Ok(mut e) = LAST_ERROR.lock() {
                 e.clear();
@@ -552,7 +576,8 @@ fn run_cloud(cfg: &CloudConfig, img: &image::DynamicImage) -> Result<LabelParse,
         Err(e) => {
             LAST_OK.store(false, Ordering::Relaxed);
             if is_limit_error(&e) {
-                LIMIT_UNTIL.store(now_ms() + LIMIT_PAUSE_MS, Ordering::Relaxed);
+                let hits = LIMIT_HITS.fetch_add(1, Ordering::Relaxed) + 1;
+                LIMIT_UNTIL.store(now_ms() + pause_for_hits(hits), Ordering::Relaxed);
             }
             if let Ok(mut slot) = LAST_ERROR.lock() {
                 *slot = e.clone();
@@ -653,6 +678,7 @@ mod tests {
     ) -> CloudStatus {
         CloudStatus {
             enabled,
+            pause_left_sec: 0,
             provider,
             google_authorized: authorized,
             calls_today: calls,
@@ -774,6 +800,24 @@ mod tests {
     }
 
     /// Реальный ответ OCR.space: текст этикетки достаётся из ParsedResults.
+    #[test]
+    fn limit_pause_grows_after_repeat() {
+        assert_eq!(pause_for_hits(1), 60_000, "первый отказ — минута");
+        assert_eq!(pause_for_hits(2), 300_000, "повтор подряд — пять минут");
+        assert_eq!(pause_for_hits(9), 300_000, "дольше пяти минут не растёт");
+    }
+
+    #[test]
+    fn note_explains_provider_pause() {
+        let mut st = st(true, CloudProvider::OcrSpace, true, None, 0);
+        st.pause_left_sec = 95;
+        let n = st.scanner_note();
+        assert!(n.contains("пауза"), "нет упоминания паузы: {n}");
+        assert!(n.contains("2 мин"), "пауза округляется вверх до минут: {n}");
+        st.pause_left_sec = 0;
+        assert!(!st.scanner_note().contains("пауза"), "без паузы о ней не говорим");
+    }
+
     #[test]
     fn limit_errors_are_recognised() {
         assert!(is_limit_error("облако недоступно: status code 429"));
