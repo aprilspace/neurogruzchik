@@ -963,7 +963,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn task_weight_sums_rolls_and_tracks_remaining() {
         let mut b = fresh_board();
         let ids: Vec<String> = b.rolls.iter().take(2).map(|r| r.id.clone()).collect();
@@ -979,6 +978,7 @@ mod tests {
         assert_eq!(b.task_weight_kg("нет-такого"), 0.0);
     }
 
+    #[test]
     fn filter_tasks_by_title_and_id() {
         let mut b = fresh_board();
         let a = b.create_task("Заказ 42", &[], 1_700_000_000);
