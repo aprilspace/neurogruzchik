@@ -74,9 +74,9 @@ fn dictionary_has_blank_at_zero() {
 
 #[test]
 fn model_yaml_parses_to_reference_config() {
-    let yaml = include_str!("../../models/ppocrv6_tiny_rec_cyrillic.yml");
+    let yaml = include_str!("../../models/ppocrv6_small_rec_cyrillic.yml");
     let cfg = PaddleInferenceConfig::from_yaml_str(yaml).expect("разбор yml");
-    assert_eq!(cfg.model_name.as_deref(), Some("PP-OCRv6_tiny_rec"));
+    assert_eq!(cfg.model_name.as_deref(), Some("PP-OCRv6_small_rec"));
     assert_eq!(cfg.color_order, Some(ColorOrder::Bgr));
     assert_eq!(cfg.rec_image_shape, Some([3, 48, 640]));
     assert_eq!(cfg.post_process_name.as_deref(), Some("CTCLabelDecode"));

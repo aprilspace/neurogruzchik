@@ -14,6 +14,8 @@ export struct HistRow { title: string, subtitle: string, }
 export struct MapLine { cmds: string, kind: int, }
 export struct MapBox { id: string, mx: float, my: float, mw: float, mh: float, label: string, kind: int, hi: bool, }
 export struct MapDot { mx: float, my: float, label: string, }
+export struct MapStop { mx: float, my: float, label: string, }
+export struct RouteStepRow { kind: int, badge: string, title: string, detail: string, level: int, cid: string, }
 export struct ContainerParamRow { id: string, title: string, sub: string, bays: int, shelves: int, selected: bool, }
 
 component BigBtn inherits Rectangle {
@@ -191,6 +193,9 @@ component MapCanvas inherits Rectangle {
     in property <bool> edit_mode: false;
     in property <int> floor: 1;
     in property <string> route_cmds: "";
+    in property <string> seg_cmds: "";
+    in property <[MapStop]> stops;
+    in property <string> floor_text: "";
     in property <bool> anim_on: false;
     in property <float> anim_mx: 0.0;
     in property <float> anim_my: 0.0;
@@ -326,6 +331,55 @@ component MapCanvas inherits Rectangle {
             overflow: elide;
         }
     }
+    if (root.seg_cmds != "") : Path {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        viewbox-width: 360;
+        viewbox-height: 380;
+        commands: root.seg_cmds;
+        fill: transparent;
+        stroke: #FFFFFF;
+        stroke-width: 6px;
+        opacity: 0.9;
+    }
+    for s in root.stops : Rectangle {
+        x: root.width * s.mx - 11px;
+        y: root.height * s.my - 11px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: #F2C14E;
+        border-width: 2px;
+        border-color: #0A1F33;
+        Text {
+            text: s.label;
+            color: #0F2235;
+            font-size: 12px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    if (root.floor_text != "") : Rectangle {
+        x: 8px;
+        y: 8px;
+        width: 76px;
+        height: 24px;
+        border-radius: 8px;
+        background: #0A1F33;
+        border-width: 1px;
+        border-color: #24486A;
+        Text {
+            text: root.floor_text;
+            color: #F2C14E;
+            font-size: 12px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
     if (root.anim_on && root.anim_label != "") : Rectangle {
         x: root.width * root.anim_mx - 9px;
         y: root.height * root.anim_my - 9px;
@@ -424,8 +478,14 @@ export component MainWindow inherits Window {
     in-out property <int> map_floor: 1;
     in-out property <bool> map_edit: false;
 
+    // Лента шагов маршрута
+    in-out property <[RouteStepRow]> route_steps;
+
     // Анимация маршрута на карте
     in-out property <string> route_cmds: "";
+    in-out property <string> anim_seg_cmds: "";
+    in-out property <[MapStop]> map_stops;
+    in-out property <string> map_floor_text: "";
     in-out property <bool> anim_on: true;
     in-out property <float> anim_mx: 0.0;
     in-out property <float> anim_my: 0.0;
@@ -1021,6 +1081,37 @@ export component MainWindow inherits Window {
                         Text { text: root.route_title; color: #F2C14E; font-size: 18px; font-weight: 700; wrap: word-wrap; }
                         Text { text: root.route_summary; color: #DCE7F3; font-size: 14px; wrap: word-wrap; }
                         if (root.route_task_id != "") : BigBtn { label: "Маршрут на карте"; sub: "анимация по этажам, возврат сюда"; kind: 0; bh: 56px; clicked => { root.task_route_map(root.route_task_id); } }
+                        if (root.route_steps.length > 0) : Text { text: "Лента маршрута"; color: #F2C14E; font-size: 16px; font-weight: 700; }
+                        for st in root.route_steps : Rectangle {
+                            background: st.kind == 3 ? #16344F : (st.kind == 1 || st.kind == 2 ? #1B3A2E : #102A42);
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: st.kind == 3 ? #2E5A82 : #24486A;
+                            HorizontalLayout {
+                                padding: 10px;
+                                spacing: 10px;
+                                Rectangle {
+                                    width: 28px;
+                                    height: 28px;
+                                    border-radius: 14px;
+                                    background: st.kind == 3 ? #F2C14E : (st.kind == 1 || st.kind == 2 ? #66BB6A : #24486A);
+                                    Text {
+                                        text: st.badge;
+                                        color: st.kind == 3 ? #0F2235 : #FFFFFF;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    horizontal-stretch: 1;
+                                    Text { text: st.title; color: #FFFFFF; font-size: 15px; font-weight: 700; wrap: word-wrap; }
+                                    Text { text: st.detail; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                                }
+                            }
+                        }
                         for s in root.stops : Rectangle {
                             background: #16344F;
                             border-radius: 14px;
@@ -1070,6 +1161,9 @@ export component MainWindow inherits Window {
                             boxes: root.map_boxes;
                             dots: root.map_dots;
                             route_cmds: root.route_cmds;
+                            seg_cmds: root.anim_seg_cmds;
+                            stops: root.map_stops;
+                            floor_text: root.map_floor_text;
                             anim_on: root.anim_on;
                             anim_mx: root.anim_mx;
                             anim_my: root.anim_my;

@@ -30,10 +30,10 @@ use crate::ocr_port::ctc::DecodedSequence;
 use crate::ocr_port::engine::OcrResult;
 use geo_types::Polygon;
 
-const DET_MODEL: &[u8] = include_bytes!("../models/ppocrv6_tiny_det.onnx");
-const DET_YAML: &str = include_str!("../models/ppocrv6_tiny_det.yml");
-const REC_MODEL: &[u8] = include_bytes!("../models/ppocrv6_tiny_rec_cyrillic.onnx");
-const REC_YAML: &str = include_str!("../models/ppocrv6_tiny_rec_cyrillic.yml");
+const DET_MODEL: &[u8] = include_bytes!("../models/ppocrv6_small_det.onnx");
+const DET_YAML: &str = include_str!("../models/ppocrv6_small_det.yml");
+const REC_MODEL: &[u8] = include_bytes!("../models/ppocrv6_small_rec_cyrillic.onnx");
+const REC_YAML: &str = include_str!("../models/ppocrv6_small_rec_cyrillic.yml");
 /// Детекция идёт на уменьшенной стороне: 640 вместо 960 даёт 2,25× меньше
 /// операций. Если детектор не нашёл ни одной рамки, кадр повторяется в 960
 /// (этап A, A25).
@@ -483,6 +483,34 @@ fn polygon_bounds(polygon: &Polygon<f64>, dims: (u32, u32)) -> (u32, u32, u32, u
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn models_are_small_cyrillic() {
+        assert!(
+            super::DET_MODEL.len() > 8_000_000,
+            "детектор не small: {} байт",
+            super::DET_MODEL.len()
+        );
+        assert!(
+            super::REC_MODEL.len() > 10_000_000,
+            "распознаватель не small: {} байт",
+            super::REC_MODEL.len()
+        );
+        assert!(
+            super::DET_YAML.contains("PP-OCRv6_small_det"),
+            "yml детектора не от small"
+        );
+        assert!(
+            super::REC_YAML.contains("PP-OCRv6_small_rec"),
+            "yml распознавателя не от small"
+        );
+        for ch in ["Ж", "Щ", "Я", "ё"] {
+            assert!(
+                super::REC_YAML.contains(ch),
+                "в словаре распознавателя нет кириллицы: {ch}"
+            );
+        }
+    }
+
     use super::*;
 
     /// QA раунд 6, Major №1: знак выпрямления должен проверяться на прод-функции,

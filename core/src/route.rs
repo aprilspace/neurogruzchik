@@ -797,6 +797,128 @@ fn heuristic_order(from_wh: &[f64], to_wh: &[f64], pair: &[Vec<f64>]) -> Vec<usi
     }
     order
 }
+
+/// Вид шага ленты маршрута.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteStepKind {
+    /// Выход со склада.
+    Start,
+    /// Подъём по лестнице по пути к остановке.
+    StairsUp,
+    /// Спуск по лестнице по пути к остановке.
+    StairsDown,
+    /// Остановка у контейнера.
+    Stop,
+    /// Возврат на склад.
+    Return,
+}
+
+/// Шаг ленты маршрута: склад → (лестница) → контейнер → … → склад.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RouteStep {
+    pub kind: RouteStepKind,
+    /// Номер остановки 1..N; 0 у выхода, лестницы и возврата.
+    pub number: u32,
+    pub title: String,
+    pub detail: String,
+    /// Этаж, на котором выполняется шаг (у лестницы — куда ведёт).
+    pub level: u8,
+    /// Метры пути до этого шага.
+    pub meters: f64,
+    /// Контейнер остановки; пусто у выхода, лестницы и возврата.
+    #[serde(default)]
+    pub container_id: String,
+}
+
+/// Лента шагов маршрута для человека: «склад → вход → этаж/лестница → контейнер →
+/// ячейка → … → возврат». Считается по готовому маршруту, без обращений к графу.
+pub fn route_steps(t: &Territory, r: &Route) -> Vec<RouteStep> {
+    let wh_label = t
+        .nodes
+        .iter()
+        .find(|n| n.kind == NodeKind::Warehouse)
+        .map(|n| n.label.clone())
+        .unwrap_or_else(|| "Склад".to_string());
+    let mut steps = Vec::with_capacity(r.stops.len() * 2 + 2);
+    let first_m = r.stops.first().map(|s| s.travel_m).unwrap_or(0.0);
+    steps.push(RouteStep {
+        kind: RouteStepKind::Start,
+        number: 0,
+        title: format!("Выход: {wh_label}"),
+        detail: if r.stops.is_empty() {
+            "остановок нет".to_string()
+        } else {
+            format!("до первой остановки {:.0} м", first_m)
+        },
+        level: 1,
+        meters: first_m,
+        container_id: String::new(),
+    });
+    let mut number = 0u32;
+    for s in &r.stops {
+        if s.climbs > 0 {
+            steps.push(RouteStep {
+                kind: RouteStepKind::StairsUp,
+                number: 0,
+                title: format!("Лестница: подъём на {} этаж", s.level),
+                detail: format!("по пути {:.0} м", s.travel_m),
+                level: s.level,
+                meters: s.travel_m,
+                container_id: String::new(),
+            });
+        } else if s.descents > 0 {
+            steps.push(RouteStep {
+                kind: RouteStepKind::StairsDown,
+                number: 0,
+                title: format!("Лестница: спуск на {} этаж", s.level),
+                detail: format!("по пути {:.0} м", s.travel_m),
+                level: s.level,
+                meters: s.travel_m,
+                container_id: String::new(),
+            });
+        }
+        number += 1;
+        let cells = s
+            .cells
+            .iter()
+            .map(|c| format!("{} — {} рол.", c.code, c.roll_ids.len()))
+            .collect::<Vec<_>>()
+            .join("; ");
+        let mut detail = format!("{} этаж · {:.0} м", s.level, s.travel_m);
+        if !cells.is_empty() {
+            detail.push_str(" · ");
+            detail.push_str(&cells);
+        }
+        if s.inside_m > 0.0 {
+            detail.push_str(&format!(" · внутри {:.0} м", s.inside_m));
+        }
+        steps.push(RouteStep {
+            kind: RouteStepKind::Stop,
+            number,
+            title: format!("{}. {} ({})", number, s.container_name, s.container_kind),
+            detail,
+            level: s.level,
+            meters: s.travel_m,
+            container_id: s.container_id.clone(),
+        });
+    }
+    let mut back = format!("{:.0} м", r.return_m);
+    if r.return_climbs > 0 {
+        back.push_str(" · подъём по лестнице");
+    }
+    steps.push(RouteStep {
+        kind: RouteStepKind::Return,
+        number: 0,
+        title: format!("Возврат: {wh_label}"),
+        detail: back,
+        level: 1,
+        meters: r.return_m,
+        container_id: String::new(),
+    });
+    steps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -813,6 +935,62 @@ mod tests {
                 note: note.to_string(),
             },
         )
+    }
+
+    #[test]
+    fn steps_start_and_end_at_warehouse() {
+        let t = seed_territory();
+        let r = build_route(&t, &[roll("A", "К01", StorageKind::Rack, 1, 1, "")]);
+        let steps = route_steps(&t, &r);
+        assert_eq!(steps.first().map(|s| s.kind), Some(RouteStepKind::Start));
+        assert_eq!(steps.last().map(|s| s.kind), Some(RouteStepKind::Return));
+        assert!(
+            steps.first().unwrap().title.to_lowercase().contains("склад"),
+            "{}",
+            steps[0].title
+        );
+        assert!(steps.last().unwrap().meters > 0.0);
+    }
+
+    #[test]
+    fn steps_number_stops_in_route_order() {
+        let t = seed_territory();
+        let r = build_route(
+            &t,
+            &[
+                roll("A", "К01", StorageKind::Rack, 1, 1, ""),
+                roll("B", "К03", StorageKind::Rack, 1, 1, ""),
+            ],
+        );
+        let steps = route_steps(&t, &r);
+        let stops: Vec<_> = steps.iter().filter(|s| s.kind == RouteStepKind::Stop).collect();
+        assert_eq!(stops.len(), 2);
+        assert_eq!(stops[0].number, 1);
+        assert_eq!(stops[1].number, 2);
+        assert_eq!(stops[0].container_id, r.stops[0].container_id);
+        assert_eq!(stops[1].container_id, r.stops[1].container_id);
+        assert!(stops[0].title.starts_with("1. "), "{}", stops[0].title);
+        assert!(stops[0].detail.contains("этаж"), "{}", stops[0].detail);
+    }
+
+    #[test]
+    fn steps_show_stairs_before_upper_floor() {
+        let t = seed_territory();
+        let r = build_route(&t, &[roll("B", "К05", StorageKind::Rack, 1, 1, "")]);
+        assert_eq!(r.stops[0].level, 2, "К05 должен быть на 2 этаже");
+        let steps = route_steps(&t, &r);
+        let stop_pos = steps
+            .iter()
+            .position(|s| s.kind == RouteStepKind::Stop)
+            .expect("нет остановки");
+        let stairs_pos = steps
+            .iter()
+            .position(|s| s.kind == RouteStepKind::StairsUp)
+            .expect("нет шага лестницы");
+        assert!(stairs_pos < stop_pos, "лестница должна идти до контейнера");
+        assert!(steps[stairs_pos].title.contains("2 этаж"), "{}", steps[stairs_pos].title);
+        assert_eq!(steps[stairs_pos].level, 2);
+        assert_eq!(steps[stop_pos].level, 2);
     }
 
     #[test]

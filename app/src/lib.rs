@@ -22,7 +22,7 @@ mod refresh_sig;
 mod scanner;
 
 use neurocore::model::*;
-use neurocore::route::Route;
+use neurocore::route::{self, Route};
 use neurocore::{validate_location, Board, CollectedUndo, Storage, TakeUndo, UndoStack};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
@@ -291,6 +291,38 @@ fn parse_len(s: &str) -> f64 {
         .ok()
         .filter(|v| v.is_finite() && *v > 0.0)
         .unwrap_or(0.0)
+}
+
+/// Этаж узла схемы: лестница задаёт его видом узла, вход — этажом контейнера.
+fn node_floor(t: &Territory, id: &str) -> u8 {
+    match t.nodes.iter().find(|n| n.id == id) {
+        Some(n) => match n.kind {
+            NodeKind::StairsTop => 2,
+            NodeKind::StairsBottom => 1,
+            NodeKind::Entrance => t
+                .containers
+                .iter()
+                .find(|c| c.entrance_node == n.id)
+                .map(|c| c.level)
+                .unwrap_or(1),
+            _ => 1,
+        },
+        None => 1,
+    }
+}
+
+/// Номера остановок для карты: только остановки видимого этажа, с координатами входа.
+fn route_stop_badges(t: &Territory, r: &Route, floor: u8) -> Vec<(f64, f64, usize)> {
+    r.stops
+        .iter()
+        .filter(|s| s.level == floor)
+        .filter_map(|s| {
+            t.nodes
+                .iter()
+                .find(|n| n.id == s.entrance_node)
+                .map(|n| (n.x, n.y, s.order))
+        })
+        .collect()
 }
 
 fn round1(v: f64) -> f64 {
@@ -582,6 +614,26 @@ impl Controller {
         }
         ui.set_anim_mx(mv.fx(pos.0));
         ui.set_anim_my(mv.fy(pos.1));
+        // Текущий отрезок подсвечиваем, если он на видимом этаже или это переход
+        // по лестнице: иначе человек «пропадал» бы с карты на другом этаже.
+        let floor = self.state.map_floor.clamp(1, 2) as u8;
+        let a = &nodes[seg_idx];
+        let b = &nodes[(seg_idx + 1).min(nodes.len() - 1)];
+        let fa = node_floor(t, &a.0);
+        let fb = node_floor(t, &b.0);
+        let stairs = fa != fb;
+        let seg = if stairs || fa == floor || fb == floor {
+            format!(
+                "M {} {} L {} {}",
+                round1(mv.sx(a.1)),
+                round1(mv.sy(a.2)),
+                round1(mv.sx(b.1)),
+                round1(mv.sy(b.2))
+            )
+        } else {
+            String::new()
+        };
+        ui.set_anim_seg_cmds(seg.into());
         // Подпись берём по сегменту пути, а не по ближайшей координате: входы 1-го
         // и 2-го этажа стоят в одних точках, и «ближайший» узел путал этажи.
         let near_idx = if seg_f >= 0.5 {
@@ -590,6 +642,13 @@ impl Controller {
             seg_idx
         };
         let near_id = nodes[near_idx].0.clone();
+        if stairs {
+            let pct = self.state.anim_t.rem_euclid(1.0) * 100.0;
+            ui.set_anim_label(
+                format!("Анимация: лестница, {fa} → {fb} этаж · {pct:.0}% пути").into(),
+            );
+            return;
+        }
         let label = t
             .nodes
             .iter()
@@ -1498,6 +1557,25 @@ impl Controller {
             }
         }
         ui.set_route_cmds(cmds.into());
+        // Номера остановок показываем только на их этаже: входы 1-го и 2-го этажа
+        // стоят в одних точках схемы и иначе накладывались бы друг на друга.
+        let stops_on_floor: Vec<MapStop> = self
+            .state
+            .route
+            .as_ref()
+            .map(|r| {
+                route_stop_badges(t, r, floor as u8)
+                    .into_iter()
+                    .map(|(x, y, order)| MapStop {
+                        mx: fx(x),
+                        my: fy(y),
+                        label: order.to_string().into(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        ui.set_map_stops(ModelRc::new(VecModel::from(stops_on_floor)));
+        ui.set_map_floor_text(format!("{floor} этаж").into());
         self.refresh_anim();
         ui.set_map_note(
             format!(
@@ -1802,6 +1880,32 @@ impl Controller {
             })
             .collect();
         ui.set_stops(ModelRc::new(VecModel::from(stops)));
+        let steps: Vec<RouteStepRow> = route::route_steps(&st.board.territory, r)
+            .into_iter()
+            .map(|s| {
+                let kind = match s.kind {
+                    route::RouteStepKind::Start => 0,
+                    route::RouteStepKind::StairsUp => 1,
+                    route::RouteStepKind::StairsDown => 2,
+                    route::RouteStepKind::Stop => 3,
+                    route::RouteStepKind::Return => 4,
+                };
+                RouteStepRow {
+                    kind,
+                    badge: if s.number > 0 {
+                        s.number.to_string()
+                    } else {
+                        "•".to_string()
+                    }
+                    .into(),
+                    title: s.title.into(),
+                    detail: s.detail.into(),
+                    level: s.level as i32,
+                    cid: s.container_id.into(),
+                }
+            })
+            .collect();
+        ui.set_route_steps(ModelRc::new(VecModel::from(steps)));
         // Задание текущего маршрута: кнопка «Маршрут на карте» в окне 5 не должна
         // брать `task_id` последнего открытого задания.
         let route_task = match &st.route_src {
@@ -4119,6 +4223,84 @@ mod tests {
     }
 
     #[test]
+    fn route_badges_only_on_visible_floor() {
+        let t = neurocore::territory::seed_territory();
+        let loc = |c: &str| Location {
+            container: c.to_string(),
+            storage: StorageKind::Rack,
+            section: 1,
+            level: 1,
+            note: String::new(),
+        };
+        let rolls = vec![
+            ("A".to_string(), loc("К01")),
+            ("B".to_string(), loc("К05")),
+        ];
+        let r = neurocore::route::build_route(&t, &rolls);
+        let f1 = route_stop_badges(&t, &r, 1);
+        let f2 = route_stop_badges(&t, &r, 2);
+        assert_eq!(f1.len() + f2.len(), r.stops.len(), "остановка потерялась при делении по этажам");
+        let upper: Vec<usize> = r
+            .stops
+            .iter()
+            .filter(|s| s.level == 2)
+            .map(|s| s.order)
+            .collect();
+        assert!(!upper.is_empty(), "в маршруте нет остановки 2 этажа");
+        for o in upper {
+            assert!(
+                f2.iter().any(|(_, _, x)| *x == o),
+                "остановка {o} 2 этажа не попала на 2 этаж"
+            );
+        }
+        for (_, _, order) in f1.iter().chain(f2.iter()) {
+            assert!(r.stops.iter().any(|s| s.order == *order), "номер {order} без остановки");
+        }
+    }
+
+    #[test]
+    fn node_floor_reads_stairs_and_entrance() {
+        let t = neurocore::territory::seed_territory();
+        let top = t
+            .nodes
+            .iter()
+            .find(|n| n.kind == NodeKind::StairsTop)
+            .expect("нет верха лестницы");
+        assert_eq!(node_floor(&t, &top.id), 2);
+        let bottom = t
+            .nodes
+            .iter()
+            .find(|n| n.kind == NodeKind::StairsBottom)
+            .expect("нет низа лестницы");
+        assert_eq!(node_floor(&t, &bottom.id), 1);
+        let c2 = t
+            .containers
+            .iter()
+            .find(|c| c.level == 2)
+            .expect("нет контейнера 2 этажа");
+        assert_eq!(node_floor(&t, &c2.entrance_node), 2);
+    }
+
+    #[test]
+    fn ui_route_ribbon_and_map_stops() {
+        let ui = include_str!("../ui/app.slint");
+        assert!(ui.contains("Лента маршрута"), "нет ленты шагов на экране маршрута");
+        assert!(ui.contains("for st in root.route_steps"), "лента не рисуется");
+        assert!(
+            ui.contains("seg_cmds: root.anim_seg_cmds;"),
+            "подсветка отрезка не передаётся на карту"
+        );
+        assert!(
+            ui.contains("floor_text: root.map_floor_text;"),
+            "подпись этажа не передаётся на карту"
+        );
+        assert!(
+            ui.contains("stops: root.map_stops;"),
+            "номера остановок не передаются на карту"
+        );
+        assert!(ui.contains("for s in root.stops"), "нет номеров остановок на карте");
+    }
+
     fn ui_has_route_anim_from_task() {
         let ui = include_str!("../ui/app.slint");
         // Окно задания: маршрут этого задания открывается на карте (анимация).
