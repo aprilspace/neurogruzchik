@@ -540,9 +540,7 @@ pub fn start_login(cfg: GoogleConfig) {
     if LOGIN_BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
-    if let Ok(mut slot) = LOGIN_RESULT.lock() {
-        *slot = None;
-    }
+    reset_login_state();
     std::thread::spawn(move || {
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| login_phase1(&cfg)));
         match r {
@@ -562,6 +560,17 @@ pub fn start_login(cfg: GoogleConfig) {
             }
         }
     });
+}
+
+/// Новая попытка входа начинается с чистого листа: итог прошлой и непринятый
+/// код из прошлой попытки не должны попасть в новый обмен.
+fn reset_login_state() {
+    if let Ok(mut slot) = LOGIN_RESULT.lock() {
+        *slot = None;
+    }
+    if let Ok(mut slot) = PENDING.lock() {
+        *slot = None;
+    }
 }
 
 fn store_result(r: Result<LoginOk, String>) {
@@ -593,23 +602,35 @@ pub fn exchange_when_ready(cfg: &GoogleConfig) {
     LOGIN_BUSY.store(true, std::sync::atomic::Ordering::SeqCst);
     let cfg = cfg.clone();
     std::thread::spawn(move || {
-        let res = exchange_code(&cfg, &p.code, &p.verifier, &p.redirect).and_then(
-            |(access, refresh)| {
-                if access.is_empty() && refresh.is_empty() {
-                    Err("Google не выдал токен".to_string())
-                } else {
-                    Ok(LoginOk {
-                        access,
-                        refresh,
-                        expires: now_secs() + 3300,
-                    })
-                }
-            },
-        );
+        let _guard = ExchangeGuard;
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            exchange_code(&cfg, &p.code, &p.verifier, &p.redirect)
+        }))
+        .unwrap_or_else(|_| Err("обмен кода прерван".to_string()))
+        .and_then(|(access, refresh)| {
+            if access.is_empty() && refresh.is_empty() {
+                Err("Google не выдал токен".to_string())
+            } else {
+                Ok(LoginOk {
+                    access,
+                    refresh,
+                    expires: now_secs() + 3300,
+                })
+            }
+        });
         store_result(res);
+    });
+}
+
+/// Флаги обмена снимаются и при панике: иначе кнопка навсегда осталась бы
+/// «Вход в Google…», как было до 0.10.8.
+struct ExchangeGuard;
+
+impl Drop for ExchangeGuard {
+    fn drop(&mut self) {
         EXCHANGING.store(false, std::sync::atomic::Ordering::SeqCst);
         LOGIN_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
-    });
+    }
 }
 
 /// Итог входа для таймера интерфейса: сначала пробуем обменять принятый код.
@@ -881,9 +902,40 @@ mod tests {
         assert!(!cancelled.contains("Код принят"), "приём и отказ перепутаны");
     }
 
+    /// Тесты, трогающие общее состояние входа, идут по очереди.
+    static LOGIN_STATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn exchange_flags_are_cleared_on_panic() {
+        let _lock = LOGIN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        EXCHANGING.store(true, std::sync::atomic::Ordering::SeqCst);
+        LOGIN_BUSY.store(true, std::sync::atomic::Ordering::SeqCst);
+        let r = std::panic::catch_unwind(|| {
+            let _guard = ExchangeGuard;
+            panic!("сбой обмена");
+        });
+        assert!(r.is_err(), "паника должна дойти до catch_unwind");
+        assert!(
+            !EXCHANGING.load(std::sync::atomic::Ordering::SeqCst),
+            "обмен навсегда остался «идёт»"
+        );
+        assert!(!login_busy(), "кнопка навсегда осталась «Вход в Google…»");
+    }
+
+    #[test]
+    fn new_attempt_drops_code_from_previous_one() {
+        let _lock = LOGIN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let (_, r) = accept_redirect("code=old&state=S", "S", "V", "http://127.0.0.1:1");
+        assert!(r.is_ok());
+        assert!(is_pending(), "код не встал в очередь");
+        reset_login_state();
+        assert!(!is_pending(), "код прошлой попытки уйдёт в новый обмен");
+    }
+
     #[test]
     fn redirect_queues_code_and_waits_for_foreground() {
         // Один тест на общее состояние очереди: параллельные тесты мешали бы друг другу.
+        let _lock = LOGIN_STATE.lock().unwrap_or_else(|e| e.into_inner());
         let redirect = "http://127.0.0.1:1";
         let (landing, r) = accept_redirect("error=access_denied&state=S", "S", "V", redirect);
         assert_eq!(landing, Landing::Cancelled, "отказ Google — не «код принят»");
