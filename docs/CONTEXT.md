@@ -1620,3 +1620,11 @@ APK: 40 657 861 Б против 25 985 989 Б у 0.10.9 (+14,7 МБ) — вес�
 в `docs/PROGRESS.md`) и Nit: заголовок `docs/PLAN.md`, полные URL источников моделей
 (`huggingface.co/...`), допуск теста метров от числа шагов (округление перегонов),
 список мутаций в `docs/PROGRESS.md`.
+
+### 0.30. Релиз 0.11.1 (31.12.2026)
+
+Тег `v0.11.1` на коммите `616e5bd`, проверенный QA SHA `52666fd` (раунд 3, READY).
+APK arm64-v8a: 40 661 957 Б, sha256 `23af0ac1a05f109684c9d752feb65df63594672992b90dc7095e9e1ebfcbec1b`,
+versionName 0.11.1, minSdk 26, targetSdk 35, подпись CN=NeuroGruzchik Release.
+Строки `спуск по лестнице`, `Маршрут не построен`, `Лента маршрута`, `use_space_char`
+и `box_thresh` найдены в `libneurogruzchik.so` собранного APK.

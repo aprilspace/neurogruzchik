@@ -37,3 +37,10 @@
 ### Непроверенное
 - Скорость и память small-моделей на телефоне (на хосте только arm64 ONNX Runtime) —
   перенесено в бэклог 0.12.0 вместе с автопереходом карты на этаж текущего шага.
+
+### Выпуск
+- Тег `v0.11.1`, коммит `616e5bd`. Проверенный SHA `52666fd` — независимый QA
+  (`docs/qa/v0.11.1-qa-2.md`, раунд 3): verdict READY, Critical и Major нет.
+- APK arm64-v8a, `com.aprilspace.neurogruzchik`, versionName 0.11.1, minSdk 26,
+  targetSdk 35, подпись CN=NeuroGruzchik Release.
+- Размер 40 661 957 Б, sha256 `23af0ac1a05f109684c9d752feb65df63594672992b90dc7095e9e1ebfcbec1b`.

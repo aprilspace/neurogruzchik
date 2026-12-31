@@ -54,3 +54,4 @@
 | 12-31 18:25 | `9c0dd22` | QA 0.11.1 (раунд 2): NOT READY — Major: очистка ленты не работала на достижимом пути (refresh_route под `route.is_some()`), тест проводки отсутствовал. Исправлено: refresh_route вызывается безусловно, refresh_open_route чистит ленту, тест `route_clearing_is_wired_on_all_paths`; 3 мутации проводки ловятся |
 | 12-31 18:37 | `52666fd` | 0.11.1: Major раунда 2 закрыт — refresh_route безусловно, refresh_open_route чистит ленту, сброс заголовка и route_task_id, тест проводки; тесты 89+1/166, мутации 9/9 |
 | 12-31 18:52 | `52666fd` | QA 0.11.1 (раунд 3): READY, Major нет; Minor — SHA записи в журнале, Nit — хрупкий текстовый тест проводки, after_territory_change без обнуления маршрута (кандидат в 0.12.0) |
+| 12-31 18:47 | `616e5bd` | v0.11.1 опубликован: APK 40 661 957 Б, sha256 23af0ac1…, versionName 0.11.1, minSdk 26, targetSdk 35, подпись CN=NeuroGruzchik Release; тег v0.11.1 |
