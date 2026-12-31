@@ -29,6 +29,9 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(180);
 pub struct GoogleConfig {
     pub client_id: String,
     pub client_secret: String,
+    /// OAuth-клиент типа Android: вход через аккаунт телефона без браузера.
+    /// Регистрируется в Google Cloud с пакетом и SHA-1 подписи (AGENTS.md §0 п.10).
+    pub android_client_id: String,
     pub refresh_token: String,
 }
 
@@ -39,6 +42,9 @@ impl Default for GoogleConfig {
         Self {
             client_id: option_env!("GOOGLE_CLIENT_ID").unwrap_or("").to_string(),
             client_secret: option_env!("GOOGLE_CLIENT_SECRET").unwrap_or("").to_string(),
+            android_client_id: option_env!("GOOGLE_ANDROID_CLIENT_ID")
+                .unwrap_or("")
+                .to_string(),
             refresh_token: String::new(),
         }
     }
@@ -328,13 +334,6 @@ static LOGIN_RESULT: std::sync::Mutex<Option<Result<String, String>>> = std::syn
 static LOGIN_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Начать вход в фоне: браузер откроется, интерфейс не замирает.
-/// OAuth-клиент типа Android: вход через аккаунт телефона без браузера.
-/// Регистрируется в Google Cloud с пакетом и SHA-1 подписи (AGENTS.md §0 п.10).
-pub const ANDROID_CLIENT_ID: &str = match option_env!("GOOGLE_ANDROID_CLIENT_ID") {
-    Some(v) => v,
-    None => "",
-};
-
 pub fn start_login(cfg: GoogleConfig) {
     if LOGIN_BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;

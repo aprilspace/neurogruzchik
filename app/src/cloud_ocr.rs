@@ -370,6 +370,12 @@ pub fn config() -> CloudConfig {
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_string(),
+                        android_client_id: v
+                            .get("google")
+                            .and_then(|g| g.get("android_client_id"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
                         refresh_token: v
                             .get("google")
                             .and_then(|g| g.get("refresh_token"))
@@ -384,6 +390,9 @@ pub fn config() -> CloudConfig {
                     }
                     if g.client_secret.trim().is_empty() {
                         g.client_secret = built.client_secret;
+                    }
+                    if g.android_client_id.trim().is_empty() {
+                        g.android_client_id = built.android_client_id;
                     }
                     g
                 },
@@ -410,13 +419,14 @@ pub fn set_config(cfg: CloudConfig) {
     if let Some(p) = path {
         let q = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".to_string());
         let json = format!(
-            "{{\"enabled\":{},\"provider\":{},\"api_key\":{},\"google_asked\":{},\"google\":{{\"client_id\":{},\"client_secret\":{},\"refresh_token\":{}}}}}",
+            "{{\"enabled\":{},\"provider\":{},\"api_key\":{},\"google_asked\":{},\"google\":{{\"client_id\":{},\"client_secret\":{},\"android_client_id\":{},\"refresh_token\":{}}}}}",
             cfg.enabled,
             q(cfg.provider.as_str()),
             q(cfg.api_key.trim()),
             cfg.google_asked,
             q(cfg.google.client_id.trim()),
             q(cfg.google.client_secret.trim()),
+            q(cfg.google.android_client_id.trim()),
             q(cfg.google.refresh_token.trim())
         );
         let _ = std::fs::write(p, json);
@@ -641,6 +651,7 @@ mod tests {
             google: GoogleConfig {
                 client_id: "id".into(),
                 client_secret: "sec".into(),
+                android_client_id: "android-id".into(),
                 refresh_token: "ref".into(),
             },
             google_asked: true,
