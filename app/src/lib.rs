@@ -617,11 +617,18 @@ impl Controller {
                 let mut cfg = cloud_ocr::config();
                 cloud_ocr::apply_login(&mut cfg, &ok);
                 cloud_ocr::set_config(cfg);
+                self.ui.set_google_error("".into());
                 self.refresh_all();
-                self.toast("Google: вход выполнен, облако работает через Google");
+                self.toast("Google: вход выполнен");
             }
             Err(e) => {
-                self.toast(&format!("Google: {e}"));
+                // Текст ошибки уходит на экран входа: в верхней строке под него
+                // остаётся 40-140 px, и любое сообщение длиннее ~18 символов
+                // обрезается многоточием.
+                self.ui
+                    .set_google_error(google_ocr::short_login_error(&e).into());
+                self.ui.set_screen(SCREEN_ASK_GOOGLE);
+                self.toast("Google: вход не выполнен");
                 self.refresh_all();
             }
         }
@@ -3768,6 +3775,7 @@ impl Controller {
                     s.toast("Вход в Google не настроен в этой сборке: нужны ключи OAuth при сборке APK");
                     return;
                 }
+                s.ui.set_google_error("".into());
                 google_ocr::start_login(cfg.google.clone());
                 s.ui.set_cloud_google_label("Вход в Google…".into());
                 s.toast("Открываю браузер: войдите в Google и вернитесь в приложение");
@@ -3789,6 +3797,7 @@ impl Controller {
                 let mut cfg = cloud_ocr::config();
                 cloud_ocr::sign_out_google(&mut cfg);
                 cloud_ocr::set_config(cfg);
+                s.ui.set_google_error("".into());
                 s.refresh_all();
                 s.toast("Google: выход выполнен, облако работает через OCR.space");
             });
@@ -3804,6 +3813,7 @@ impl Controller {
                 s.ui.set_screen(0);
                 s.refresh_all();
                 if cfg.google.can_login() {
+                    s.ui.set_google_error("".into());
                     google_ocr::start_login(cfg.google.clone());
                     s.ui.set_cloud_google_label("Вход в Google…".into());
                     s.toast("Открываю браузер: выберите аккаунт Google на телефоне");
@@ -3819,6 +3829,7 @@ impl Controller {
                 let mut cfg = cloud_ocr::config();
                 cloud_ocr::decline_google(&mut cfg);
                 cloud_ocr::set_config(cfg);
+                s.ui.set_google_error("".into());
                 s.ui.set_screen(0);
                 s.refresh_all();
                 s.toast("Работаем без Google: облако через OCR.space");
@@ -4443,6 +4454,63 @@ mod tests {
             "номера остановок не передаются на карту"
         );
         assert!(ui.contains("for s in root.stops"), "нет номеров остановок на карте");
+    }
+
+    #[test]
+    fn login_failure_lands_on_google_screen() {
+        let needle = format!("set_google_error(google_ocr::short_login_error(&{}).into());", "e");
+        assert!(
+            include_str!("lib.rs").contains(&needle),
+            "ошибка входа не передаётся на экран"
+        );
+        let screen = format!("self.ui.set_screen({});", "SCREEN_ASK_GOOGLE");
+        assert!(
+            include_str!("lib.rs").contains(&screen),
+            "после ошибки экран входа не открывается"
+        );
+    }
+
+    #[test]
+    fn google_error_is_cleared_on_every_exit() {
+        let src = include_str!("lib.rs");
+        let clear = format!("set_google_error(\"{}\".into());", "");
+        // Окно — до конца обработчика: в нём обязана быть строка очистки, иначе
+        // старая ошибка висит на экране после отказа, выхода или новой попытки.
+        for (handler, window) in [
+            ("on_cloud_ask_no", 420),
+            ("on_cloud_google_logout", 420),
+            ("on_cloud_google_login", 900),
+        ] {
+            let at = src.find(handler).expect("обработчик на месте");
+            let tail = &src[at..(at + window).min(src.len())];
+            assert!(tail.contains(&clear), "ошибка входа не стирается в {handler}");
+        }
+    }
+
+    #[test]
+    fn ui_shows_google_error_where_there_is_room() {
+        let ui = include_str!("../ui/app.slint");
+        assert!(
+            ui.contains("in-out property <string> google_error"),
+            "нет свойства для ошибки входа"
+        );
+        assert_eq!(
+            ui.matches("if (root.google_error != \"\")").count(),
+            2,
+            "ошибка должна быть и в настройках, и на экране входа"
+        );
+        assert_eq!(
+            ui.matches("text: root.google_error; color: #FFC2B4; font-size: 14px; wrap: word-wrap;")
+                .count(),
+            2,
+            "текст ошибки без переноса обрежется на одном из двух экранов"
+        );
+        // Верхняя строка: 44 px высоты, 12 px шрифт, overflow: elide — длинные
+        // сообщения туда не пишем.
+        let header = ui.find("text: root.status_line;").expect("верхняя строка");
+        let tail = &ui[header..(header + 400).min(ui.len())];
+        assert!(tail.contains("overflow: elide"), "верхняя строка должна обрезаться");
+        assert!(tail.contains("font-size: 12px"), "шрифт верхней строки изменился");
     }
 
     #[test]

@@ -207,6 +207,74 @@ pub fn parse_redirect(query: &str) -> Result<(String, String), String> {
     }
 }
 
+/// Страница для браузера после возврата из Google. Она открывается по
+/// `127.0.0.1`, а без `<meta name="viewport">` телефон рисует её в масштабе
+/// 980 px: текст 16 px превращается в 4–5 px и не читается. Размеры заданы
+/// явно, тема совпадает с приложением.
+pub fn landing_page(ok: bool) -> String {
+    let (title, body) = if ok {
+        ("Вход выполнен", "Вернитесь в «Нейрогрузчик» — он уже готов к работе.")
+    } else {
+        (
+            "Вход не выполнен",
+            "Вернитесь в «Нейрогрузчик»: причина уже на экране.",
+        )
+    };
+    format!(
+        "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">\
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+<title>{title}</title><style>\
+html,body{{margin:0;min-height:100%;background:#0F2235;color:#F4F7FA;\
+font-family:system-ui,-apple-system,sans-serif}}\
+main{{min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:28px}}\
+h1{{margin:0 0 14px;font-size:30px;line-height:1.2;color:#F2C14E}}\
+p{{margin:0 0 10px;font-size:20px;line-height:1.45}}\
+small{{font-size:16px;color:#A9C0D8}}\
+</style></head><body><main><h1>{title}</h1><p>{body}</p>\
+<small>Эту вкладку можно закрыть.</small></main>\
+<script>setTimeout(function(){{window.close()}},1500)</script></body></html>"
+    )
+}
+
+/// Текст сетевой ошибки без адресов и не длиннее 80 символов: в интерфейсе
+/// под него отведено три строки по 14 px, ссылка там не помещается и не нужна.
+pub fn tidy_error(raw: &str) -> String {
+    let mut out = String::new();
+    for word in raw.split_whitespace() {
+        if word.contains("://") {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    let cut: String = out.chars().take(80).collect();
+    let cut = cut.trim_matches(|c: char| c == ':' || c == ',' || c == '.').to_string();
+    if cut.is_empty() {
+        "нет ответа".to_string()
+    } else {
+        cut
+    }
+}
+
+/// Ошибка входа словами кладовщика: без кодов и адресов, короче 120 символов —
+/// столько влезает в три строки на экране входа.
+pub fn short_login_error(raw: &str) -> String {
+    let low = raw.to_lowercase();
+    if low.contains("не завершён за") {
+        return "Вход не завершён: прошло больше 3 минут. Попробуйте ещё раз.".to_string();
+    }
+    if low.contains("не совпал по state") {
+        return "Ответ Google не совпал с запросом. Войдите ещё раз.".to_string();
+    }
+    if low.contains("нет связи") {
+        return format!("Нет связи с Google. Проверьте интернет. ({})", tidy_error(raw));
+    }
+    let cut: String = raw.chars().take(120).collect();
+    tidy_error(&cut)
+}
+
 fn post_form(url: &str, fields: &[(&str, &str)]) -> Result<Value, String> {
     let body = fields
         .iter()
@@ -224,7 +292,7 @@ fn post_form(url: &str, fields: &[(&str, &str)]) -> Result<Value, String> {
             let t = r.into_string().unwrap_or_default();
             return Err(format!("Google отказал: {}", token_error(&t)));
         }
-        Err(e) => return Err(format!("Google недоступен: {e}")),
+        Err(e) => return Err(format!("нет связи с Google: {}", tidy_error(&e.to_string()))),
     };
     serde_json::from_str(&text).map_err(|e| format!("ответ Google не JSON: {e}"))
 }
@@ -240,8 +308,34 @@ fn token_error(body: &str) -> String {
         .unwrap_or_else(|| body.chars().take(120).collect())
 }
 
+/// Повтор обмена кода: только когда ответа не было вовсе. Если Google уже
+/// принял код, второй запрос получит `invalid_grant` и запутает пользователя.
+pub fn should_retry_exchange(err: &str, attempt: usize) -> bool {
+    attempt == 0 && err.starts_with("нет связи")
+}
+
 /// Обмен кода авторизации на токены. Возвращает (access, refresh).
 pub fn exchange_code(
+    cfg: &GoogleConfig,
+    code: &str,
+    verifier: &str,
+    redirect_uri: &str,
+) -> Result<(String, String), String> {
+    let mut attempt = 0;
+    let mut last;
+    loop {
+        last = exchange_once(cfg, code, verifier, redirect_uri);
+        match &last {
+            Err(e) if should_retry_exchange(e, attempt) => {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis(600));
+            }
+            _ => return last,
+        }
+    }
+}
+
+fn exchange_once(
     cfg: &GoogleConfig,
     code: &str,
     verifier: &str,
@@ -499,22 +593,30 @@ pub fn login(cfg: &GoogleConfig) -> Result<LoginOk, String> {
                     .nth(1)
                     .and_then(|p| p.split_once('?').map(|(_, q)| q.to_string()))
                     .unwrap_or_default();
-                let page = "<html><meta charset=\"utf-8\"><body style=\"font-family:sans-serif;padding:24px\">Можно вернуться в Нейрогрузчик.</body></html>";
+                // Браузер первым просит /favicon.ico или держит соединение: это не
+                // ответ Google, страницу не показываем и ждём настоящий redirect.
+                if !has_redirect_params(&query) {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    continue;
+                }
+                let outcome = parse_redirect(&query).and_then(|(code, got_state)| {
+                    if got_state != state {
+                        return Err("ответ Google не совпал по state".to_string());
+                    }
+                    exchange_code(cfg, &code, &verifier, &redirect)
+                });
+                // Страница отвечает по факту обмена: «вход выполнен» не показываем,
+                // если токен не получен.
+                let page = landing_page(outcome.is_ok());
                 let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
                     page.len()
                 );
                 let _ = stream.write_all(resp.as_bytes());
-                // Браузер может первым запросить /favicon.ico или другой путь:
-                // это не ответ Google, ждём настоящий redirect с code/error.
-                if !has_redirect_params(&query) {
-                    continue;
-                }
-                let (code, got_state) = parse_redirect(&query)?;
-                if got_state != state {
-                    return Err("ответ Google не совпал по state".to_string());
-                }
-                let (access, refresh) = exchange_code(cfg, &code, &verifier, &redirect)?;
+                let _ = stream.flush();
+                let (access, refresh) = outcome?;
                 if refresh.is_empty() && access.is_empty() {
                     return Err("Google не выдал токен".to_string());
                 }
@@ -639,6 +741,67 @@ mod tests {
         assert!(url.contains("access_type=offline"));
         assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A8080"));
         assert!(url.contains("scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.file"));
+    }
+
+    #[test]
+    fn landing_page_is_readable_on_phone() {
+        let page = landing_page(true);
+        assert!(page.contains("name=\"viewport\""), "без viewport телефон рисует 4-5 px");
+        assert!(page.contains("width=device-width"), "масштаб не привязан к экрану");
+        assert!(page.contains("charset=\"utf-8\""), "кириллица без кодировки");
+        assert!(page.contains("font-size:30px"), "заголовок меньше 30 px не читается");
+        assert!(page.contains("font-size:20px"), "текст меньше 20 px не читается");
+        assert!(page.contains("Вернитесь в «Нейрогрузчик»"), "нет указания вернуться");
+        assert!(page.len() < 2000, "страница {} байт — лишний вес для одного экрана", page.len());
+        assert!(!page.contains("127.0.0.1"), "адрес в тексте страницы не нужен");
+        let failed = landing_page(false);
+        assert!(failed.contains("Вход не выполнен"), "отказ не отличается от успеха");
+        assert!(!failed.contains("Вход выполнен<"), "успех и отказ перепутаны");
+    }
+
+    #[test]
+    fn landing_page_reflects_exchange_result() {
+        // Строка собирается в рантайме: иначе литерал нашёлся бы в тексте самого
+        // теста и мутация «всегда успех» прошла бы незамеченной.
+        let needle = format!("let page = landing_page({});", "outcome.is_ok()");
+        assert!(
+            include_str!("google_ocr.rs").contains(&needle),
+            "страница браузера не знает итог обмена: при отказе покажет «вход выполнен»"
+        );
+    }
+
+    #[test]
+    fn exchange_retries_only_when_no_answer() {
+        let net = "нет связи с Google: Connection Failed";
+        assert!(should_retry_exchange(net, 0), "потеря связи — повторяем");
+        assert!(!should_retry_exchange(net, 1), "второй раз не повторяем");
+        assert!(
+            !should_retry_exchange("Google отказал: invalid_grant", 0),
+            "отказ Google повтором не лечится"
+        );
+    }
+
+    #[test]
+    fn tidy_error_drops_urls_and_fits_three_lines() {
+        let raw = "https://oauth2.googleapis.com/token: Connection Failed: tls handshake failed";
+        let t = tidy_error(raw);
+        assert!(!t.contains("http"), "адрес остался в тексте: {t}");
+        assert!(t.contains("tls handshake failed"), "причина потерялась: {t}");
+        assert!(t.chars().count() <= 80, "длиннее 80 символов: {t}");
+        assert_eq!(tidy_error("https://x.y/z"), "нет ответа", "одна ссылка — нет причины");
+    }
+
+    #[test]
+    fn short_login_error_speaks_to_storekeeper() {
+        let net = short_login_error("нет связи с Google: Connection Failed");
+        assert!(net.contains("Проверьте интернет"), "нет подсказки: {net}");
+        assert!(!net.contains("http"), "адрес в подсказке: {net}");
+        let slow = short_login_error("вход в Google не завершён за 3 минуты");
+        assert!(slow.contains("3 минут"), "срок не назван: {slow}");
+        let state = short_login_error("ответ Google не совпал по state");
+        assert!(state.contains("Войдите ещё раз"), "нет выхода: {state}");
+        let long = short_login_error(&"очень длинная причина ".repeat(20));
+        assert!(long.chars().count() <= 120, "не влезет в три строки: {}", long.chars().count());
     }
 
     #[test]

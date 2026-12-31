@@ -438,6 +438,9 @@ export component MainWindow inherits Window {
     in-out property <string> cloud_provider_label: "Поставщик: Google";
     in-out property <string> cloud_status_note: "";
     in-out property <string> cloud_google_label: "Войти в Google";
+    // Ошибка входа: показывается там, где есть ширина для трёх строк по 14 px,
+    // а не в верхней строке (там под текст остаётся 40-140 px, всё обрезается).
+    in-out property <string> google_error: "";
     in-out property <bool> cloud_google_logged: false;
     in-out property <string> scan_cloud_note: "";
     in-out property <bool> autotrain_enabled: true;
@@ -1218,6 +1221,16 @@ export component MainWindow inherits Window {
                             clicked => { root.cloud_toggle(); }
                         }
                         Text { text: root.cloud_status_note; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+                        if (root.google_error != "") : Rectangle {
+                            background: #3A2230;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: #7A3B4A;
+                            VerticalLayout {
+                                padding: 10px;
+                                Text { text: root.google_error; color: #FFC2B4; font-size: 14px; wrap: word-wrap; }
+                            }
+                        }
                         BigBtn {
                             label: root.cloud_provider_label;
                             sub: "Google - вход в аккаунт, фото в Google Документ; OCR.space - без аккаунта";
@@ -1660,6 +1673,16 @@ export component MainWindow inherits Window {
                             color: #A9C0D8;
                             font-size: 13px;
                             wrap: word-wrap;
+                        }
+                        if (root.google_error != "") : Rectangle {
+                            background: #3A2230;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: #7A3B4A;
+                            VerticalLayout {
+                                padding: 10px;
+                                Text { text: root.google_error; color: #FFC2B4; font-size: 14px; wrap: word-wrap; }
+                            }
                         }
                         BigBtn { label: "Да, войти в Google"; kind: 0; bh: 64px; clicked => { root.cloud_ask_yes(); } }
                         BigBtn { label: "Нет, работать без Google"; kind: 1; bh: 64px; clicked => { root.cloud_ask_no(); } }
