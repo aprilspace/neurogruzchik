@@ -33,3 +33,4 @@
 | 12-31 06:19 | `2e6b85f` | проверка Android-таргета: cargo check --target aarch64-linux-android проходит (только предупреждение improper_ctypes_definitions от зависимости) |
 | 12-31 06:24 | `2e6b85f` | CI по 2e6b85f: «Тесты и проверки» success (workflow без сборки APK) |
 | 12-31 08:21 | `25d1974` | собран APK 0.8.5 (25 224 133 Б, sha256 4e06c113…), versionCode 16779269, публикую в релизы по распоряжению владельца |
+| 12-31 08:22 | `1c25745` | релиз v0.8.5 опубликован: https://github.com/aprilspace/neurogruzchik/releases/tag/v0.8.5 (APK + SHA256SUMS), тег на 1c25745 |
