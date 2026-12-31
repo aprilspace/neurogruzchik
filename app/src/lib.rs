@@ -444,20 +444,11 @@ enum RouteAfterEdit {
     Drop,
 }
 
-/// Пересобрали — обновить экран, не смогли — убрать, как в `refresh_open_route`,
-/// источника нет — не трогать. Пара «маршрута не было, а пересборка удалась» сегодня
-/// не возникает (источник живёт вместе с маршрутом), но показать появившийся маршрут
-/// правильнее, чем оставить его в состоянии без экрана.
 /// Карту перерисовываем при любом решении, кроме `Drop`: убранный маршрут уже
 /// перерисовал `drop_open_route`.
 fn map_needs_redraw(verdict: RouteAfterEdit) -> bool {
     verdict != RouteAfterEdit::Drop
 }
-
-/// Пересобрали — обновить экран, не смогли — убрать, как в `refresh_open_route`,
-/// источника нет — не трогать. Пара «маршрута не было, а пересборка удалась» сегодня
-/// не возникает (источник живёт вместе с маршрутом), но показать появившийся маршрут
-/// правильнее, чем оставить его в состоянии без экрана.
 
 /// Экран, на котором видна карта: без этого правка расстояний на экране 8
 /// пересобирала бы модель карты на каждое нажатие «+»/«−».
@@ -465,6 +456,10 @@ fn map_on_screen(screen: i32) -> bool {
     screen == 6 || screen == SCREEN_MAP_EDIT
 }
 
+/// Пересобрали — обновить экран, не смогли — убрать, как в `refresh_open_route`,
+/// источника нет — не трогать. Пара «маршрута не было, а пересборка удалась» сегодня
+/// не возникает (источник живёт вместе с маршрутом), но показать появившийся маршрут
+/// правильнее, чем оставить его в состоянии без экрана.
 fn route_after_edit(had_route: bool, rebuilt: bool) -> RouteAfterEdit {
     match (had_route, rebuilt) {
         (false, false) => RouteAfterEdit::Nothing,
@@ -4638,11 +4633,14 @@ mod tests {
             redraw_at < visible_at && visible_at < map_at && map_at < keep_at,
             "правка схемы перерисовывает карту при любом решении по маршруту, кроме Drop"
         );
-        // Список проходов обновляется всегда: он нужен экрану расстояний, где карты нет
-        // (QA 0.12.0 раунд 4, M1).
+        // Список проходов обновляется всегда и до решения о карте: он нужен экрану
+        // расстояний, где карты нет (QA 0.12.0 раунды 4–5, M1).
+        let edges_at = body
+            .find(&join(&["self.", "refresh_edges();"]))
+            .expect("нет обновления списка проходов");
         assert!(
-            body.contains(&join(&["self.", "refresh_edges();"])),
-            "правка расстояний обновляет список проходов"
+            edges_at < redraw_at,
+            "правка расстояний обновляет список проходов независимо от карты"
         );
         // Один проход узлов на перерисовку карты (QA 0.12.0 раунд 2, m1).
         let map_body = squash(fn_body(&src, "fn refresh_map(&self) {"));
@@ -4764,11 +4762,15 @@ mod tests {
             &src,
             "fn follow_anim_floor(&mut self, seg: Option<&AnimSeg>) -> bool {",
         ));
+        let step_at = seg_body.find(&join(&["anim_floor_", "step("])).expect("нет шага этажа");
+        let floor_at = seg_body
+            .find(&join(&["self.state.map_", "floor ="]))
+            .expect("этаж карты не ставится");
+        let redraw_at = seg_body
+            .find(&join(&["self.", "refresh_map();"]))
+            .expect("карта не перерисовывается");
         assert!(
-            seg_body.contains(&squash(&join(&[
-                "if redraw { self.state.map_floor = auto; self.",
-                "refresh_map(); }",
-            ]))),
+            step_at < floor_at && floor_at < redraw_at,
             "после смены этажа карту нужно перерисовать"
         );
     }
@@ -4788,14 +4790,17 @@ mod tests {
     /// правку расстояний на экране, где карты нет.
     #[test]
     fn edge_rows_describe_every_passage() {
-        let t = neurocore::territory::seed_territory();
+        let mut t = neurocore::territory::seed_territory();
+        assert!(!t.edges.is_empty(), "в схеме есть проходы");
+        t.edges[0].closed = true;
         let rows = edge_rows(&t);
         assert_eq!(rows.len(), t.edges.len(), "по строке на каждый проход");
+        assert!(rows[0].3, "закрытый проход так и показан");
         for (row, e) in rows.iter().zip(t.edges.iter()) {
             assert_eq!(row.0, e.id, "id прохода");
             assert!(row.1.contains(&e.id) || !e.label.is_empty(), "подпись с названием");
             assert!(!row.2.is_empty(), "расстояние не пустое");
-            assert_eq!(row.3, e.closed, "закрыт или открыт");
+            assert_eq!(row.3, e.closed, "закрыт или открыт: {}", e.id);
         }
     }
 
