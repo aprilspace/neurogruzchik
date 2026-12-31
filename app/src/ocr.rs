@@ -39,6 +39,8 @@ pub struct ScanUpdate {
     pub cloud: bool,
     /// Кадр обрабатывался дольше 6 с: камера пропускает кадры (A32).
     pub slow: bool,
+    /// Кроп 96×48 разобранного кадра — пара к подтверждённым полям (A15–A17).
+    pub crop: Option<image::GrayImage>,
 }
 
 pub enum OcrJob {
@@ -979,20 +981,27 @@ fn should_switch_rotation(
 
 fn process_camera(engine: &OcrOrt, rgb: Vec<u8>, width: u32, height: u32) -> ScanUpdate {
     let start = Instant::now();
-    let result = (|| -> Result<LabelParse, String> {
+    let result = (|| -> Result<(LabelParse, image::GrayImage), String> {
         let img = RgbImage::from_raw(width, height, rgb)
             .ok_or_else(|| "Буфер кадра неверного размера".to_string())?;
         let dynimg = DynamicImage::ImageRgb8(img);
-        read_label_for(engine, &dynimg, ScanSource::Camera)
+        let parsed = read_label_for(engine, &dynimg, ScanSource::Camera)?;
+        let crop = crate::dataset::label_crop(&dynimg);
+        Ok((parsed, crop))
     })();
+    let (fields, crop, error) = match result {
+        Ok((parsed, crop)) => (parsed, Some(crop), None),
+        Err(e) => (LabelParse::default(), None, Some(e)),
+    };
     ScanUpdate {
         source: ScanSource::Camera,
-        fields: result.as_ref().cloned().unwrap_or_default(),
+        fields,
         preview: None,
-        error: result.err(),
+        error,
         elapsed_ms: start.elapsed().as_millis(),
         cloud: crate::cloud_ocr::last_was_cloud(),
         slow: false,
+        crop,
     }
 }
 
@@ -1050,21 +1059,28 @@ fn photo_preview(path: &PathBuf) -> Option<RgbaFrame> {
 fn process_photo(engine: &OcrOrt, path: &PathBuf) -> ScanUpdate {
     let start = Instant::now();
     let preview = photo_preview(path);
-    let result = (|| -> Result<LabelParse, String> {
+    let result = (|| -> Result<(LabelParse, image::GrayImage), String> {
         let (rgb, w, h) = load_photo_rgb(path)?;
         let img = RgbImage::from_raw(w, h, rgb)
             .ok_or_else(|| "Буфер фото неверного размера".to_string())?;
         let dynimg = DynamicImage::ImageRgb8(img);
-        read_label_for(engine, &dynimg, ScanSource::Photo)
+        let parsed = read_label_for(engine, &dynimg, ScanSource::Photo)?;
+        let crop = crate::dataset::label_crop(&dynimg);
+        Ok((parsed, crop))
     })();
+    let (fields, crop, error) = match result {
+        Ok((parsed, crop)) => (parsed, Some(crop), None),
+        Err(e) => (LabelParse::default(), None, Some(e)),
+    };
     ScanUpdate {
         cloud: crate::cloud_ocr::last_was_cloud(),
         slow: false,
         source: ScanSource::Photo,
-        fields: result.as_ref().cloned().unwrap_or_default(),
+        fields,
         preview,
-        error: result.err(),
+        error,
         elapsed_ms: start.elapsed().as_millis(),
+        crop,
     }
 }
 
@@ -1193,6 +1209,7 @@ where
                         elapsed_ms: 0,
                         cloud: false,
                         slow: false,
+                        crop: None,
                     });
                     continue;
                 };
@@ -1246,6 +1263,7 @@ mod tests {
             elapsed_ms,
             cloud: false,
             slow: false,
+            crop: None,
         }
     }
 

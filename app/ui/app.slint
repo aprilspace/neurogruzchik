@@ -381,6 +381,10 @@ export component MainWindow inherits Window {
     in-out property <bool> cloud_enabled: true;
     in-out property <string> cloud_key: "";
     in-out property <string> cloud_label: "Облако: включено";
+    in-out property <bool> autotrain_enabled: true;
+    in-out property <string> autotrain_label: "Автообучение: включено";
+    in-out property <string> autotrain_limit: "150";
+    in-out property <string> scan_autotrain_note: "";
     in-out property <string> detail_notes: "";
     in-out property <string> detail_place: "";
     in-out property <string> detail_status: "";
@@ -552,6 +556,8 @@ export component MainWindow inherits Window {
     callback map_back();
     callback settings_save();
     callback cloud_toggle();
+    callback autotrain_toggle();
+    callback autotrain_save();
     callback cloud_save_key();
     callback export_json();
     callback import_json();
@@ -1106,6 +1112,18 @@ export component MainWindow inherits Window {
                             font-size: 12px;
                             wrap: word-wrap;
                         }
+                        BigBtn {
+                            label: root.autotrain_label;
+                            sub: "подтверждённые поля исправляют похожие опечатки; данные остаются на телефоне";
+                            kind: root.autotrain_enabled ? 0 : 1;
+                            bh: 66px;
+                            clicked => { root.autotrain_toggle(); }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            FieldBox { label: "Лимит данных дообучения"; unit: "МБ"; placeholder: "Обычно 150"; hint: "Сколько места отведено под подтверждённые этикетки. Старые записи вытесняются, лимит не превышается."; ih: 48px; horizontal-stretch: 1; text <=> root.autotrain_limit; }
+                            MiniBtn { label: "Сохранить"; kind: 1; bw: 110px; bh: 48px; fs: 13px; clicked => { root.autotrain_save(); } }
+                        }
                         if (root.expert) : VerticalLayout {
                             spacing: 8px;
                             FieldBox { label: "Ключ OCR.space"; placeholder: "helloworld"; hint: "Свой ключ с ocr.space/ocrapi снимает общий лимит. Пусто — общий тестовый ключ."; ih: 48px; text <=> root.cloud_key; }
@@ -1468,6 +1486,7 @@ export component MainWindow inherits Window {
                             edited(t) => { root.scan_edit_changed(); }
                         }
                         if (root.scan_support != "") : Text { text: root.scan_support; color: #F2C14E; font-size: 12px; wrap: word-wrap; }
+                        if (root.scan_autotrain_note != "") : Text { text: root.scan_autotrain_note; color: #8FA6BC; font-size: 11px; wrap: word-wrap; }
                         BigBtn {
                             label: root.scan_frozen ? "Значения зафиксированы" : "Зафиксировать значения";
                             sub: root.scan_frozen ? "поля больше не меняются сами" : "остановить скан и оставить текущие значения";

@@ -32,6 +32,8 @@ pub struct ScannerHub {
     photo_mode: Arc<AtomicBool>,
     /// Накопитель кадров: выбирает устойчивые значения и фиксирует их.
     acc: Arc<Mutex<ScanAccumulator>>,
+    /// Кроп последнего разобранного кадра — пара к подтверждённым полям (A15–A17).
+    last_crop: Arc<Mutex<Option<image::GrayImage>>>,
 }
 
 fn rgba_image(frame: RgbaFrame) -> Image {
@@ -60,16 +62,19 @@ impl ScannerHub {
     pub fn new(ui: Weak<MainWindow>) -> Self {
         let ui_for_ocr = ui.clone();
         let acc = Arc::new(Mutex::new(ScanAccumulator::new()));
+        let last_crop = Arc::new(Mutex::new(None));
         let acc_for_ocr = acc.clone();
+        let crop_for_ocr = last_crop.clone();
         let ocr = spawn_ocr_worker(move |update: ScanUpdate| {
             let weak = ui_for_ocr.clone();
             let acc_for_cb = acc_for_ocr.clone();
+            let crop_for_cb = crop_for_ocr.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     if ui.get_screen() != 12 {
                         return;
                     }
-                    apply_update(&ui, update, &acc_for_cb);
+                    apply_update(&ui, update, &acc_for_cb, &crop_for_cb);
                 }
             });
         });
@@ -85,7 +90,13 @@ impl ScannerHub {
                 last_spawn: None,
             })),
             photo_mode: Arc::new(AtomicBool::new(false)),
+            last_crop,
         }
+    }
+
+    /// Кроп кадра, по которому получены текущие поля: пара для автообучения.
+    pub fn take_last_crop(&self) -> Option<image::GrayImage> {
+        self.last_crop.lock().ok().and_then(|mut c| c.take())
     }
 
     fn set_status(&self, msg: &str) {
@@ -349,7 +360,12 @@ impl ScannerHub {
     }
 }
 
-fn apply_update(ui: &MainWindow, u: ScanUpdate, acc: &Arc<Mutex<ScanAccumulator>>) {
+fn apply_update(
+    ui: &MainWindow,
+    u: ScanUpdate,
+    acc: &Arc<Mutex<ScanAccumulator>>,
+    last_crop: &Arc<Mutex<Option<image::GrayImage>>>,
+) {
     match u.source {
         ScanSource::Photo => {
             if let Some(p) = u.preview {
@@ -364,6 +380,11 @@ fn apply_update(ui: &MainWindow, u: ScanUpdate, acc: &Arc<Mutex<ScanAccumulator>
     if let Some(err) = u.error {
         ui.set_scan_status(format!("Ошибка распознавания: {}", err).into());
         return;
+    }
+    if let Some(crop) = u.crop {
+        if let Ok(mut slot) = last_crop.lock() {
+            *slot = Some(crop);
+        }
     }
     let has_any = !u.fields.name.is_empty()
         || !u.fields.color.is_empty()
@@ -382,7 +403,7 @@ fn apply_update(ui: &MainWindow, u: ScanUpdate, acc: &Arc<Mutex<ScanAccumulator>
         }
         return;
     }
-    let (auto_frozen, best, support_txt, frames) = {
+    let (auto_frozen, mut best, support_txt, frames) = {
         let mut a = match acc.lock() {
             Ok(a) => a,
             Err(_) => return,
@@ -394,6 +415,16 @@ fn apply_update(ui: &MainWindow, u: ScanUpdate, acc: &Arc<Mutex<ScanAccumulator>
         };
         (auto_frozen, best, a.support().describe(), a.frames())
     };
+    // Подтверждённые слова правят близкие опечатки (A17): порог частоты и
+    // расстояние заданы в `dataset::Vocab::correct`.
+    if crate::dataset::autotrain_enabled() {
+        if let Some(fixed) = crate::dataset::correct(&best.name) {
+            best.name = fixed;
+        }
+        if let Some(fixed) = crate::dataset::correct(&best.color) {
+            best.color = fixed;
+        }
+    }
     if has_any || !support_txt.is_empty() {
         ui.set_scan_support(support_txt.into());
     }

@@ -255,6 +255,20 @@ pub struct Settings {
     pub climb_seconds: f64,
     #[serde(default = "default_descent_seconds")]
     pub descent_seconds: f64,
+    /// Автообучение на подтверждённых полях (PLAN A15–A17).
+    #[serde(default = "default_autotrain")]
+    pub autotrain: bool,
+    /// Лимит данных дообучения, МБ. Старые записи вытесняются, лимит не превышается.
+    #[serde(default = "default_autotrain_limit_mb")]
+    pub autotrain_limit_mb: f64,
+}
+
+fn default_autotrain() -> bool {
+    true
+}
+
+fn default_autotrain_limit_mb() -> f64 {
+    150.0
 }
 
 fn default_speed() -> f64 {
@@ -281,6 +295,8 @@ impl Default for Settings {
             descent_penalty_m: default_descent_penalty(),
             climb_seconds: default_climb_seconds(),
             descent_seconds: default_descent_seconds(),
+            autotrain: default_autotrain(),
+            autotrain_limit_mb: default_autotrain_limit_mb(),
         }
     }
 }

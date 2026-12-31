@@ -11,7 +11,7 @@ mod android_glue;
 #[cfg(target_os = "android")]
 mod camera;
 mod cloud_ocr;
-mod crops;
+mod dataset;
 mod image_ops;
 mod ocr;
 mod ocr_ort;
@@ -431,9 +431,9 @@ impl BuiltSigs {
 
 impl Controller {
     fn new(ui: MainWindow, db_path: PathBuf) -> Rc<RefCell<Controller>> {
-        if let Some(dir) = db_path.parent() {
+        let data_dir = db_path.parent().map(|p| p.to_path_buf());
+        if let Some(dir) = data_dir.as_deref() {
             cloud_ocr::init(dir);
-            crops::init(dir);
         }
         let scanner = scanner::ScannerHub::new(ui.as_weak());
         let c = Rc::new(RefCell::new(Controller {
@@ -454,6 +454,13 @@ impl Controller {
             c.borrow().toast(
                 "Входы контейнеров подтянуты к новым правилам схемы. Проверьте карту и расстояния",
             );
+        }
+        {
+            let settings = c.borrow().state.board.territory.settings.clone();
+            if let Some(dir) = data_dir.as_deref() {
+                dataset::init(dir, (settings.autotrain_limit_mb.max(0.0) * 1024.0 * 1024.0) as u64);
+                dataset::set_autotrain(settings.autotrain);
+            }
         }
         c
     }
@@ -1028,6 +1035,18 @@ impl Controller {
         );
     }
 
+    /// Подпись об автообучении на экране сканера: в рабочем режиме без цифр,
+    /// в режиме эксперта с фактическими затратами (PLAN §3).
+    fn refresh_autotrain_note(&self) {
+        let st = &self.state.board.territory.settings;
+        if !st.autotrain {
+            self.ui.set_scan_autotrain_note("".into());
+            return;
+        }
+        let note = dataset::note(self.ui.get_expert(), dataset::tick_cost());
+        self.ui.set_scan_autotrain_note(note.into());
+    }
+
     /// Полностью обновляет все данные UI из состояния.
     fn refresh_all(&self) {
         self.refresh_all_inner(true);
@@ -1178,6 +1197,11 @@ impl Controller {
         ui.set_settings_descent_penalty(format!("{}", round1(s.descent_penalty_m)).into());
         ui.set_settings_climb_seconds(format!("{}", round1(s.climb_seconds)).into());
         ui.set_settings_descent_seconds(format!("{}", round1(s.descent_seconds)).into());
+        ui.set_autotrain_enabled(s.autotrain);
+        ui.set_autotrain_label(
+            if s.autotrain { "Автообучение: включено" } else { "Автообучение: выключено" }.into(),
+        );
+        ui.set_autotrain_limit(format!("{}", round1(s.autotrain_limit_mb)).into());
 
         // Открытые детали - если есть.
         if !st.detail_id.is_empty() {
@@ -2218,6 +2242,7 @@ impl Controller {
             ui.on_scan_tick(move || {
                 let s = cc.borrow();
                 s.scanner.tick();
+                s.refresh_autotrain_note();
                 s.save_scan_draft();
             });
         }
@@ -2273,6 +2298,13 @@ impl Controller {
                 }
                 let color = s.ui.get_scan_color().trim().to_string();
                 let meters = s.ui.get_scan_meters().trim().to_string();
+                // Человек подтвердил поля — это разметка для автообучения (A15–A17).
+                if s.state.board.territory.settings.autotrain {
+                    if let Some(crop) = s.scanner.take_last_crop() {
+                        let m = meters.trim().replace(',', ".").parse::<f64>().ok();
+                        dataset::record(&crop, &name, &color, m, neurocore::now_ts());
+                    }
+                }
                 s.clear_scan_draft();
                 s.scanner.leave();
                 s.open_picker(0);
@@ -3443,6 +3475,47 @@ impl Controller {
                 s.after_territory_change();
                 s.refresh_all();
                 s.toast("Настройки сохранены, время маршрута пересчитано");
+            });
+        }
+
+        // Автообучение: переключатель и лимит данных (PLAN A15–A17).
+        {
+            let cc = c.clone();
+            ui.on_autotrain_toggle(move || {
+                let mut s = cc.borrow_mut();
+                let on = !s.state.board.territory.settings.autotrain;
+                s.state.board.territory.settings.autotrain = on;
+                dataset::set_autotrain(on);
+                s.state.persist();
+                s.refresh_all();
+                s.refresh_autotrain_note();
+                s.toast(if on { "Автообучение включено" } else { "Автообучение выключено" });
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_autotrain_save(move || {
+                let mut s = cc.borrow_mut();
+                let mb = s
+                    .ui
+                    .get_autotrain_limit()
+                    .trim()
+                    .replace(',', ".")
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+                    .map(|v| v.clamp(1.0, 4096.0))
+                    .unwrap_or(150.0);
+                s.state.board.territory.settings.autotrain_limit_mb = mb;
+                dataset::set_limit_bytes((mb * 1024.0 * 1024.0) as u64);
+                s.state.persist();
+                let (n, bytes) = dataset::stats();
+                s.refresh_all();
+                s.toast(&format!(
+                    "Лимит {:.0} МБ: {n} примеров, занято {:.1} МБ",
+                    mb,
+                    bytes as f64 / (1024.0 * 1024.0)
+                ));
             });
         }
 
