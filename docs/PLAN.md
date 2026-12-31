@@ -1804,8 +1804,9 @@ APK 40 661 957 Б, sha256 `23af0ac1…`.
   ручных кнопок этажа.
 - Замер скорости и памяти small-моделей на телефоне (`ORT_DYLIB_PATH` на устройстве или
   профиль в приложении): расчёт ×3,6 к tiny проверить фактом.
-- `after_territory_change` при неудаче `rebuild_route()` не обнуляет маршрут (QA 0.11.1
-  раунд 3, Nit 3): воспроизвести и чистить как в `refresh_open_route`.
+- [x] `after_territory_change` при неудаче `rebuild_route()` не обнулял маршрут
+      (QA 0.11.1 раунд 3, Nit 3): теперь решение `route_after_edit`, очистка в
+      `drop_open_route`, общий путь с `refresh_open_route`.
 - Вынести очистку маршрутных UI-моделей в `fn clear_route_ui(&self)` и покрыть
   функционально вместо текстового теста проводки (QA 0.11.1 раунд 3, Nit 1).
 - Вход в Google по схеме `com.aprilspace.neurogruzchik:/oauth2redirect` вместо

@@ -377,6 +377,24 @@ fn anim_segment(
 }
 
 /// Лента шагов маршрута для экрана: пустая модель, когда маршрута нет.
+/// Что делать с маршрутом после правки схемы или расстояний.
+#[derive(Debug, PartialEq)]
+enum RouteAfterEdit {
+    Nothing,
+    Keep,
+    Drop,
+}
+
+/// Пересобрали — оставить, не смогли — убрать (как в `refresh_open_route`),
+/// маршрута не было — ничего не трогать.
+fn route_after_edit(had_route: bool, rebuilt: bool) -> RouteAfterEdit {
+    match (had_route, rebuilt) {
+        (false, _) => RouteAfterEdit::Nothing,
+        (true, true) => RouteAfterEdit::Keep,
+        (true, false) => RouteAfterEdit::Drop,
+    }
+}
+
 /// Экран без маршрута: пустая лента шагов, подпись «Маршрут», без номера задания.
 fn cleared_route_view(t: &Territory) -> (Vec<RouteStepRow>, &'static str, &'static str) {
     (route_step_rows(t, None), "Маршрут", "")
@@ -659,12 +677,25 @@ impl Controller {
     /// Общая реакция на правку схемы или расстояний: маршрут, карта, экран расстояний.
     fn after_territory_change(&mut self) {
         let had_route = self.state.route.is_some();
-        self.rebuild_route();
+        let rebuilt = self.rebuild_route();
         self.refresh_distances();
-        self.refresh_map();
-        if had_route && self.state.route.is_some() && self.ui.get_screen() == 5 {
-            self.refresh_route();
+        match route_after_edit(had_route, rebuilt) {
+            RouteAfterEdit::Nothing => {}
+            RouteAfterEdit::Drop => self.drop_open_route(),
+            RouteAfterEdit::Keep => {
+                self.refresh_map();
+                if self.ui.get_screen() == 5 {
+                    self.refresh_route();
+                }
+            }
         }
+    }
+
+    /// Маршрут пересобрать не удалось: убрать его со всех экранов, как после «Забрал»
+    /// последнего ролика. Иначе лента, остановки и линия на карте показывают путь,
+    /// которого в схеме уже нет.
+    fn drop_open_route(&mut self) {
+        self.drop_open_route();
     }
 
     /// Точки маршрута (узел + координаты) — для линии, анимации и подписи участка.
@@ -4387,7 +4418,27 @@ mod tests {
         assert_eq!(
             src.matches(&clear).count(),
             2,
-            "очистка экрана маршрута должна идти из refresh_route и refresh_open_route"
+            "очистка экрана маршрута должна идти из refresh_route и drop_open_route"
+        );
+        let drop = join(&["self.drop_", "open_route()"]);
+        assert_eq!(
+            src.matches(&drop).count(),
+            2,
+            "маршрут убирается после правки схемы и после «Забрал» последнего ролика"
+        );
+    }
+
+    /// QA 0.11.1 раунд 3, Nit 3: правка схемы, после которой маршрут не пересобирается,
+    /// не должна оставлять прежний маршрут на экране.
+    #[test]
+    fn route_after_edit_drops_route_that_cannot_be_rebuilt() {
+        assert_eq!(route_after_edit(false, false), RouteAfterEdit::Nothing);
+        assert_eq!(route_after_edit(false, true), RouteAfterEdit::Nothing);
+        assert_eq!(route_after_edit(true, true), RouteAfterEdit::Keep);
+        assert_eq!(
+            route_after_edit(true, false),
+            RouteAfterEdit::Drop,
+            "маршрут без пересборки останется на экране"
         );
     }
 
