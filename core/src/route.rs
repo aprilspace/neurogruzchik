@@ -824,7 +824,9 @@ pub struct RouteStep {
     pub detail: String,
     /// Этаж, на котором выполняется шаг (у лестницы — куда ведёт).
     pub level: u8,
-    /// Метры пути до этого шага.
+    /// Длина перегона, который закрывает шаг: у остановки — путь от предыдущей
+    /// остановки (склада) вместе с заходом внутрь контейнера, у возврата — путь
+    /// до склада, у выхода и лестницы — 0. Сумма по ленте равна `Route::total_m`.
     pub meters: f64,
     /// Контейнер остановки; пусто у выхода, лестницы и возврата.
     #[serde(default)]
@@ -852,7 +854,7 @@ pub fn route_steps(t: &Territory, r: &Route) -> Vec<RouteStep> {
             format!("до первой остановки {:.0} м", first_m)
         },
         level: 1,
-        meters: first_m,
+        meters: 0.0,
         container_id: String::new(),
     });
     let mut number = 0u32;
@@ -864,7 +866,7 @@ pub fn route_steps(t: &Territory, r: &Route) -> Vec<RouteStep> {
                 title: format!("Лестница: подъём на {} этаж", s.level),
                 detail: format!("по пути {:.0} м", s.travel_m),
                 level: s.level,
-                meters: s.travel_m,
+                meters: 0.0,
                 container_id: String::new(),
             });
         } else if s.descents > 0 {
@@ -874,7 +876,7 @@ pub fn route_steps(t: &Territory, r: &Route) -> Vec<RouteStep> {
                 title: format!("Лестница: спуск на {} этаж", s.level),
                 detail: format!("по пути {:.0} м", s.travel_m),
                 level: s.level,
-                meters: s.travel_m,
+                meters: 0.0,
                 container_id: String::new(),
             });
         }
@@ -899,13 +901,16 @@ pub fn route_steps(t: &Territory, r: &Route) -> Vec<RouteStep> {
             title: format!("{}. {} ({})", number, s.container_name, s.container_kind),
             detail,
             level: s.level,
-            meters: s.travel_m,
+            meters: s.travel_m + s.inside_m,
             container_id: s.container_id.clone(),
         });
     }
     let mut back = format!("{:.0} м", r.return_m);
-    if r.return_climbs > 0 {
-        back.push_str(" · подъём по лестнице");
+    match (r.return_climbs > 0, r.return_descents > 0) {
+        (true, true) => back.push_str(" · лестница: вверх и вниз"),
+        (true, false) => back.push_str(" · подъём по лестнице"),
+        (false, true) => back.push_str(" · спуск по лестнице"),
+        (false, false) => {}
     }
     steps.push(RouteStep {
         kind: RouteStepKind::Return,
@@ -991,6 +996,43 @@ mod tests {
         assert!(steps[stairs_pos].title.contains("2 этаж"), "{}", steps[stairs_pos].title);
         assert_eq!(steps[stairs_pos].level, 2);
         assert_eq!(steps[stop_pos].level, 2);
+    }
+
+    /// QA 0.11.0, Minor m2: метры шагов должны складываться в `total_m`.
+    #[test]
+    fn steps_meters_add_up_to_total() {
+        let t = seed_territory();
+        for rolls in [
+            vec![roll("A", "К01", StorageKind::Rack, 1, 1, "")],
+            vec![roll("B", "К05", StorageKind::Rack, 1, 1, "")],
+            vec![
+                roll("A", "К01", StorageKind::Rack, 1, 1, ""),
+                roll("B", "К05", StorageKind::Rack, 1, 1, ""),
+            ],
+        ] {
+            let r = build_route(&t, &rolls);
+            let sum: f64 = route_steps(&t, &r).iter().map(|s| s.meters).sum();
+            assert!(
+                (sum - r.total_m).abs() < 0.1,
+                "сумма шагов {sum:.1} м не равна total_m {:.1} м",
+                r.total_m
+            );
+        }
+    }
+
+    /// QA 0.11.0, Minor m3: возврат со второго этажа — спуск, его надо назвать.
+    #[test]
+    fn steps_describe_return_descent() {
+        let t = seed_territory();
+        let r = build_route(&t, &[roll("B", "К05", StorageKind::Rack, 1, 1, "")]);
+        assert!(r.return_descents > 0, "возврат со 2 этажа должен быть спуском");
+        let back = route_steps(&t, &r).pop().expect("нет возврата");
+        assert_eq!(back.kind, RouteStepKind::Return);
+        assert!(
+            back.detail.contains("спуск по лестнице"),
+            "в возврате нет спуска: {}",
+            back.detail
+        );
     }
 
     #[test]

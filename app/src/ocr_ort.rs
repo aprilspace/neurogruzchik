@@ -55,6 +55,29 @@ pub struct OcrOrt {
     rec_post: RecPostProcessor,
 }
 
+/// Пороги детектора из `inference.yml` модели, с дефолтами крейта как запасными.
+/// У small-детектора `box_thresh` 0,45 против дефолтных 0,6: со старыми порогами
+/// слова с оценкой 0,45–0,6 терялись бы.
+fn det_configs(
+    cfg: &PaddleInferenceConfig,
+) -> (DetPostProcessorConfig, DetPolygonUnclipperConfig) {
+    let mut post = DetPostProcessorConfig::default();
+    if let Some(v) = cfg.det_thresh {
+        post.threshold = v;
+    }
+    if let Some(v) = cfg.det_box_thresh {
+        post.box_threshold = v;
+    }
+    if let Some(v) = cfg.det_max_candidates {
+        post.max_candidates = v;
+    }
+    let mut unclip = DetPolygonUnclipperConfig::default();
+    if let Some(v) = cfg.det_unclip_ratio {
+        unclip.unclip_ratio = v;
+    }
+    (post, unclip)
+}
+
 impl OcrOrt {
     pub fn build(det_threads: usize, rec_threads: usize) -> Result<Self, String> {
         let det_cfg = PaddleInferenceConfig::from_yaml_str(DET_YAML)
@@ -75,11 +98,7 @@ impl OcrOrt {
             det_pre_cfg.std = std;
         }
 
-        // Постобработка детектора берётся из дефолтов крейта, а не из YAML:
-        // прежний движок на tract работал именно с ними (`det_postprocess_from_model_config`
-        // выключен), и сверка движков требует одинаковых порогов.
-        let det_post_cfg = DetPostProcessorConfig::default();
-        let unclip_cfg = DetPolygonUnclipperConfig::default();
+        let (det_post_cfg, unclip_cfg) = det_configs(&det_cfg);
 
         let mut rec_pre_cfg = RecPreProcessorConfig {
             color_order: rec_cfg.color_order.unwrap_or(ColorOrder::Bgr),
@@ -509,6 +528,38 @@ mod tests {
                 "в словаре распознавателя нет кириллицы: {ch}"
             );
         }
+    }
+
+    /// QA 0.11.0, Major M1: модель выдаёт 852 класса (blank + 850 символов + пробел),
+    /// словарь без `use_space_char` давал 851 и каждый пробел декодировался как `[UNK]`.
+    #[test]
+    fn recognition_dictionary_matches_model_classes() {
+        let dictionary = RecDictionary::from_inference_yml_str(super::REC_YAML)
+            .expect("словарь из yml распознавателя");
+        assert_eq!(
+            dictionary.len(),
+            852,
+            "словарь должен покрывать 852 класса модели (blank + 850 + пробел)"
+        );
+        assert_eq!(dictionary.token(851), Some(" "), "последний класс — пробел");
+        assert_eq!(dictionary.blank_id(), 0);
+        for ch in ["Ж", "Щ", "Я", "ё"] {
+            assert!(
+                dictionary.index_of(ch).is_some(),
+                "в словаре нет кириллицы: {ch}"
+            );
+        }
+    }
+
+    /// QA 0.11.0, Major M2: пороги детектора должны приходить из yml модели.
+    #[test]
+    fn detector_thresholds_come_from_yml() {
+        let cfg = PaddleInferenceConfig::from_yaml_str(super::DET_YAML).expect("yml детектора");
+        let (post, unclip) = super::det_configs(&cfg);
+        assert_eq!(post.box_threshold, 0.45, "box_thresh из yml small-детектора");
+        assert_eq!(post.threshold, 0.2, "thresh из yml small-детектора");
+        assert_eq!(post.max_candidates, 3000, "max_candidates из yml");
+        assert_eq!(unclip.unclip_ratio, 1.4, "unclip_ratio из yml");
     }
 
     use super::*;

@@ -66,6 +66,9 @@ pub struct PaddleInferenceConfig {
     pub det_unclip_ratio: Option<f32>,
     /// `PostProcess.max_candidates`.
     pub det_max_candidates: Option<usize>,
+    /// `PostProcess.use_space_char`: the CTC decoder predicts one extra class
+    /// for a space after the dictionary entries (recognition only).
+    pub use_space_char: Option<bool>,
     /// `PostProcess.character_dict` (recognition only).
     pub character_dict: Option<Vec<String>>,
     /// `ResizeImage.size` as `[width, height]` (classification models).
@@ -195,6 +198,9 @@ impl PaddleInferenceConfig {
             config.det_box_thresh = optional_f32(post, "box_thresh", "PostProcess.box_thresh")?;
             config.det_unclip_ratio =
                 optional_f32(post, "unclip_ratio", "PostProcess.unclip_ratio")?;
+            config.use_space_char = post
+                .get("use_space_char")
+                .and_then(Yaml::as_bool);
             config.det_max_candidates = match post.get("max_candidates").and_then(Yaml::as_str) {
                 Some(raw) => {
                     Some(
@@ -380,6 +386,14 @@ impl Yaml {
     fn as_str(&self) -> Option<&str> {
         match self {
             Yaml::Scalar(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+
+    fn as_bool(&self) -> Option<bool> {
+        match self.as_str()? {
+            "true" | "True" | "TRUE" => Some(true),
+            "false" | "False" | "FALSE" => Some(false),
             _ => None,
         }
     }

@@ -142,8 +142,15 @@ impl RecDictionary {
                 .ok_or_else(|| DictionaryError::MissingCharacterDict {
                     path: path.to_path_buf(),
                 })?;
-        Self::from_tokens(tokens).ok_or_else(|| DictionaryError::EmptyDictionary {
-            path: path.to_path_buf(),
+        let dictionary = Self::from_tokens(tokens).ok_or_else(|| {
+            DictionaryError::EmptyDictionary {
+                path: path.to_path_buf(),
+            }
+        })?;
+        Ok(if config.use_space_char == Some(true) {
+            dictionary.with_space_char()
+        } else {
+            dictionary
         })
     }
 
@@ -438,6 +445,25 @@ mod paddle_yaml_tests {
             error,
             DictionaryError::MissingCharacterDict { .. }
         ));
+    }
+
+    #[test]
+    fn yml_use_space_char_appends_space_class() {
+        let path = temp_yaml(
+            "PostProcess:\n  name: CTCLabelDecode\n  use_space_char: true\n  character_dict:\n  - a\n  - b\n",
+        );
+        let dictionary = RecDictionary::from_path(&path).unwrap();
+        fs::remove_file(&path).ok();
+        assert_eq!(dictionary.len(), 4);
+        assert_eq!(dictionary.token(3), Some(" "));
+    }
+
+    #[test]
+    fn yml_without_use_space_char_keeps_dictionary() {
+        let path = temp_yaml("PostProcess:\n  name: CTCLabelDecode\n  character_dict:\n  - a\n");
+        let dictionary = RecDictionary::from_path(&path).unwrap();
+        fs::remove_file(&path).ok();
+        assert_eq!(dictionary.len(), 2);
     }
 
     #[test]
