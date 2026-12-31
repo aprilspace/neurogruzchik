@@ -58,6 +58,8 @@ struct AppState {
     route_src: RouteSrc,
     route_back_screen: i32,
     anim_t: f64,
+    /// Этаж, на который карту перевела анимация (0 — ещё не переводила).
+    anim_floor_auto: i32,
     search: String,
     task_search: String,
     task_only_incomplete: bool,
@@ -110,6 +112,7 @@ impl AppState {
             route_src: RouteSrc::None,
             route_back_screen: 0,
             anim_t: 0.0,
+            anim_floor_auto: 0,
             search: String::new(),
             task_search: String::new(),
             task_only_incomplete: false,
@@ -332,6 +335,26 @@ impl AnimSeg {
     }
 }
 
+/// Этаж, на котором сейчас «человечек»: на лестнице — по пройденной половине,
+/// на обычном отрезке — этаж отрезка.
+fn anim_floor(seg: &AnimSeg) -> u8 {
+    if seg.is_stairs() && seg.frac >= 0.5 {
+        seg.floor_b.clamp(1, 2)
+    } else {
+        seg.floor_a.clamp(1, 2)
+    }
+}
+
+/// Нужно ли переключать карту на этаж `want`, если анимация уже переключала её на
+/// `last_auto`. Ручной выбор этажа живёт до следующей смены этажа в анимации.
+fn follow_floor(want: u8, last_auto: i32) -> Option<i32> {
+    if i32::from(want) == last_auto {
+        None
+    } else {
+        Some(i32::from(want))
+    }
+}
+
 /// Отрезок пути по прогрессу анимации `progress` (0..1, зациклено).
 fn anim_segment(
     nodes: &[(String, f64, f64)],
@@ -376,7 +399,6 @@ fn anim_segment(
     })
 }
 
-/// Лента шагов маршрута для экрана: пустая модель, когда маршрута нет.
 /// Что делать с маршрутом после правки схемы или расстояний.
 #[derive(Debug, PartialEq)]
 enum RouteAfterEdit {
@@ -400,6 +422,7 @@ fn cleared_route_view(t: &Territory) -> (Vec<RouteStepRow>, &'static str, &'stat
     (route_step_rows(t, None), "Маршрут", "")
 }
 
+/// Лента шагов маршрута для экрана: пустая модель, когда маршрута нет.
 fn route_step_rows(t: &Territory, r: Option<&Route>) -> Vec<RouteStepRow> {
     let Some(r) = r else {
         return Vec::new();
@@ -668,6 +691,7 @@ impl Controller {
         match r {
             Some(r) => {
                 self.state.route = Some(r);
+                self.state.anim_floor_auto = 0;
                 true
             }
             None => false,
@@ -695,7 +719,17 @@ impl Controller {
     /// последнего ролика. Иначе лента, остановки и линия на карте показывают путь,
     /// которого в схеме уже нет.
     fn drop_open_route(&mut self) {
-        self.drop_open_route();
+        self.state.route = None;
+        self.state.route_src = RouteSrc::None;
+        self.state.anim_floor_auto = 0;
+        self.ui
+            .set_stops(ModelRc::new(VecModel::from(Vec::<StopRow>::new())));
+        self.ui
+            .set_unreachable(ModelRc::new(VecModel::from(Vec::<TextRow>::new())));
+        self.ui
+            .set_route_summary("Маршрут не построен: в нём не осталось роликов".into());
+        self.clear_route_ui();
+        self.refresh_map();
     }
 
     /// Точки маршрута (узел + координаты) — для линии, анимации и подписи участка.
@@ -713,6 +747,24 @@ impl Controller {
                 })
                 .collect(),
             None => Vec::new(),
+        }
+    }
+
+    /// Карта сама переходит на этаж текущего шага анимации. Ручные кнопки этажа
+    /// остаются: выбранный вручную этаж держится, пока анимация не уйдёт на другой.
+    fn follow_anim_floor(&mut self) {
+        let nodes = self.route_nodes();
+        let seg = anim_segment(&nodes, &self.state.board.territory, self.state.anim_t);
+        let Some(seg) = seg else {
+            return;
+        };
+        let want = anim_floor(&seg);
+        if let Some(floor) = follow_floor(want, self.state.anim_floor_auto) {
+            self.state.anim_floor_auto = floor;
+            if self.state.map_floor != floor {
+                self.state.map_floor = floor;
+                self.refresh_map();
+            }
         }
     }
 
@@ -2182,16 +2234,7 @@ impl Controller {
             }
             return;
         }
-        self.state.route = None;
-        self.state.route_src = RouteSrc::None;
-        self.ui
-            .set_stops(ModelRc::new(VecModel::from(Vec::<StopRow>::new())));
-        self.ui
-            .set_unreachable(ModelRc::new(VecModel::from(Vec::<TextRow>::new())));
-        self.ui
-            .set_route_summary("Маршрут не построен: в нём не осталось роликов".into());
-        self.clear_route_ui();
-        self.refresh_map();
+        self.drop_open_route();
     }
 
     fn refresh_confirm_labels(&self) {
@@ -3449,16 +3492,18 @@ impl Controller {
                 }
                 // Около 10 секунд на полный круг при логических координатах схемы.
                 s.state.anim_t = (s.state.anim_t + 2.0 / total).rem_euclid(1.0);
+                s.follow_anim_floor();
                 s.refresh_anim();
             });
         }
         {
             let cc = c.clone();
             ui.on_anim_toggle(move || {
-                let s = cc.borrow();
+                let mut s = cc.borrow_mut();
                 let on = !s.ui.get_anim_on();
                 s.ui.set_anim_on(on);
                 if on {
+                    s.follow_anim_floor();
                     s.refresh_anim();
                 }
             });
@@ -4426,6 +4471,16 @@ mod tests {
             2,
             "маршрут убирается после правки схемы и после «Забрал» последнего ролика"
         );
+        assert!(
+            !src.contains(&format!("{}{}", "fn drop_open_route(&mut self) {\n        self.drop_", "open_route();")),
+            "drop_open_route не должен вызывать сам себя"
+        );
+        let reset = format!("{}{}", "self.state.anim_floor_auto = ", "0;");
+        assert_eq!(
+            src.matches(&reset).count(),
+            2,
+            "новый маршрут и пропажа маршрута сбрасывают этаж анимации"
+        );
     }
 
     /// QA 0.11.1 раунд 3, Nit 3: правка схемы, после которой маршрут не пересобирается,
@@ -4451,6 +4506,55 @@ mod tests {
         assert!(steps.is_empty(), "лента шагов прошлого маршрута осталась");
         assert_eq!(title, "Маршрут");
         assert_eq!(task_id, "", "номер задания прошлого маршрута остался");
+    }
+
+    /// QA 0.11.0, n2: карта сама переходит на этаж текущего шага анимации.
+    #[test]
+    fn anim_floor_follows_the_step() {
+        let seg = |frac, floor_a, floor_b| AnimSeg {
+            pos: (0.0, 0.0),
+            idx: 1,
+            frac,
+            floor_a,
+            floor_b,
+        };
+        assert_eq!(anim_floor(&seg(0.9, 1, 1)), 1, "обычный отрезок первого этажа");
+        assert_eq!(
+            anim_floor(&seg(0.2, 1, 2)),
+            1,
+            "первая половина лестницы — нижний этаж"
+        );
+        assert_eq!(
+            anim_floor(&seg(0.7, 1, 2)),
+            2,
+            "вторая половина лестницы — верхний этаж"
+        );
+        assert_eq!(anim_floor(&seg(0.3, 2, 1)), 2, "спуск начинается на втором");
+        assert_eq!(anim_floor(&seg(0.6, 2, 1)), 1, "спуск кончается на первом");
+    }
+
+    /// Ручные кнопки этажа остаются: выбор руками держится до смены этажа в анимации.
+    #[test]
+    fn manual_floor_choice_survives_until_the_animation_changes_floor() {
+        assert_eq!(follow_floor(1, 0), Some(1), "первый тик переводит карту");
+        assert_eq!(follow_floor(1, 1), None, "этаж тот же — выбор руками не трогаем");
+        assert_eq!(follow_floor(2, 1), Some(2), "анимация ушла на второй этаж");
+    }
+
+    #[test]
+    fn map_floor_follows_animation_on_both_entries() {
+        let src = include_str!("lib.rs");
+        let call = format!("{}{}", "s.follow_", "anim_floor();");
+        assert_eq!(
+            src.matches(&call).count(),
+            2,
+            "этаж должен следовать за анимацией на тике и при включении"
+        );
+        let redraw = format!("{}\n{}{}", "self.state.map_floor = floor;", "                self.", "refresh_map();");
+        assert!(
+            src.contains(&redraw),
+            "после смены этажа карту нужно перерисовать"
+        );
     }
 
     /// QA 0.11.0, Nit n3: подсветка отрезка и подпись лестницы считаются чистой функцией.
