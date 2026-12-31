@@ -4526,20 +4526,61 @@ mod tests {
         panic!("блок не закрыт: {header}")
     }
 
-    /// Глубина вложенности вызова: 0 — прямо в теле функции, 1 — внутри `if`.
-    /// Проверка «вызов безусловный» не должна зависеть от текста условия
-    /// (QA 0.12.0 раунд 6, m1/m2).
-    fn call_depth(body: &str, needle: &str) -> usize {
-        let at = body.find(needle).unwrap_or_else(|| panic!("нет вызова {needle}"));
-        let mut depth: usize = 0;
-        for ch in body[..at].chars() {
-            match ch {
-                '{' => depth += 1,
-                '}' => depth = depth.saturating_sub(1),
-                _ => {}
+    /// Код без комментариев и строковых литералов: скобка в подписи иначе сдвигает
+    /// глубину вложенности (QA 0.12.0 раунд 7, n1). Символьные литералы не вырезаются:
+    /// в проверяемых телах их нет, а апостроф встречается в временах жизни.
+    fn code_only(src: &str) -> String {
+        let mut out = String::with_capacity(src.len());
+        let mut chars = src.chars().peekable();
+        let mut in_str = false;
+        while let Some(c) = chars.next() {
+            if in_str {
+                match c {
+                    '\\' => {
+                        chars.next();
+                    }
+                    '"' => in_str = false,
+                    _ => {}
+                }
+                continue;
+            }
+            match c {
+                '"' => in_str = true,
+                '/' if chars.peek() == Some(&'/') => {
+                    while let Some(&n) = chars.peek() {
+                        if n == '\n' {
+                            break;
+                        }
+                        chars.next();
+                    }
+                }
+                _ => out.push(c),
             }
         }
-        depth
+        out
+    }
+
+    /// Глубина вложенности каждого вызова: 0 — прямо в теле функции, 1 — внутри `if`.
+    /// Проверяется, что вызов ровно один и стоит на ожидаемой глубине
+    /// (QA 0.12.0 раунды 6–7, m1/m2).
+    fn call_depths(body: &str, needle: &str) -> Vec<usize> {
+        let code = code_only(body);
+        let mut depths = Vec::new();
+        let mut from = 0;
+        while let Some(off) = code[from..].find(needle) {
+            let at = from + off;
+            let mut depth: usize = 0;
+            for ch in code[..at].chars() {
+                match ch {
+                    '{' => depth += 1,
+                    '}' => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            depths.push(depth);
+            from = at + needle.len();
+        }
+        depths
     }
 
     /// Текст без учёта пробелов и переносов: проверки проводки не должны зависеть от
@@ -4632,7 +4673,7 @@ mod tests {
         // (QA 0.12.0 раунд 2, M1). Проверяется место вызова: перерисовка стоит до
         // ветки `Keep`, а не внутри неё (QA 0.12.0 раунд 3, M1).
         let body = squash(fn_body(
-            &src,
+            &code_only(&src),
             "fn after_territory_change(&mut self) -> RouteAfterEdit {",
         ));
         // Порядок, а не дословный текст: перерисовка карты стоит до ветки `Keep`
@@ -4659,17 +4700,17 @@ mod tests {
             "правка расстояний обновляет список проходов независимо от карты"
         );
         assert_eq!(
-            call_depth(&body, &join(&["self.", "refresh_edges();"])),
-            0,
+            call_depths(&body, &join(&["self.", "refresh_edges();"])),
+            vec![0],
             "список проходов обновляется в теле функции, без условий"
         );
         assert_eq!(
-            call_depth(&body, &join(&["self.", "refresh_map();"])),
-            1,
-            "карта перерисовывается под условием решения и видимости"
+            call_depths(&body, &join(&["self.", "refresh_map();"])),
+            vec![1],
+            "карта перерисовывается один раз и под условием решения и видимости"
         );
         // Один проход узлов на перерисовку карты (QA 0.12.0 раунд 2, m1).
-        let map_body = squash(fn_body(&src, "fn refresh_map(&self) {"));
+        let map_body = squash(fn_body(&code_only(&src), "fn refresh_map(&self) {"));
         assert!(
             map_body.contains(&join(&["self.", "refresh_edges();"])),
             "перерисовка карты обновляет и список проходов"
@@ -4785,7 +4826,7 @@ mod tests {
             );
         }
         let seg_body = squash(fn_body(
-            &src,
+            &code_only(&src),
             "fn follow_anim_floor(&mut self, seg: Option<&AnimSeg>) -> bool {",
         ));
         let step_at = seg_body.find(&join(&["anim_floor_", "step("])).expect("нет шага этажа");
@@ -4800,9 +4841,9 @@ mod tests {
             "после смены этажа карту нужно перерисовать"
         );
         assert_eq!(
-            call_depth(&seg_body, &join(&["self.", "refresh_map();"])),
-            1,
-            "карта перерисовывается только при смене этажа, а не на каждом тике"
+            call_depths(&seg_body, &join(&["self.", "refresh_map();"])),
+            vec![1],
+            "карта перерисовывается один раз и только при смене этажа"
         );
     }
 
