@@ -120,6 +120,12 @@ fn decode_url(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Ответ Google приходит с `code` или `error`; всё остальное (favicon, служебные
+/// запросы браузера) ответом не является и вход прерывать не должно.
+pub fn has_redirect_params(query: &str) -> bool {
+    query.contains("code=") || query.contains("error=")
+}
+
 /// Разбор строки запроса redirect: `code` и `state`, либо текст ошибки Google.
 pub fn parse_redirect(query: &str) -> Result<(String, String), String> {
     let mut code = None;
@@ -373,6 +379,11 @@ pub fn login(cfg: &GoogleConfig) -> Result<String, String> {
                     page.len()
                 );
                 let _ = stream.write_all(resp.as_bytes());
+                // Браузер может первым запросить /favicon.ico или другой путь:
+                // это не ответ Google, ждём настоящий redirect с code/error.
+                if !has_redirect_params(&query) {
+                    continue;
+                }
                 let (code, got_state) = parse_redirect(&query)?;
                 if got_state != state {
                     return Err("ответ Google не совпал по state".to_string());
@@ -414,6 +425,14 @@ mod tests {
         assert!(url.contains("access_type=offline"));
         assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A8080"));
         assert!(url.contains("scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.file"));
+    }
+
+    #[test]
+    fn stray_browser_request_is_not_a_redirect() {
+        assert!(!has_redirect_params(""), "пустой запрос не ответ Google");
+        assert!(!has_redirect_params("/favicon.ico"), "favicon не ответ Google");
+        assert!(has_redirect_params("code=4/abc&state=xyz"));
+        assert!(has_redirect_params("error=access_denied&state=xyz"));
     }
 
     #[test]

@@ -1210,8 +1210,6 @@ impl Controller {
         );
         ui.set_cloud_provider_label(format!("Поставщик: {}", cloud.provider.title()).into());
         ui.set_cloud_status_note(cloud_status.settings_note().into());
-        ui.set_cloud_google_id(cloud.google.client_id.clone().into());
-        ui.set_cloud_google_secret(cloud.google.client_secret.clone().into());
         ui.set_cloud_google_label(
             if google_ocr::login_busy() {
                 "Вход в Google…"
@@ -3574,9 +3572,18 @@ impl Controller {
             ui.on_cloud_google_save(move || {
                 let s = cc.borrow();
                 let mut cfg = cloud_ocr::config();
-                cfg.google.client_id = s.ui.get_cloud_google_id().trim().to_string();
-                cfg.google.client_secret = s.ui.get_cloud_google_secret().trim().to_string();
+                let id = s.ui.get_cloud_google_id().trim().to_string();
+                let secret = s.ui.get_cloud_google_secret().trim().to_string();
+                // Пустое поле не стирает сохранённый ключ: секрет не возвращается в UI.
+                if !id.is_empty() {
+                    cfg.google.client_id = id;
+                }
+                if !secret.is_empty() {
+                    cfg.google.client_secret = secret;
+                }
                 cloud_ocr::set_config(cfg.clone());
+                s.ui.set_cloud_google_id("".into());
+                s.ui.set_cloud_google_secret("".into());
                 s.refresh_all();
                 s.toast(if cfg.google.has_client() {
                     "Ключи Google сохранены, теперь «Войти в Google»"
@@ -3618,8 +3625,7 @@ impl Controller {
             let cc = c.clone();
             ui.on_cloud_ask_yes(move || {
                 let s = cc.borrow();
-                let cfg = cloud_ocr::config();
-                let mut cfg = cfg;
+                let mut cfg = cloud_ocr::config();
                 cfg.google_asked = true;
                 cfg.provider = cloud_ocr::CloudProvider::Google;
                 cloud_ocr::set_config(cfg.clone());

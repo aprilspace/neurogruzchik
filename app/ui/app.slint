@@ -1150,8 +1150,8 @@ export component MainWindow inherits Window {
                             FieldBox { label: "Ключ OCR.space"; placeholder: "helloworld"; hint: "Свой ключ с ocr.space/ocrapi снимает общий лимит. Пусто — общий тестовый ключ."; ih: 48px; text <=> root.cloud_key; }
                             BigBtn { label: "Сохранить ключ"; kind: 1; bh: 48px; clicked => { root.cloud_save_key(); } }
                             Text { text: "Google Drive (OAuth)"; color: #A9C0D8; font-size: 13px; font-weight: 700; }
-                            FieldBox { label: "Google client ID"; placeholder: "xxxx.apps.googleusercontent.com"; hint: "Из Google Cloud Console, тип клиента «Desktop». В APK ключи не вшиты."; ih: 48px; text <=> root.cloud_google_id; }
-                            FieldBox { label: "Google client secret"; placeholder: "GOCSPX-..."; hint: "Секрет того же клиента OAuth."; ih: 48px; text <=> root.cloud_google_secret; }
+                            FieldBox { label: "Google client ID"; placeholder: "xxxx.apps.googleusercontent.com"; hint: "Из Google Cloud Console, тип клиента «Desktop». В APK ключи не вшиты. Пустое поле не стирает сохранённый ключ."; ih: 48px; text <=> root.cloud_google_id; }
+                            FieldBox { label: "Google client secret"; placeholder: "GOCSPX-..."; hint: "Секрет того же клиента OAuth. Хранится в файле настроек и обратно в поля не выводится."; ih: 48px; text <=> root.cloud_google_secret; }
                             BigBtn { label: "Сохранить ключи Google"; kind: 1; bh: 48px; clicked => { root.cloud_google_save(); } }
                             BigBtn { label: root.cloud_google_label; kind: 0; bh: 52px; clicked => { root.cloud_google_login(); } }
                             BigBtn { label: "Выйти из Google"; kind: 4; bh: 48px; clicked => { root.cloud_google_logout(); } }

@@ -427,84 +427,44 @@ fn day_number(ms: u64) -> u64 {
     ms / 86_400_000
 }
 
-/// Можно ли сейчас идти в облако: включено, не чаще MIN_GAP_MS, не больше DAILY_LIMIT.
-fn quota_ok(now: u64) -> bool {
-    let last = LAST_CALL_MS.load(Ordering::Relaxed);
-    if last != 0 && now.saturating_sub(last) < MIN_GAP_MS {
-        return false;
-    }
+fn reset_day(now: u64) {
     let day = day_number(now);
     if DAY_START.load(Ordering::Relaxed) != day {
         DAY_START.store(day, Ordering::Relaxed);
         CALLS_TODAY.store(0, Ordering::Relaxed);
     }
+}
+
+/// Автоматический фолбэк: не чаще одного запроса в MIN_GAP_MS, не больше DAILY_LIMIT.
+fn quota_ok(now: u64) -> bool {
+    let last = LAST_CALL_MS.load(Ordering::Relaxed);
+    if last != 0 && now.saturating_sub(last) < MIN_GAP_MS {
+        return false;
+    }
+    reset_day(now);
     CALLS_TODAY.load(Ordering::Relaxed) < DAILY_LIMIT
 }
 
-/// Облачный фолбэк для одного кадра: `None` — облако не помогло (или нельзя).
-pub fn try_recognize(img: &image::DynamicImage) -> Option<LabelParse> {
-    let cfg = config();
-    if !cfg.enabled {
-        return None;
-    }
-    let now = now_ms();
-    if !quota_ok(now) {
-        return None;
-    }
+fn daily_limit_left(now: u64) -> bool {
+    reset_day(now);
+    CALLS_TODAY.load(Ordering::Relaxed) < DAILY_LIMIT
+}
+
+fn charge(now: u64) {
     LAST_CALL_MS.store(now, Ordering::Relaxed);
     CALLS_TODAY.fetch_add(1, Ordering::Relaxed);
     LAST_ATTEMPT_MS.store(now, Ordering::Relaxed);
+}
+
+/// Один облачный запрос по кадру с записью в статус (кто ответил и чем кончилось).
+fn run_cloud(cfg: &CloudConfig, img: &image::DynamicImage) -> Result<LabelParse, String> {
     // Google выбран, но входа нет — молча работаем через OCR.space (PLAN §4.1).
     let used_google = cfg.provider == CloudProvider::Google && cfg.google.is_authorized();
     LAST_PROVIDER.store(if used_google { 1 } else { 2 }, Ordering::Relaxed);
     let result = if used_google {
         jpeg_for_upload(img).and_then(|jpeg| google_ocr::recognize(&cfg.google, &jpeg))
     } else {
-        recognize(&cfg, img)
-    };
-    match result {
-        Ok(lines) => {
-            LAST_OK.store(true, Ordering::Relaxed);
-            if let Ok(mut e) = LAST_ERROR.lock() {
-                e.clear();
-            }
-            Some(parse_cloud_lines(&lines))
-        }
-        Err(e) => {
-            LAST_OK.store(false, Ordering::Relaxed);
-            if let Ok(mut slot) = LAST_ERROR.lock() {
-                *slot = e;
-            }
-            None
-        }
-    }
-}
-
-/// Ручной облачный скан по кнопке: игнорирует паузу между кадрами, но не
-/// суточный лимит. Возвращает разбор и причину ошибки для интерфейса.
-pub fn recognize_now(img: &image::DynamicImage) -> Result<LabelParse, String> {
-    let cfg = config();
-    if !cfg.enabled {
-        return Err("облако выключено в настройках".to_string());
-    }
-    let now = now_ms();
-    let day = day_number(now);
-    if DAY_START.load(Ordering::Relaxed) != day {
-        DAY_START.store(day, Ordering::Relaxed);
-        CALLS_TODAY.store(0, Ordering::Relaxed);
-    }
-    if CALLS_TODAY.load(Ordering::Relaxed) >= DAILY_LIMIT {
-        return Err(format!("суточный лимит облака исчерпан: {DAILY_LIMIT}"));
-    }
-    LAST_CALL_MS.store(now, Ordering::Relaxed);
-    CALLS_TODAY.fetch_add(1, Ordering::Relaxed);
-    LAST_ATTEMPT_MS.store(now, Ordering::Relaxed);
-    let used_google = cfg.provider == CloudProvider::Google && cfg.google.is_authorized();
-    LAST_PROVIDER.store(if used_google { 1 } else { 2 }, Ordering::Relaxed);
-    let result = if used_google {
-        jpeg_for_upload(img).and_then(|jpeg| google_ocr::recognize(&cfg.google, &jpeg))
-    } else {
-        recognize(&cfg, img)
+        recognize(cfg, img)
     };
     match result {
         Ok(lines) => {
@@ -524,9 +484,43 @@ pub fn recognize_now(img: &image::DynamicImage) -> Result<LabelParse, String> {
     }
 }
 
+/// Облачный фолбэк для одного кадра: `None` — облако не помогло (или нельзя).
+pub fn try_recognize(img: &image::DynamicImage) -> Option<LabelParse> {
+    let cfg = config();
+    if !cfg.enabled {
+        return None;
+    }
+    let now = now_ms();
+    if !quota_ok(now) {
+        return None;
+    }
+    charge(now);
+    run_cloud(&cfg, img).ok()
+}
+
+/// Ручной облачный скан по кнопке: игнорирует паузу между кадрами, но не
+/// суточный лимит. Возвращает разбор и причину ошибки для интерфейса.
+pub fn recognize_now(img: &image::DynamicImage) -> Result<LabelParse, String> {
+    let cfg = config();
+    if !cfg.enabled {
+        return Err("облако выключено в настройках".to_string());
+    }
+    let now = now_ms();
+    if !daily_limit_left(now) {
+        return Err(format!("суточный лимит облака исчерпан: {DAILY_LIMIT}"));
+    }
+    charge(now);
+    run_cloud(&cfg, img)
+}
+
 /// Нужно ли спросить про Google-аккаунт: выбран Google, входа нет, ещё не спрашивали.
 pub fn should_ask_google(cfg: &CloudConfig) -> bool {
     cfg.enabled && cfg.provider == CloudProvider::Google && !cfg.google.is_authorized() && !cfg.google_asked
+}
+
+/// Ручной скан забрал кадр: авто-фолбэк не тратит второй запрос в ту же секунду.
+pub fn hold_auto() {
+    LAST_CALL_MS.store(now_ms(), Ordering::Relaxed);
 }
 
 pub fn mark_cloud(was: bool) {

@@ -12,6 +12,9 @@ use neurocore::scan::ScanAccumulator;
 use crate::ocr::{spawn_ocr_worker, OcrHandle, RgbaFrame, ScanSource, ScanUpdate};
 use crate::{MainWindow, TextRow};
 
+/// Номер экрана сканера в `app.slint` (screen == 12).
+const SCREEN_SCAN: i32 = 12;
+
 struct CamState {
     stop: Option<Arc<AtomicBool>>,
     running: Option<Arc<AtomicBool>>,
@@ -74,7 +77,7 @@ impl ScannerHub {
             let crop_for_cb = crop_for_ocr.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    if ui.get_screen() != 12 {
+                    if ui.get_screen() != SCREEN_SCAN {
                         return;
                     }
                     apply_update(&ui, update, &acc_for_cb, &crop_for_cb);
@@ -108,6 +111,8 @@ impl ScannerHub {
             }
             ui.set_scan_status("Облако: отправляю кадр, это 2–5 секунд…".into());
         }
+        // Тот же кадр не должен уйти в облако дважды (ручной скан + авто-фолбэк).
+        crate::cloud_ocr::hold_auto();
         self.cloud_once.store(true, Ordering::SeqCst);
     }
 
@@ -163,7 +168,7 @@ impl ScannerHub {
             Some(ui) => ui.get_screen(),
             None => return,
         };
-        if screen != 12 {
+        if screen != SCREEN_SCAN {
             // Ушли с экрана сканера (в том числе кнопкой «назад», минуя leave):
             // камера уже погашена тиком, движок освобождаем здесь.
             self.stop_camera();
@@ -264,6 +269,12 @@ impl ScannerHub {
             cam.failed = false;
         }
         if !self.wait_camera_stopped() {
+            // Устройство не освободилось: помечаем сбой, чтобы `ensure_camera`
+            // повторил запуск через 5 с, а не оставил экран без камеры навсегда.
+            if let Ok(mut cam) = self.cam.lock() {
+                cam.failed = true;
+                cam.last_spawn = Some(Instant::now());
+            }
             self.set_status("Камера останавливается, подождите…".into());
             return;
         }
@@ -305,7 +316,7 @@ impl ScannerHub {
                 let weak = ui_prev.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak.upgrade() {
-                        if ui.get_screen() == 12 {
+                        if ui.get_screen() == SCREEN_SCAN {
                             ui.set_scan_preview(rgba_image(RgbaFrame {
                                 pixels: rgba,
                                 width: w,
@@ -320,14 +331,15 @@ impl ScannerHub {
                     let weak = ui_cloud.clone();
                     let frame = rgb.clone();
                     std::thread::spawn(move || {
-                        let img = match image::RgbImage::from_raw(w, h, frame) {
-                            Some(i) => image::DynamicImage::ImageRgb8(i),
-                            None => return,
+                        let res = match image::RgbImage::from_raw(w, h, frame) {
+                            Some(i) => {
+                                crate::cloud_ocr::recognize_now(&image::DynamicImage::ImageRgb8(i))
+                            }
+                            None => Err("кадр не готов, нажмите кнопку ещё раз".to_string()),
                         };
-                        let res = crate::cloud_ocr::recognize_now(&img);
                         let _ = slint::invoke_from_event_loop(move || {
                             let Some(ui) = weak.upgrade() else { return };
-                            if ui.get_screen() != 12 {
+                            if ui.get_screen() != SCREEN_SCAN {
                                 return;
                             }
                             match res {
@@ -349,9 +361,16 @@ impl ScannerHub {
                                         "Облако: прочитано, скан остановлен".into(),
                                     );
                                 }
-                                Err(e) => ui.set_scan_status(
-                                    format!("Облако не помогло: {e}").into(),
-                                ),
+                                Err(e) => {
+                                    // Владелец: после облачной попытки новые кадры не сканируются.
+                                    ui.set_scan_frozen(true);
+                                    ui.set_scan_status(
+                                        format!(
+                                            "Облако не помогло: {e}. Скан остановлен, «Камера заново» — попробовать снова"
+                                        )
+                                        .into(),
+                                    );
+                                }
                             }
                         });
                     });
@@ -374,7 +393,7 @@ impl ScannerHub {
                 let weak = ui_status.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak.upgrade() {
-                        if ui.get_screen() == 12 {
+                        if ui.get_screen() == SCREEN_SCAN {
                             ui.set_scan_status(msg.into());
                         }
                     }

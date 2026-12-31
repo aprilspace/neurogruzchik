@@ -17,7 +17,17 @@ printf '  %-42s %s\n' "локальный HEAD" "$(git rev-parse --short HEAD 2>
 
 echo "== GitHub"
 if git ls-remote --exit-code origin main >/dev/null 2>&1; then ok "чтение (ls-remote)"; else bad "чтение (ls-remote)"; fi
-if [ -n "${OpenHandsCloudFreeDeepSeek:-}" ]; then ok "секрет OpenHandsCloudFreeDeepSeek"; else bad "секрет OpenHandsCloudFreeDeepSeek"; fi
+if [ -n "${OpenHandsCloudFreeDeepSeek:-}" ]; then
+  ok "секрет OpenHandsCloudFreeDeepSeek"
+else
+  bad "секрет OpenHandsCloudFreeDeepSeek"
+  cat <<'MSG'
+      ВАЖНО: пустая переменная почти всегда значит, что имя секрета не упомянуто
+      в тексте команды — песочница подставляет секрет только по упоминанию имени.
+      Это НЕ доказательство отсутствия доступа (инцидент 31.12.2026).
+      Правильная форма:  echo "PAT: ${OpenHandsCloudFreeDeepSeek:+есть}"; bash scripts/check_access.sh
+MSG
+fi
 if [ -n "${GITHUB_TOKEN:-}" ]; then
   printf '  %-42s %s\n' "GITHUB_TOKEN" "есть (по документации только чтение)"
 else
@@ -59,4 +69,10 @@ if [ "$fail" -eq 0 ]; then
 fi
 echo "ИТОГ: записи в main НЕТ. Не начинать публикацию: проверить секрет"
 echo "OpenHandsCloudFreeDeepSeek и настройку helper (AGENTS.md §0.2, docs/CONTEXT.md §3)."
+if [ -z "${OpenHandsCloudFreeDeepSeek:-}" ]; then
+  echo
+  echo "Секрет не подставлен. Сначала повторить запуск с упоминанием имени —"
+  echo "без этого вердикт недостоверен (инцидент 31.12.2026):"
+  echo '  echo "PAT: ${OpenHandsCloudFreeDeepSeek:+есть}"; bash scripts/check_access.sh'
+fi
 exit 1
