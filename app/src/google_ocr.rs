@@ -73,13 +73,19 @@ impl Default for GoogleConfig {
 }
 
 impl GoogleConfig {
-    /// Ключи введены — можно начинать вход.
+    /// Ключи браузерного входа (Desktop-клиент) введены.
     pub fn has_client(&self) -> bool {
         !self.client_id.trim().is_empty() && !self.client_secret.trim().is_empty()
     }
 
+    /// Вход возможен: браузерный клиент или клиент Android (аккаунт телефона).
+    /// Сборка только с Android-клиентом тоже имеет право на вход.
+    pub fn can_login(&self) -> bool {
+        self.has_client() || !self.android_client_id.trim().is_empty()
+    }
+
     pub fn is_authorized(&self) -> bool {
-        self.has_client()
+        self.can_login()
             && (!self.refresh_token.trim().is_empty() || self.access_valid(now_secs()))
     }
 
@@ -171,7 +177,9 @@ fn decode_url(s: &str) -> String {
 /// Ответ Google приходит с `code` или `error`; всё остальное (favicon, служебные
 /// запросы браузера) ответом не является и вход прерывать не должно.
 pub fn has_redirect_params(query: &str) -> bool {
-    query.contains("code=") || query.contains("error=")
+    query.split('&').any(|pair| {
+        matches!(pair.split_once('=').map(|(k, _)| k), Some("code") | Some("error"))
+    })
 }
 
 /// Разбор строки запроса redirect: `code` и `state`, либо текст ошибки Google.
@@ -259,9 +267,29 @@ pub fn exchange_code(
 }
 
 /// Действующий access_token: сохранённый у аккаунта телефона или новый по refresh.
-pub fn access_token(cfg: &GoogleConfig) -> Result<String, String> {
+/// Токен с аккаунта телефона (без браузера): живёт около часа.
+pub fn phone_token() -> Result<AccessToken, String> {
+    crate::android_glue::google_silent_token(SCOPE).map(|value| AccessToken {
+        value,
+        expires: now_secs() + 3300,
+    })
+}
+
+/// Токен доступа и его срок: срок нужен, чтобы сохранить обновлённый токен и
+/// не ходить за новым на каждый кадр.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccessToken {
+    pub value: String,
+    pub expires: i64,
+}
+
+/// Токен доступа: живой из конфига либо новый по refresh-токену.
+pub fn token(cfg: &GoogleConfig) -> Result<AccessToken, String> {
     if cfg.access_valid(now_secs()) {
-        return Ok(cfg.access_token.trim().to_string());
+        return Ok(AccessToken {
+            value: cfg.access_token.trim().to_string(),
+            expires: cfg.access_expires,
+        });
     }
     if cfg.refresh_token.trim().is_empty() {
         return Err("вход в Google истёк, войдите снова".to_string());
@@ -275,10 +303,21 @@ pub fn access_token(cfg: &GoogleConfig) -> Result<String, String> {
             ("client_secret", cfg.client_secret.trim()),
         ],
     )?;
-    v.get("access_token")
+    let value = v
+        .get("access_token")
         .and_then(Value::as_str)
         .map(str::to_string)
-        .ok_or_else(|| "Google не вернул access_token".to_string())
+        .ok_or_else(|| "Google не вернул access_token".to_string())?;
+    let ttl = v.get("expires_in").and_then(Value::as_i64).unwrap_or(3300);
+    Ok(AccessToken {
+        value,
+        expires: now_secs() + ttl,
+    })
+}
+
+/// Совместимость: только значение токена.
+pub fn access_token(cfg: &GoogleConfig) -> Result<String, String> {
+    token(cfg).map(|t| t.value)
 }
 
 fn multipart_body(boundary: &str, jpeg: &[u8]) -> Vec<u8> {
@@ -349,13 +388,18 @@ pub fn lines_from_text(text: &str) -> Vec<String> {
 /// Распознать этикетку через Drive: загрузить, выгрузить текст, удалить файл.
 /// Ошибка означает «Google не помог»: вызывающий оставляет локальный результат.
 pub fn recognize(cfg: &GoogleConfig, jpeg: &[u8]) -> Result<Vec<String>, String> {
+    let token = access_token(cfg)?;
+    recognize_with(cfg, &token, jpeg)
+}
+
+/// Распознать готовым токеном: вызывающий сам решает, когда его обновлять.
+pub fn recognize_with(cfg: &GoogleConfig, token: &str, jpeg: &[u8]) -> Result<Vec<String>, String> {
     if !cfg.is_authorized() {
         return Err("нет входа в Google".to_string());
     }
-    let token = access_token(cfg)?;
-    let id = upload_document(&token, jpeg)?;
-    let text = export_text(&token, &id);
-    delete_file(&token, &id);
+    let id = upload_document(token, jpeg)?;
+    let text = export_text(token, &id);
+    delete_file(token, &id);
     let lines = lines_from_text(&text?);
     if lines.is_empty() {
         return Err("Google не нашёл текста на этикетке".to_string());
@@ -377,11 +421,18 @@ pub fn start_login(cfg: GoogleConfig) {
         *slot = None;
     }
     std::thread::spawn(move || {
+        // Флаг снимается и при панике, иначе кнопка навсегда осталась бы «Вход…».
+        struct BusyGuard;
+        impl Drop for BusyGuard {
+            fn drop(&mut self) {
+                LOGIN_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let _busy = BusyGuard;
         let r = login(&cfg);
         if let Ok(mut slot) = LOGIN_RESULT.lock() {
             *slot = Some(r);
         }
-        LOGIN_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
     });
 }
 
@@ -393,9 +444,10 @@ pub fn take_login_result() -> Option<Result<LoginOk, String>> {
     LOGIN_RESULT.lock().ok().and_then(|mut s| s.take())
 }
 
-/// Один вход: браузер + локальный приём redirect. Возвращает refresh_token.
+/// Один вход: аккаунт телефона либо браузер с локальным приёмом redirect.
+/// Возвращает токены (`LoginOk`), а не только refresh-токен.
 pub fn login(cfg: &GoogleConfig) -> Result<LoginOk, String> {
-    if !cfg.has_client() {
+    if !cfg.can_login() {
         return Err("вход в Google не настроен в этой сборке".to_string());
     }
     // Уже вошли: повторный вход не нужен.
@@ -495,6 +547,59 @@ mod tests {
     }
 
     #[test]
+    fn android_only_build_can_log_in() {
+        let mut cfg = GoogleConfig {
+            android_client_id: "783979878834-l60mt8f92.apps.googleusercontent.com".into(),
+            access_token: "ya29.phone".into(),
+            access_expires: now_secs() + 1800,
+            ..GoogleConfig::default()
+        };
+        assert!(!cfg.has_client(), "браузерных ключей нет");
+        assert!(cfg.can_login(), "клиент Android даёт право на вход");
+        assert!(cfg.is_authorized(), "токен телефона считается входом");
+        cfg.access_expires = now_secs() - 1;
+        assert!(!cfg.is_authorized());
+        let none = GoogleConfig::default();
+        assert!(!none.can_login(), "без ключей вход невозможен");
+    }
+
+    #[test]
+    fn redirect_params_are_matched_by_name() {
+        assert!(has_redirect_params("code=4/abc&state=xyz"), "ответ Google");
+        assert!(has_redirect_params("error=access_denied"), "отказ Google");
+        assert!(!has_redirect_params("encode=x"), "чужая подстрока — не ответ");
+        assert!(!has_redirect_params("favicon.ico"), "служебный запрос браузера");
+    }
+
+    #[test]
+    fn live_access_token_is_reused_without_network() {
+        let now = now_secs();
+        let cfg = GoogleConfig {
+            client_id: "id".into(),
+            client_secret: "sec".into(),
+            access_token: "ya29.live".into(),
+            access_expires: now + 1800,
+            ..GoogleConfig::default()
+        };
+        let t = token(&cfg).expect("живой токен берётся из конфига");
+        assert_eq!(t.value, "ya29.live");
+        assert_eq!(t.expires, now + 1800, "срок нужен, чтобы сохранить токен");
+    }
+
+    #[test]
+    fn expired_token_without_refresh_asks_to_login() {
+        let cfg = GoogleConfig {
+            client_id: "id".into(),
+            client_secret: "sec".into(),
+            access_token: "ya29.old".into(),
+            access_expires: now_secs() - 10,
+            ..GoogleConfig::default()
+        };
+        let err = token(&cfg).expect_err("без refresh токен не обновить");
+        assert!(err.contains("войдите снова"), "нет подсказки: {err}");
+    }
+
+    #[test]
     fn access_token_from_phone_counts_as_authorized() {
         let now = now_secs();
         let mut cfg = GoogleConfig {
@@ -517,6 +622,7 @@ mod tests {
         let toml = include_str!("../Cargo.toml");
         for perm in [
             "android.permission.INTERNET",
+            "android.permission.ACCESS_NETWORK_STATE",
             "android.permission.GET_ACCOUNTS",
         ] {
             let exact = format!("name = \"{perm}\"");

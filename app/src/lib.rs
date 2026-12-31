@@ -474,11 +474,28 @@ impl Controller {
         // сборке нет, вопрос бессмысленен: входить нечем, работаем на OCR.space.
         {
             let cfg = cloud_ocr::config();
-            if cfg.google.has_client() && cloud_ocr::should_ask_google(&cfg) {
+            if cfg.google.can_login() && cloud_ocr::should_ask_google(&cfg) {
                 c.borrow().ui.set_screen(SCREEN_ASK_GOOGLE);
             }
         }
         c
+    }
+
+    /// Итог входа в Google: токены в конфиг, облако на Google, интерфейс обновлён.
+    fn apply_login_result(&mut self, result: Result<google_ocr::LoginOk, String>) {
+        match result {
+            Ok(ok) => {
+                let mut cfg = cloud_ocr::config();
+                cloud_ocr::apply_login(&mut cfg, &ok);
+                cloud_ocr::set_config(cfg);
+                self.refresh_all();
+                self.toast("Google: вход выполнен, облако работает через Google");
+            }
+            Err(e) => {
+                self.toast(&format!("Google: {e}"));
+                self.refresh_all();
+            }
+        }
     }
 
     /// Пересобирает текущий маршрут по сохранённому источнику (задание или отмеченные ролики).
@@ -3493,27 +3510,7 @@ impl Controller {
                     s.refresh_confirm_labels();
                 }
                 if let Some(result) = google_ocr::take_login_result() {
-                    match result {
-                        Ok(ok) => {
-                            let mut cfg = cloud_ocr::config();
-                            if !ok.refresh.is_empty() {
-                                cfg.google.refresh_token = ok.refresh;
-                            }
-                            if !ok.access.is_empty() {
-                                cfg.google.access_token = ok.access;
-                                cfg.google.access_expires = ok.expires;
-                            }
-                            cfg.provider = cloud_ocr::CloudProvider::Google;
-                            cfg.google_asked = true;
-                            cloud_ocr::set_config(cfg);
-                            s.refresh_all();
-                            s.toast("Google: вход выполнен, облако работает через Google");
-                        }
-                        Err(e) => {
-                            s.toast(&format!("Google: {e}"));
-                            s.refresh_all();
-                        }
-                    }
+                    s.apply_login_result(result);
                 }
             });
         }
@@ -3601,7 +3598,7 @@ impl Controller {
                     s.toast("Google: вход уже выполнен");
                     return;
                 }
-                if !cfg.google.has_client() {
+                if !cfg.google.can_login() {
                     s.toast("Вход в Google не настроен в этой сборке: нужны ключи OAuth при сборке APK");
                     return;
                 }
@@ -3612,10 +3609,19 @@ impl Controller {
         }
         {
             let cc = c.clone();
+            ui.on_login_poll(move || {
+                let result = google_ocr::take_login_result();
+                if let Some(result) = result {
+                    cc.borrow_mut().apply_login_result(result);
+                }
+            });
+        }
+        {
+            let cc = c.clone();
             ui.on_cloud_google_logout(move || {
                 let s = cc.borrow();
                 let mut cfg = cloud_ocr::config();
-                cfg.google.refresh_token.clear();
+                cloud_ocr::sign_out_google(&mut cfg);
                 cloud_ocr::set_config(cfg);
                 s.refresh_all();
                 s.toast("Google: выход выполнен, облако работает через OCR.space");
@@ -3631,7 +3637,7 @@ impl Controller {
                 cloud_ocr::set_config(cfg.clone());
                 s.ui.set_screen(0);
                 s.refresh_all();
-                if cfg.google.has_client() {
+                if cfg.google.can_login() {
                     google_ocr::start_login(cfg.google.clone());
                     s.ui.set_cloud_google_label("Вход в Google…".into());
                     s.toast("Открываю браузер: выберите аккаунт Google на телефоне");
@@ -3929,6 +3935,19 @@ mod tests {
         assert!(ui.contains("root.undo();"), "кнопка зовёт колбэк");
         assert!(ui.contains("undo_visible"), "видимость кнопки ведёт Rust");
         assert!(ui.contains("Отменить"), "подпись кнопки на месте");
+    }
+
+    /// Результат входа забирает таймер, работающий на любом экране.
+    #[test]
+    fn ui_polls_login_result_on_every_screen() {
+        let ui = include_str!("../ui/app.slint");
+        assert!(ui.contains("callback login_poll();"), "колбэк опроса объявлен");
+        let idx = ui.find("root.login_poll();").expect("таймер опроса входа");
+        let block = &ui[idx.saturating_sub(300)..idx];
+        assert!(
+            block.contains("running: true"),
+            "опрос входа не должен зависеть от экрана: иначе вход теряется"
+        );
     }
 
     /// Окно про Google говорит правду: спрашиваем при каждом запуске, пока

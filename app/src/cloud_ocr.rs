@@ -24,6 +24,9 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 const DAILY_LIMIT: u64 = 400;
 /// Не чаще одного запроса в 8 с: камера шлёт кадры потоком, облако — не для потока.
 const MIN_GAP_MS: u64 = 8_000;
+/// Пауза после отказа провайдера по лимиту: 429 приходит волнами, а частые
+/// повторы только продлевают блокировку.
+const LIMIT_PAUSE_MS: u64 = 5 * 60 * 1000;
 
 static CONFIG: Mutex<Option<CloudConfig>> = Mutex::new(None);
 static CONFIG_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -37,6 +40,8 @@ static LAST_ATTEMPT_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static LAST_PROVIDER: AtomicU64 = AtomicU64::new(0);
 static LAST_ERROR: Mutex<String> = Mutex::new(String::new());
+/// До этого момента облако не трогаем: провайдер ответил 429.
+static LIMIT_UNTIL: AtomicU64 = AtomicU64::new(0);
 
 /// Что показать про облако: настройки, вход и последняя попытка.
 #[derive(Clone, Debug, PartialEq)]
@@ -172,7 +177,8 @@ pub struct CloudConfig {
     pub provider: CloudProvider,
     pub api_key: String,
     pub google: GoogleConfig,
-    /// Спрашивали ли уже про вход в Google (PLAN §4.1: один раз).
+    /// Историческое поле: раньше означало «спросили один раз». Сейчас окно
+    /// показывается при каждом запуске, поле остаётся для совместимости файла.
     pub google_asked: bool,
 }
 
@@ -317,6 +323,17 @@ pub fn recognize_jpeg(cfg: &CloudConfig, jpeg: &[u8]) -> Result<Vec<String>, Str
         return Err("облако не нашло текста на этикетке".to_string());
     }
     Ok(lines)
+}
+
+/// Отказ по лимиту провайдера (429, «rate limit», «too many»): нужна пауза,
+/// а не повтор на следующем кадре.
+pub fn is_limit_error(message: &str) -> bool {
+    let m = message.to_lowercase();
+    m.contains("429")
+        || m.contains("rate limit")
+        || m.contains("too many")
+        || m.contains("limit")
+        || m.contains("perform this action every")
 }
 
 /// Строки облака в разметку разбора: каждая строка — свой ряд таблицы.
@@ -471,6 +488,9 @@ fn reset_day(now: u64) {
 
 /// Автоматический фолбэк: не чаще одного запроса в MIN_GAP_MS, не больше DAILY_LIMIT.
 fn quota_ok(now: u64) -> bool {
+    if now < LIMIT_UNTIL.load(Ordering::Relaxed) {
+        return false;
+    }
     let last = LAST_CALL_MS.load(Ordering::Relaxed);
     if last != 0 && now.saturating_sub(last) < MIN_GAP_MS {
         return false;
@@ -480,6 +500,9 @@ fn quota_ok(now: u64) -> bool {
 }
 
 fn daily_limit_left(now: u64) -> bool {
+    if now < LIMIT_UNTIL.load(Ordering::Relaxed) {
+        return false;
+    }
     reset_day(now);
     CALLS_TODAY.load(Ordering::Relaxed) < DAILY_LIMIT
 }
@@ -496,7 +519,25 @@ fn run_cloud(cfg: &CloudConfig, img: &image::DynamicImage) -> Result<LabelParse,
     let used_google = cfg.provider == CloudProvider::Google && cfg.google.is_authorized();
     LAST_PROVIDER.store(if used_google { 1 } else { 2 }, Ordering::Relaxed);
     let result = if used_google {
-        jpeg_for_upload(img).and_then(|jpeg| google_ocr::recognize(&cfg.google, &jpeg))
+        jpeg_for_upload(img).and_then(|jpeg| {
+            // Токен телефона живёт час и не имеет refresh: по истечении берём новый.
+            let token = google_ocr::token(&cfg.google).or_else(|e| {
+                if cfg.google.android_client_id.trim().is_empty() {
+                    Err(e)
+                } else {
+                    google_ocr::phone_token()
+                }
+            })?;
+            // Обновлённый по refresh токен сохраняем: иначе каждый кадр ходил бы
+            // за новым токеном отдельным запросом.
+            if token.value != cfg.google.access_token || token.expires != cfg.google.access_expires {
+                let mut fresh = config();
+                fresh.google.access_token = token.value.clone();
+                fresh.google.access_expires = token.expires;
+                set_config(fresh);
+            }
+            google_ocr::recognize_with(&cfg.google, &token.value, &jpeg)
+        })
     } else {
         recognize(cfg, img)
     };
@@ -510,6 +551,9 @@ fn run_cloud(cfg: &CloudConfig, img: &image::DynamicImage) -> Result<LabelParse,
         }
         Err(e) => {
             LAST_OK.store(false, Ordering::Relaxed);
+            if is_limit_error(&e) {
+                LIMIT_UNTIL.store(now_ms() + LIMIT_PAUSE_MS, Ordering::Relaxed);
+            }
             if let Ok(mut slot) = LAST_ERROR.lock() {
                 *slot = e.clone();
             }
@@ -552,6 +596,27 @@ pub fn recognize_now(img: &image::DynamicImage) -> Result<LabelParse, String> {
 /// молча работать через чужой сервис. Отказ переключает облако на OCR.space.
 pub fn should_ask_google(cfg: &CloudConfig) -> bool {
     cfg.enabled && cfg.provider == CloudProvider::Google && !cfg.google.is_authorized()
+}
+
+/// Применить результат входа: токены в конфиг, облако переходит на Google.
+pub fn apply_login(cfg: &mut CloudConfig, ok: &crate::google_ocr::LoginOk) {
+    if !ok.refresh.is_empty() {
+        cfg.google.refresh_token = ok.refresh.clone();
+    }
+    if !ok.access.is_empty() {
+        cfg.google.access_token = ok.access.clone();
+        cfg.google.access_expires = ok.expires;
+    }
+    cfg.google_asked = true;
+    cfg.provider = CloudProvider::Google;
+}
+
+/// Выход из Google: стираем оба вида токенов — постоянный и часовой с телефона.
+/// Иначе после «выхода» вход оставался бы живым до конца часа.
+pub fn sign_out_google(cfg: &mut CloudConfig) {
+    cfg.google.refresh_token.clear();
+    cfg.google.access_token.clear();
+    cfg.google.access_expires = 0;
 }
 
 /// Отказ от входа: облако переходит на OCR.space, Google больше не навязывается
@@ -661,6 +726,44 @@ mod tests {
     }
 
     #[test]
+    fn login_result_is_applied_to_config() {
+        let mut cfg = CloudConfig::default();
+        cfg.google.client_id = "id".into();
+        cfg.google.client_secret = "sec".into();
+        cfg.provider = CloudProvider::OcrSpace;
+        let ok = crate::google_ocr::LoginOk {
+            access: "ya29.phone".into(),
+            refresh: String::new(),
+            expires: super::now_ms() as i64 / 1000 + 3300,
+        };
+        apply_login(&mut cfg, &ok);
+        assert_eq!(cfg.provider, CloudProvider::Google, "вход возвращает Google");
+        assert_eq!(cfg.google.access_token, "ya29.phone");
+        assert_eq!(cfg.google.access_expires, ok.expires);
+        assert!(cfg.google.is_authorized(), "токен телефона считается входом");
+    }
+
+    #[test]
+    fn sign_out_drops_phone_token_too() {
+        let mut cfg = CloudConfig {
+            google: GoogleConfig {
+                client_id: "id".into(),
+                client_secret: "sec".into(),
+                ..GoogleConfig::default()
+            },
+            ..CloudConfig::default()
+        };
+        cfg.google.access_token = "ya29.token".into();
+        cfg.google.access_expires = super::now_ms() as i64 / 1000 + 3600;
+        assert!(cfg.google.is_authorized(), "часовой токен считается входом");
+        sign_out_google(&mut cfg);
+        assert!(
+            !cfg.google.is_authorized(),
+            "после выхода токен телефона не должен давать вход"
+        );
+    }
+
+    #[test]
     fn decline_switches_cloud_to_ocr_space() {
         let mut cfg = CloudConfig::default();
         assert_eq!(cfg.provider, CloudProvider::Google);
@@ -671,6 +774,15 @@ mod tests {
     }
 
     /// Реальный ответ OCR.space: текст этикетки достаётся из ParsedResults.
+    #[test]
+    fn limit_errors_are_recognised() {
+        assert!(is_limit_error("облако недоступно: status code 429"));
+        assert!(is_limit_error("You may only perform this action every 1s"));
+        assert!(is_limit_error("Rate limit exceeded"));
+        assert!(!is_limit_error("облако не нашло текста на этикетке"));
+        assert!(!is_limit_error("нет сети"));
+    }
+
     #[test]
     fn real_ocr_space_response_is_parsed() {
         let body = "{\"ParsedResults\":[{\"TextOverlay\":{\"Lines\":[],\"HasOverlay\":false,\"Message\":\"Text overlay is not provided as it is not requested\"},\"TextOrientation\":\"0\",\"FileParseExitCode\":1,\"ParsedText\":\"Ткань Футер\\r\\nЦвет: синий\\r\\n\",\"ErrorMessage\":\"\",\"ErrorDetails\":\"\"}],\"OCRExitCode\":1,\"IsErroredOnProcessing\":false,\"ProcessingTimeInMilliseconds\":\"947\"}";
@@ -708,8 +820,8 @@ mod tests {
                 client_secret: "sec".into(),
                 android_client_id: "android-id".into(),
                 refresh_token: "ref".into(),
-                access_token: String::new(),
-                access_expires: 0,
+                access_token: "ya29.phone".into(),
+                access_expires: 1_900_000_000,
             },
             google_asked: true,
         };

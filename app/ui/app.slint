@@ -584,6 +584,7 @@ export component MainWindow inherits Window {
     callback scan_reset();
     callback scan_edit_changed();
     callback confirm_tick();
+    callback login_poll();
     callback undo();
 
     // История отмен: подпись шага и видимость кнопки ведёт Rust (бэклог п. 1).
@@ -596,6 +597,14 @@ export component MainWindow inherits Window {
         interval: 1000ms;
         running: root.screen == 12;
         triggered => { root.scan_tick(); }
+    }
+
+    // Вход в Google завершается в фоне, а кладовщик в это время может быть на любом
+    // экране: результат забираем всегда, иначе вход теряется вместе с токеном.
+    Timer {
+        interval: 700ms;
+        running: true;
+        triggered => { root.login_poll(); }
     }
 
     Timer {
@@ -1553,7 +1562,7 @@ export component MainWindow inherits Window {
                         spacing: 14px;
                         Text { text: "Повысить качество распознавания этикеток с помощью Google аккаунта?"; color: #F2C14E; font-size: 18px; font-weight: 700; wrap: word-wrap; }
                         Text {
-                            text: "Фото этикетки уходит в ваш Google Диск, превращается в Google Документ, текст возвращается в приложение, файл удаляется. Ответ 2-5 секунд, денег не требует. Без входа работает OCR.space: 500 фото в сутки, без аккаунта.";
+                            text: "Фото этикетки уходит в ваш Google Диск, превращается в Google Документ, текст возвращается в приложение, файл удаляется. Ответ 2-5 секунд, денег не требует. Без входа работает OCR.space: без аккаунта, у провайдера 500 фото в сутки, приложение держит запас 400.";
                             color: #A9C0D8;
                             font-size: 13px;
                             wrap: word-wrap;
