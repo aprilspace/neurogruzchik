@@ -1,0 +1,9 @@
+[package]
+name = "font-metrics"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# Замеры Advance Width/Kerning без Skia: нужен только разбор шрифтов.
+ttf-parser = "0.25"

@@ -43,18 +43,32 @@ pub struct Region {
 impl Glass {
     /// Ширина капсулы кита (402-класс, §19.1) — от неё считаются пиксели рецепта.
     const KIT_WIDTH_PT: f32 = 368.0;
+    /// Сигма блюра рецепта в пунктах кита: 24 px при 3x.
+    const BLUR_KIT_PT: f32 = 8.6;
+    /// Волосяная кромка §19.1 в пунктах кита: обводка 1.5 px и отступ 0.75 px при 3x.
+    const RIM_KIT_PT: f32 = 0.54;
 
-    /// Капсула в 3x: 341×92 pt эталонного дока.
-    pub fn dock_capsule() -> Self {
+    /// Материал под конкретную область экрана: пиксели материала равны пикселям
+    /// области, поэтому на любой плотности (2x, 2.625x, 3x, 3.5x) он рисуется 1:1,
+    /// без растягивания и мыла. Рецепт §19.1 задан в пунктах кита и пересчитывается
+    /// от ширины, иначе на другой плотности блюр и кромки «поедут».
+    pub fn for_region(region: Region) -> Self {
+        let width = region.width.round().clamp(2.0, 8192.0) as u32;
+        let height = region.height.round().clamp(2.0, 8192.0) as u32;
         Self {
-            width: 1023,
-            height: 276,
-            radius: 138.0,
-            blur: 24.0,
+            width,
+            height,
+            radius: height as f32 / 2.0,
+            blur: Self::BLUR_KIT_PT * (width as f32 / Self::KIT_WIDTH_PT),
             tone: 0.20,
             alpha: 0.58,
             edge: 0.20,
         }
+    }
+
+    /// Капсула в 3x: 341×92 pt эталонного дока.
+    pub fn dock_capsule() -> Self {
+        Self::for_region(Region { x: 0.0, y: 0.0, width: 1023.0, height: 276.0 })
     }
 
     /// Пикселей материала на один пункт кита.
@@ -116,6 +130,7 @@ fn backdrop_from_frame(
     region: Region,
     out_width: u32,
     out_height: u32,
+    sigma_small: f32,
 ) -> Option<Image> {
     if frame.len() != (frame_width as usize) * (frame_height as usize) * 4 {
         return None;
@@ -147,7 +162,7 @@ fn backdrop_from_frame(
     let dst = Rect::from_wh(small.0 as f32, small.1 as f32);
     let mut paint = Paint::default();
     paint.set_anti_alias(true);
-    paint.set_image_filter(image_filters::blur((8.0, 8.0), None, None, None));
+    paint.set_image_filter(image_filters::blur((sigma_small, sigma_small), None, None, None));
     canvas.draw_image_rect(
         &image,
         Some((&src, skia_safe::canvas::SrcRectConstraint::Fast)),
@@ -313,16 +328,18 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
     canvas.draw_rect(rect, &under);
 
     // 5. Волосяная кромка: без неё стекло сливается с фоном.
+    let rim_w = Glass::RIM_KIT_PT * s;
     let mut rim = Paint::default();
     rim.set_style(PaintStyle::Stroke);
-    rim.set_stroke_width(1.5);
+    rim.set_stroke_width(rim_w * 2.8);
     rim.set_anti_alias(true);
     rim.set_color(Color::from_argb((glass.edge * 255.0) as u8, 255, 255, 255));
+    let inset = rim_w;
     canvas.draw_rrect(
         RRect::new_rect_xy(
-            Rect::from_ltrb(0.75, 0.75, w as f32 - 0.75, h as f32 - 0.75),
-            glass.radius - 0.75,
-            glass.radius - 0.75,
+            Rect::from_ltrb(inset, inset, w as f32 - inset, h as f32 - inset),
+            glass.radius - inset,
+            glass.radius - inset,
         ),
         &rim,
     );
@@ -342,6 +359,12 @@ pub fn dock_panel() -> (u32, u32, Vec<u8>) {
     (glass.width, glass.height, render(glass, None, None))
 }
 
+/// Запасной материал под область экрана: размеры ровно в пикселях области.
+pub fn dock_panel_for(region: Region) -> (u32, u32, Vec<u8>) {
+    let glass = Glass::for_region(region);
+    (glass.width, glass.height, render(glass, None, None))
+}
+
 /// Материал капсулы по кадру экрана: под стеклом размытое содержимое.
 ///
 /// `frame` — RGBA прямых альф из `slint::Window::take_snapshot()`, `region` —
@@ -352,7 +375,11 @@ pub fn dock_panel_from_screen(
     frame_height: u32,
     region: Region,
 ) -> Option<(u32, u32, Vec<u8>)> {
-    let glass = Glass::dock_capsule();
+    let glass = Glass::for_region(region);
+    // Размытие считается в пикселях уменьшенной копии: она всегда втрое мельче
+    // материала, а сигма в пунктах кита — одна и та же на любой плотности.
+    let small_width = (glass.width as f32 / 3.0).round().max(8.0);
+    let sigma_small = Glass::BLUR_KIT_PT * (small_width / Glass::KIT_WIDTH_PT);
     let bg = backdrop_from_frame(
         frame,
         frame_width,
@@ -360,6 +387,7 @@ pub fn dock_panel_from_screen(
         region,
         glass.width,
         glass.height,
+        sigma_small,
     )?;
     let luma = mean_luma(&bg);
     let rgba = render(glass, Some(&bg), luma);
@@ -430,6 +458,68 @@ mod tests {
             px(&light, 1023, 511, 138)[3] > px(&dark, 1023, 511, 138)[3],
             "на светлом фоне стекло должно быть плотнее"
         );
+    }
+
+    #[test]
+    fn материал_совпадает_по_размеру_с_областью_на_любой_плотности() {
+        // 341×92 pt на экранах 2x, 2.625x, 3x, 3.5x — материал ровно в пикселях области,
+        // иначе Slint растягивает растр и стекло мылится.
+        for (w, h) in [(682.0, 184.0), (895.0, 242.0), (1023.0, 276.0), (1193.0, 322.0)] {
+            let region = Region { x: 10.0, y: 10.0, width: w, height: h };
+            let (mw, mh, rgba) = dock_panel_for(region);
+            assert_eq!((mw as f32, mh as f32), (w, h), "материал под область {w}x{h}");
+            assert_eq!(rgba.len(), (mw * mh * 4) as usize);
+        }
+    }
+
+    #[test]
+    fn плотность_не_меняет_вид_стекла() {
+        // Один и тот же кадр на 2x и 3.5x: альфа интерьера и кромка те же (±15/255).
+        let (fw, fh) = (400, 400);
+        let mut f = vec![255u8; (fw * fh * 4) as usize];
+        for p in f.chunks_mut(4) {
+            p[0] = 40;
+            p[1] = 44;
+            p[2] = 60;
+        }
+        let mut seen = Vec::new();
+        for scale in [2.0f32, 2.625, 3.0, 3.5] {
+            let region = Region { x: 0.0, y: 200.0, width: 341.0 * scale, height: 92.0 * scale };
+            let (w, h, rgba) = dock_panel_from_screen(&f, fw, fh, region).expect("материал");
+            let center = px(&rgba, w, w / 2, h / 2)[3] as i32;
+            let edge = px(&rgba, w, w / 2, 1)[0] as i32;
+            let inside = px(&rgba, w, w / 2, h / 6)[0] as i32;
+            assert!(edge > inside, "на {scale}x кромка {edge} светлее интерьера {inside}");
+            seen.push(center);
+        }
+        let (lo, hi) = (*seen.iter().min().unwrap(), *seen.iter().max().unwrap());
+        assert!(hi - lo <= 15, "альфа зависит от плотности: {seen:?}");
+    }
+
+    #[test]
+    fn крошечная_область_не_паникует() {
+        let (fw, fh) = (8, 8);
+        let f = vec![255u8; (fw * fh * 4) as usize];
+        for (w, h) in [(2.0, 2.0), (3.0, 40.0), (400.0, 2.0)] {
+            let region = Region { x: 0.0, y: 0.0, width: w, height: h };
+            let out = dock_panel_from_screen(&f, fw, fh, region);
+            if let Some((mw, mh, rgba)) = out {
+                assert_eq!(rgba.len(), (mw * mh * 4) as usize);
+            }
+        }
+        let (mw, mh, rgba) = dock_panel_for(Region { x: 0.0, y: 0.0, width: 1.0, height: 1.0 });
+        assert!(mw >= 2 && mh >= 2 && !rgba.is_empty(), "материал не вырождается");
+    }
+
+    #[test]
+    fn область_за_кадром_не_ломает_материал() {
+        let (fw, fh) = (100, 100);
+        let f = vec![128u8; (fw * fh * 4) as usize];
+        let region = Region { x: 50.0, y: 50.0, width: 400.0, height: 200.0 };
+        let (mw, mh, rgba) =
+            dock_panel_from_screen(&f, fw, fh, region).expect("часть кадра ещё видна");
+        assert_eq!((mw, mh), (400, 200));
+        assert_eq!(rgba.len(), (mw * mh * 4) as usize);
     }
 
     #[test]

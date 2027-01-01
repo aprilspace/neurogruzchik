@@ -4621,6 +4621,121 @@ mod tests {
         assert!(mv.world_y(my + 0.1) > c.y + 10.0);
     }
 
+    /// Трекинг Inter по кеглям и весам: посчитан `tools/font_metrics` по метрикам
+    /// SF Pro с учётом HIG (docs/IOS27_STYLE.md §12.4).
+    const INTER_TRACKING: &[(f32, u32, f32)] = &[
+        (10.0, 400, 0.09),
+        (10.0, 700, 0.20),
+        (11.0, 400, 0.10),
+        (11.0, 700, 0.22),
+        (12.0, 400, 0.04),
+        (12.0, 700, 0.17),
+        (13.0, 400, -0.04),
+        (13.0, 700, 0.11),
+        (14.0, 400, -0.11),
+        (14.0, 700, 0.05),
+        (15.0, 400, -0.18),
+        (15.0, 700, -0.01),
+        (16.0, 400, -0.26),
+        (16.0, 700, -0.08),
+        (17.0, 400, -0.37),
+        (17.0, 700, -0.18),
+        (18.0, 400, -0.38),
+        (18.0, 700, -0.18),
+        (20.0, 400, -1.59),
+        (20.0, 700, -1.29),
+    ];
+
+    /// Без импорта Inter на телефоне нет: Android не отдаёт его системе, и текст
+    /// рисуется Roboto — чужой метрикой и чужим трекингом.
+    #[test]
+    fn ui_embeds_inter() {
+        let ui = include_str!("../ui/app.slint");
+        for f in [
+            "Inter-Light.ttf",
+            "Inter-Regular.ttf",
+            "Inter-Medium.ttf",
+            "Inter-SemiBold.ttf",
+        ] {
+            assert!(ui.contains(&format!("import \"fonts/{f}\";")), "нет импорта {f}");
+        }
+    }
+
+    /// Сглаживание как на iOS — это не только форма глифа: у каждого кегля свой
+    /// трекинг. Проверяем, что все надписи и поля ввода его получили.
+    #[test]
+    fn every_text_uses_inter_with_tracking() {
+        let ui = include_str!("../ui/app.slint");
+        let lines: Vec<&str> = ui.lines().collect();
+        let mut checked = 0;
+        let mut i = 0;
+        while i < lines.len() {
+            let start = lines[i];
+            let trimmed = start.trim_start();
+            let is_widget = trimmed.starts_with("Text {")
+                || trimmed.starts_with("LineEdit {")
+                || trimmed.ends_with(": Text {")
+                || trimmed.ends_with(": LineEdit {");
+            if !is_widget {
+                i += 1;
+                continue;
+            }
+            let mut depth = 0i32;
+            let mut body = String::new();
+            let mut j = i;
+            loop {
+                depth += lines[j].matches('{').count() as i32 - lines[j].matches('}').count() as i32;
+                body.push_str(lines[j]);
+                body.push('\n');
+                j += 1;
+                if depth <= 0 || j >= lines.len() {
+                    break;
+                }
+            }
+            assert!(
+                body.contains("font-family: \"Inter\";"),
+                "строка {} без Inter: {}",
+                i + 1,
+                start.trim()
+            );
+            if trimmed.starts_with("Text {") || trimmed.ends_with(": Text {") {
+                checked += 1;
+                if body.contains("letter-spacing:") {
+                    let size = body
+                        .split("font-size:")
+                        .nth(1)
+                        .and_then(|rest| rest.split("px").next())
+                        .and_then(|n| n.trim().parse::<f32>().ok());
+                    let weight = body
+                        .split("font-weight:")
+                        .nth(1)
+                        .and_then(|rest| rest.split(';').next())
+                        .and_then(|n| n.trim().parse::<u32>().ok())
+                        .unwrap_or(400);
+                    let spacing = body
+                        .split("letter-spacing:")
+                        .nth(1)
+                        .and_then(|rest| rest.split("px").next())
+                        .and_then(|n| n.trim().parse::<f32>().ok());
+                    if let (Some(size), Some(spacing)) = (size, spacing) {
+                        let want = INTER_TRACKING
+                            .iter()
+                            .find(|(s, w, _)| *s == size && *w == weight)
+                            .map(|(_, _, v)| *v);
+                        if let Some(want) = want {
+                            assert!(
+                                (spacing - want).abs() < 0.02,
+                                "кегль {size} вес {weight}: трекинг {spacing}, надо {want}"
+                            );
+                        }
+                    }
+                }
+            }
+            i = j;
+        }
+        assert!(checked > 100, "проверено всего {checked} надписей");
+    }
+
     /// Принцип 1: программа разворачивает кадр сама, кнопки ручного поворота быть не должно.
     #[test]
     fn ui_has_no_manual_rotate() {
@@ -5663,6 +5778,21 @@ mod tests {
         assert!(ui.contains("property <length> gap: 22.25px * root.s;"), "зазор 22.25 pt тоже");
     }
 
+    /// Кадр может быть другого размера, чем окно: область капсулы пересчитывается
+    /// через отношение размеров, иначе на части устройств стекло «съезжает».
+    #[test]
+    fn dock_region_пересчитывается_в_пиксели_кадра() {
+        let geom = (24.5, 696.3, 341.0, 92.0);
+        let (x, _, w, _) = dock_region_px(geom, 2.625, (1080, 2340), (1080, 2340));
+        assert!((x - 24.5 * 2.625).abs() < 0.01, "x {x}");
+        assert!((w - 341.0 * 2.625).abs() < 0.01, "ширина {w}");
+
+        // Снимок всей поверхности в 2× больше окна — координаты тоже в 2× больше.
+        let (_, y, w, _) = dock_region_px(geom, 2.625, (1080, 2340), (2160, 4680));
+        assert!((w - 341.0 * 2.625 * 2.0).abs() < 0.01, "ширина {w}");
+        assert!((y - 696.3 * 2.625 * 2.0).abs() < 0.06, "y {y}");
+    }
+
     /// Подписи капсулы: 12 pt по §10.3 и активная — плотнее (600 против 500).
     #[test]
     fn ui_dock_labels_typography() {
@@ -5699,7 +5829,22 @@ mod tests {
 /// остаётся обычная заливка панели.
 #[cfg(target_os = "android")]
 fn install_glass(ui: &MainWindow) {
-    let Ok((width, height, rgba)) = std::panic::catch_unwind(glass::dock_panel) else {
+    // Растр под плотность экрана: иначе на 2x/3.5x стекло растягивается и мылится.
+    let scale = ui.window().scale_factor();
+    let dock = glass::Region {
+        x: 0.0,
+        y: 0.0,
+        width: ui.get_dock_w() * scale,
+        height: ui.get_dock_h() * scale,
+    };
+    let fitted = dock.width >= 8.0 && dock.height >= 8.0;
+    let Ok((width, height, rgba)) = std::panic::catch_unwind(move || {
+        if fitted {
+            glass::dock_panel_for(dock)
+        } else {
+            glass::dock_panel()
+        }
+    }) else {
         println!("glass: Skia не отрисовал панель, остаётся обычная заливка");
         return;
     };
@@ -5713,18 +5858,37 @@ fn install_glass(ui: &MainWindow) {
     ui.set_glass_nav(slint::Image::from_rgba8_premultiplied(buffer));
 }
 
+/// Область капсулы в пикселях кадра. Кадр и окно могут отличаться по размеру
+/// (снимок всей поверхности против размера окна), поэтому пересчёт идёт через их
+/// отношение, а не только через `scale_factor`.
+fn dock_region_px(
+    geom: (f32, f32, f32, f32),
+    scale: f32,
+    window_px: (u32, u32),
+    frame: (u32, u32),
+) -> (f32, f32, f32, f32) {
+    let kx = if window_px.0 > 0 { frame.0 as f32 / window_px.0 as f32 } else { 1.0 };
+    let ky = if window_px.1 > 0 { frame.1 as f32 / window_px.1 as f32 } else { 1.0 };
+    let (left, top, width, height) = geom;
+    (
+        left * scale * kx,
+        top * scale * ky,
+        width * scale * kx,
+        height * scale * ky,
+    )
+}
+
 /// Материал капсулы по живому кадру экрана: Skia размывает то, что реально лежит
 /// под стеклом, тонирует по яркости и добавляет кромки (S2, docs/IOS27_STYLE.md §23).
 #[cfg(target_os = "android")]
 fn refresh_dock_glass(ui: &slint::Weak<MainWindow>) {
     let Some(ui) = ui.upgrade() else { return };
+    if !ui.get_nav_visible() {
+        return; // капсулы нет — снимок не нужен
+    }
+    let window_px = ui.window().size();
     let scale = ui.window().scale_factor();
-    let region = glass::Region {
-        x: ui.get_dock_left() * scale,
-        y: ui.get_dock_top() * scale,
-        width: ui.get_dock_w() * scale,
-        height: ui.get_dock_h() * scale,
-    };
+    let geom = (ui.get_dock_left(), ui.get_dock_top(), ui.get_dock_w(), ui.get_dock_h());
     ui.set_glass_probe(true);
     // Паникующий рендерер не должен ронять приложение: без снимка остаётся градиент.
     let frame = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -5736,8 +5900,11 @@ fn refresh_dock_glass(ui: &slint::Weak<MainWindow>) {
     // Rgba8Pixel — ровно четыре u8 подряд (r, g, b, a), поэтому кадр читается
     // как байты без копирования миллиона пикселей.
     let bytes = unsafe { std::slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), pixels.len() * 4) };
-    let Some((w, h, rgba)) =
-        glass::dock_panel_from_screen(bytes, frame.width(), frame.height(), region)
+    let frame_size = (frame.width(), frame.height());
+    let (rx, ry, rw, rh) =
+        dock_region_px(geom, scale, (window_px.width, window_px.height), frame_size);
+    let region = glass::Region { x: rx, y: ry, width: rw, height: rh };
+    let Some((w, h, rgba)) = glass::dock_panel_from_screen(bytes, frame.width(), frame.height(), region)
     else {
         return;
     };
