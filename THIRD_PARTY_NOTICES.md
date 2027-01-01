@@ -37,3 +37,14 @@ https://www.apache.org/licenses/LICENSE-2.0
 ## ONNX Runtime — MIT
 
 `libonnxruntime.so` (arm64-v8a) распространяется под MIT, см. `docs/CONTEXT.md` §0.3.
+
+## Skia — BSD-3-Clause
+
+Стеклянный материал нижней панели рисует Skia (`glass/`, с v0.17.0). В APK входит
+библиотека Skia, собранная проектом rust-skia (`skia-safe` 0.157.0, лицензия MIT,
+https://github.com/rust-skia/rust-skia), сама Skia — © Google LLC, лицензия
+BSD-3-Clause (https://skia.org/license). Тот же экземпляр Skia использует
+Android-рендерер Slint (`i-slint-renderer-skia`), поэтому библиотека в APK одна.
+
+Сборка: готовые бинарники rust-skia (Binary Cache) для `aarch64-linux-android`,
+из исходников Skia не собирается.

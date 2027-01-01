@@ -4332,6 +4332,8 @@ pub extern "C" fn android_main(app: slint::android::AndroidApp) {
 /// Запуск UI. На не-Android сборке позволяет запускать настольную версию.
 pub fn run_app(db_path: PathBuf) {
     let ui = MainWindow::new().expect("MainWindow");
+    #[cfg(target_os = "android")]
+    install_glass(&ui);
     let controller = Controller::new(ui, db_path);
     let handle = controller.borrow().ui.clone();
     handle.run().expect("slint event loop");
@@ -5625,4 +5627,22 @@ mod tests {
         let code = include_str!("lib.rs");
         assert!(code.contains("map_back_screen"), "карта не помнит, откуда её открыли");
     }
+}
+
+/// Стекло нижней панели рисует Skia (Требования R2/S1). Любая ошибка — не падение:
+/// остаётся обычная заливка панели.
+#[cfg(target_os = "android")]
+fn install_glass(ui: &MainWindow) {
+    let Ok((width, height, rgba)) = std::panic::catch_unwind(glass::nav_panel) else {
+        println!("glass: Skia не отрисовал панель, остаётся обычная заливка");
+        return;
+    };
+    if rgba.iter().all(|b| *b == 0) {
+        println!("glass: пустой растр, остаётся обычная заливка");
+        return;
+    }
+    println!("glass: панель {width}x{height} на Skia, {} КБ", rgba.len() / 1024);
+    let buffer =
+        slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, width, height);
+    ui.set_glass_nav(slint::Image::from_rgba8_premultiplied(buffer));
 }

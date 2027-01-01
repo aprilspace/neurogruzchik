@@ -1,6 +1,6 @@
 [package]
 name = "neurogruzchik"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2021"
 publish = false
 description = "Нейрогрузчик — пеший сборщик рулонов ткани (Rust + Slint, без Kotlin/Java-кода приложения)"
@@ -47,6 +47,8 @@ i-slint-core = { version = "1.19.1", default-features = false, features = ["std"
 slint = { version = "1.19.1", features = ["backend-android-activity-06"] }
 camera-rs = { version = "0.5.1", default-features = false, features = ["backend-camera2", "runtime-tokio", "blocking", "convert-rgb"] }
 jni = "0.21"
+# Стеклянный материал (Liquid Glass) на Skia — только в APK: docs/UI27_REQUIREMENTS.md, S1.
+glass = { path = "../glass" }
 
 
 [build-dependencies]

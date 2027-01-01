@@ -1627,6 +1627,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "glass"
+version = "0.1.0"
+dependencies = [
+ "skia-safe",
+]
+
+[[package]]
 name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3067,11 +3074,12 @@ dependencies = [
 
 [[package]]
 name = "neurogruzchik"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "base64 0.22.1",
  "camera-rs",
  "geo-types",
+ "glass",
  "i-slint-core",
  "i_overlay",
  "image",

@@ -863,3 +863,23 @@ QA-отчёта 29–30.12) зафиксированы в `docs/PLAN.md` как 
 **Конфликт решается в пользу скриншотов.** Правило и порядок работы — §0 в
 `docs/IOS27_STYLE.md`; любое расхождение фиксируем строкой «кит: X, скриншот: Y → берём Y».
 
+
+## Skia: `glass/` и сборка (v0.17.0)
+
+Стекло рисует Skia в отдельном крейте **`glass/`** (`skia-safe`); он в зависимостях
+**только Android-target**, поэтому хост-сборка и тесты Skia не тянут. Версия обязана
+совпадать с той, что требует `i-slint-renderer-skia` (сейчас **0.157.0**): иначе Cargo
+не разрешает граф. Готовые бинарники берутся из Binary Cache rust-skia — Skia из
+исходников не собирается и ninja/NDK-сборка не нужна.
+
+- Материал: `glass/src/lib.rs` — `Glass`, `render()`, `nav_panel()` (1125×204).
+  Образец: `cd glass && cargo run --example capsule -- /tmp/glass.ppm`.
+- Тесты крейта: `cd glass && cargo test --lib` (3 шт., идут на настоящей Skia).
+- В UI картинка приходит в `MainWindow.glass_nav`; ставит её `install_glass` в
+  `app/src/lib.rs` (Android, `catch_unwind`, пустой растр → обычная заливка).
+- **Не ставить `FORCE_SKIA_BINARIES_DOWNLOAD=1`**: ключ архива берётся из
+  `git rev-parse HEAD` текущего каталога (наш хеш, не rust-skia) → 404 и попытка
+  собрать Skia из исходников.
+- После `scripts/local_apk.sh` **сверять** `lib/arm64-v8a/libneurogruzchik.so` из APK с
+  `$CARGO_TARGET_DIR/aarch64-linux-android/release/libneurogruzchik.so`: скрипт умеет
+  упаковать ранее собранный `.so`.
