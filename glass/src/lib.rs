@@ -1,15 +1,17 @@
-//! Стеклянный материал капсулы нижней навигации — на Skia.
+//! Материал капсулы нижней навигации — на Skia.
 //!
-//! Материал полупрозрачный: капсула лежит поверх экрана, поэтому под стеклом
-//! должно быть видно содержимое. Сам растр даёт блюр фона, тон, кромки и блик;
-//! пиксели отдаём в Slint как `Image` (RGBA, premultiplied).
+//! Два источника подложки (этап S2 требований):
+//! 1. кадр экрана из `slint::Window::take_snapshot()` — размывается, тонируется и
+//!    получает кромки по рецепту §19.1: под стеклом настоящее содержимое;
+//! 2. градиент приложения — запасной путь, когда снимок недоступен (хост, превью).
 //!
-//! Эталон — док с эталонных скриншотов (`docs/IOS27_STYLE.md` §10.1, §19.1):
+//! Эталон — док эталонных скриншотов (`docs/IOS27_STYLE.md` §10.1, §19.1):
 //! капсула 341×92 pt, кромка волосяная, интерьер = фон + 5…15 по яркости.
 
 use skia_safe::{
-    canvas::SrcRectConstraint, image_filters, surfaces, AlphaType, ClipOp, Color, Color4f,
-    ColorType, Image, ImageInfo, Paint, PaintStyle, Point, RRect, Rect, TileMode,
+    image_filters, images, surfaces, AlphaType, BlendMode, BlurStyle,
+    ClipOp, Color, Color4f, ColorType, Data, Image, ImageInfo, MaskFilter, Paint,
+    PaintStyle, PathBuilder, PathFillType, Point, RRect, Rect, TileMode, Vector,
 };
 
 /// Размеры и материал стекла в физических пикселях.
@@ -19,7 +21,7 @@ pub struct Glass {
     pub height: u32,
     /// Радиус скругления; половина высоты даёт капсулу.
     pub radius: f32,
-    /// Сигма размытия фона под стеклом, px.
+    /// Сигма размытия подложки, px готового материала.
     pub blur: f32,
     /// Тон стекла поверх фона, 0..1.
     pub tone: f32,
@@ -29,7 +31,19 @@ pub struct Glass {
     pub edge: f32,
 }
 
+/// Область кадра в физических пикселях.
+#[derive(Clone, Copy, Debug)]
+pub struct Region {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
 impl Glass {
+    /// Ширина капсулы кита (402-класс, §19.1) — от неё считаются пиксели рецепта.
+    const KIT_WIDTH_PT: f32 = 368.0;
+
     /// Капсула в 3x: 341×92 pt эталонного дока.
     pub fn dock_capsule() -> Self {
         Self {
@@ -42,11 +56,15 @@ impl Glass {
             edge: 0.20,
         }
     }
+
+    /// Пикселей материала на один пункт кита.
+    fn kit_scale(&self) -> f32 {
+        self.width as f32 / Self::KIT_WIDTH_PT
+    }
 }
 
-/// Фон под стеклом: градиент экрана приложения (§22 — содержимое под капсулой
-/// пока не читается, но фон известен и совпадает с тем, что рисует Slint).
-fn backdrop(w: i32, h: i32) -> Option<Image> {
+/// Фон под стеклом, когда кадра нет: градиент экрана приложения.
+fn gradient_backdrop(w: i32, h: i32) -> Option<Image> {
     let mut surface = surfaces::raster_n32_premul((w, h))?;
     let canvas = surface.canvas();
     let stops = [
@@ -57,12 +75,7 @@ fn backdrop(w: i32, h: i32) -> Option<Image> {
     let mut paint = Paint::default();
     let colors: Vec<Color4f> = stops.iter().map(|c| Color4f::from(*c)).collect();
     let gradient = skia_safe::gradient::Gradient::new(
-        skia_safe::gradient::Colors::new(
-            &colors,
-            Some(&[0.0, 0.45, 1.0]),
-            TileMode::Clamp,
-            None,
-        ),
+        skia_safe::gradient::Colors::new(&colors, Some(&[0.0, 0.45, 1.0]), TileMode::Clamp, None),
         skia_safe::gradient::Interpolation::default(),
     );
     paint.set_shader(skia_safe::gradient::shaders::linear_gradient(
@@ -74,11 +87,121 @@ fn backdrop(w: i32, h: i32) -> Option<Image> {
     Some(surface.image_snapshot())
 }
 
+/// Средняя яркость подложки 0..1: от неё зависят плотность и тон стекла.
+fn mean_luma(image: &Image) -> Option<f32> {
+    let info = ImageInfo::new(image.dimensions(), ColorType::RGBA8888, AlphaType::Unpremul, None);
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    let mut buf = vec![0u8; w * h * 4];
+    image
+        .read_pixels(&info, &mut buf, w * 4, (0, 0), skia_safe::image::CachingHint::Allow)
+        .then_some(())?;
+    let step = ((w * h) / 4096).max(1);
+    let mut sum = 0.0f32;
+    let mut n = 0.0f32;
+    for i in (0..w * h).step_by(step) {
+        let p = &buf[i * 4..i * 4 + 4];
+        sum += (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255.0;
+        n += 1.0;
+    }
+    (n > 0.0).then_some(sum / n)
+}
+
+/// Подложка из кадра: область вырезается, уменьшается втрое и размывается.
+/// Уменьшение — не экономия: блюр в трети разрешения при растягивании даёт
+/// ровное «тяжёлое» размытие вместо мелкой ряби.
+fn backdrop_from_frame(
+    frame: &[u8],
+    frame_width: u32,
+    frame_height: u32,
+    region: Region,
+    out_width: u32,
+    out_height: u32,
+) -> Option<Image> {
+    if frame.len() != (frame_width as usize) * (frame_height as usize) * 4 {
+        return None;
+    }
+    let x0 = region.x.clamp(0.0, frame_width as f32);
+    let y0 = region.y.clamp(0.0, frame_height as f32);
+    let x1 = (region.x + region.width).clamp(0.0, frame_width as f32);
+    let y1 = (region.y + region.height).clamp(0.0, frame_height as f32);
+    if x1 - x0 < 2.0 || y1 - y0 < 2.0 {
+        return None;
+    }
+
+    let info = ImageInfo::new(
+        (frame_width as i32, frame_height as i32),
+        ColorType::RGBA8888,
+        AlphaType::Unpremul,
+        None,
+    );
+    let image = images::raster_from_data(&info, Data::new_copy(frame), (frame_width * 4) as usize)?;
+
+    let small = (
+        (out_width as f32 / 3.0).round().max(8.0) as i32,
+        (out_height as f32 / 3.0).round().max(8.0) as i32,
+    );
+    let mut surface = surfaces::raster_n32_premul(small)?;
+    let canvas = surface.canvas();
+    canvas.clear(Color::TRANSPARENT);
+    let src = Rect::from_ltrb(x0, y0, x1, y1);
+    let dst = Rect::from_wh(small.0 as f32, small.1 as f32);
+    let mut paint = Paint::default();
+    paint.set_anti_alias(true);
+    paint.set_image_filter(image_filters::blur((8.0, 8.0), None, None, None));
+    canvas.draw_image_rect(
+        &image,
+        Some((&src, skia_safe::canvas::SrcRectConstraint::Fast)),
+        dst,
+        &paint,
+    );
+    Some(surface.image_snapshot())
+}
+
+/// Внутренняя тень по рецепту §19.1: светлая кромка изнутри, аддитивно.
+fn inner_shadow(
+    canvas: &skia_safe::Canvas,
+    bounds: Rect,
+    rrect: &RRect,
+    dx: f32,
+    dy: f32,
+    blur_radius: f32,
+    spread: f32,
+    strength: f32,
+) {
+    let mut shifted = *rrect;
+    shifted.inset(Vector::new(spread, spread));
+    shifted.offset(Vector::new(dx, dy));
+
+    let mut builder = PathBuilder::new_with_fill_type(PathFillType::EvenOdd);
+    builder.add_rect(bounds, None, None);
+    builder.add_rrect(shifted, None, None);
+    let path = builder.detach();
+
+    let mut paint = Paint::default();
+    paint.set_anti_alias(true);
+    paint.set_color(Color::from_argb((0x28 as f32 * strength) as u8, 0x28, 0x28, 0x28));
+    paint.set_blend_mode(BlendMode::Plus);
+    if blur_radius > 0.0 {
+        let sigma = (blur_radius * 0.5).max(0.3);
+        paint.set_mask_filter(MaskFilter::blur(BlurStyle::Normal, sigma, None));
+    }
+
+    canvas.save();
+    canvas.clip_rrect(*rrect, ClipOp::Intersect, true);
+    canvas.draw_path(&path, &paint);
+    canvas.restore();
+}
+
 /// Рисует материал и отдаёт RGBA premultiplied построчно сверху вниз.
-pub fn render(glass: Glass) -> Vec<u8> {
+///
+/// `backdrop` — подложка (кадр экрана или градиент), `luma` — её средняя яркость:
+/// на светлом фоне стекло плотнее и темнее, на тёмном — светлее и прозрачнее.
+pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<u8> {
     let (w, h) = (glass.width.max(1) as i32, glass.height.max(1) as i32);
     let mut out = vec![0u8; (w * h * 4) as usize];
-    let Some(mut surface) = surfaces::raster_n32_premul((w, h)) else { return out };
+    let Some(mut surface) = surfaces::raster_n32_premul((w, h)) else {
+        return out;
+    };
     let canvas = surface.canvas();
     canvas.clear(Color::TRANSPARENT);
 
@@ -87,41 +210,81 @@ pub fn render(glass: Glass) -> Vec<u8> {
     canvas.save();
     canvas.clip_rrect(rrect, ClipOp::Intersect, true);
 
-    // Размытый фон — с заданной непрозрачностью: сквозь стекло видно экран.
-    if let Some(bg) = backdrop(w, h) {
+    let luma = luma.unwrap_or(0.16).clamp(0.0, 1.0);
+    // Плотность: на светлой подложке стекло матовее, иначе белый текст проваливается.
+    let alpha = (glass.alpha + 0.40 * (luma - 0.16)).clamp(0.40, 0.88);
+    // Тон: холодный белый на тёмном фоне, почти нейтральный тёмный на светлом.
+    let tint = Color::from_argb(
+        ((glass.tone * 0.85 * 255.0) * (1.0 - 0.7 * luma)) as u8,
+        (214.0 * (1.0 - luma) + 12.0 * luma) as u8,
+        (224.0 * (1.0 - luma) + 13.0 * luma) as u8,
+        (255.0 * (1.0 - luma) + 20.0 * luma) as u8,
+    );
+
+    // 1. Подложка: сквозь стекло видно экран, но уже размытый.
+    let fallback;
+    let bg: Option<&Image> = match backdrop {
+        Some(img) => Some(img),
+        None => {
+            fallback = gradient_backdrop(w, h);
+            fallback.as_ref()
+        }
+    };
+    if let Some(bg) = bg {
         let mut paint = Paint::default();
-        paint.set_alpha_f(glass.alpha.clamp(0.0, 1.0));
-        paint.set_image_filter(image_filters::blur((glass.blur, glass.blur), None, None, None));
-        canvas.draw_image_rect(
-            &bg,
-            Some((&rect, SrcRectConstraint::Fast)),
-            rect,
-            &paint,
-        );
+        paint.set_alpha_f(alpha);
+        paint.set_anti_alias(true);
+        paint.set_image_filter(image_filters::blur(
+            (glass.blur * 0.25, glass.blur * 0.25),
+            None,
+            None,
+            None,
+        ));
+        canvas.draw_image_rect(bg, None, rect, &paint);
+
+
     }
 
-    // Тон стекла: холодный, чуть светлее к верху (эталон §10.2: интерьер = фон + 5…15).
+    // 2. Тон стекла: холодный, чуть светлее к верху (эталон §10.2: интерьер = фон + 5…15).
     let mut tone = Paint::default();
-    let band = (h as f32 * 0.55).max(1.0);
+    let tone_band = (h as f32 * 0.55).max(1.0);
     let colors = [
-        Color4f::from(Color::from_argb((glass.tone * 0.55 * 255.0) as u8, 214, 224, 255)),
-        Color4f::from(Color::from_argb((glass.tone * 0.85 * 255.0) as u8, 226, 233, 255)),
+        Color4f::from(Color::from_argb(
+            (tint.a() as f32 * 0.55) as u8,
+            tint.r(),
+            tint.g(),
+            tint.b(),
+        )),
+        Color4f::from(tint),
     ];
     let gradient = skia_safe::gradient::Gradient::new(
         skia_safe::gradient::Colors::new(&colors, None, TileMode::Clamp, None),
         skia_safe::gradient::Interpolation::default(),
     );
     tone.set_shader(skia_safe::gradient::shaders::linear_gradient(
-        (Point::new(0.0, 0.0), Point::new(0.0, band)),
+        (Point::new(0.0, 0.0), Point::new(0.0, tone_band)),
         &gradient,
         None,
     ));
     canvas.draw_rect(rect, &tone);
 
-    // Блик по верхней кромке и свет снизу — по рецепту внутренних теней §19.1.
+    // 3. Кромки §19.1: волосяная пара внутренних теней #282828 в LINEAR_DODGE.
+    // Крупную пару (offset ±40, spread −40) капсула не переносит: при отношении
+    // сторон 3.7:1 её размытая граница ложится внутрь кольцом. У кита эти тени
+    // нарисованы для узла-сквиркла r=38, а не для капсулы.
+    let s = glass.kit_scale();
+    let hair_offset = 1.25 * s;
+    let hair_blur = 0.25 * s;
+    inner_shadow(&canvas, rect, &rrect, 0.0, hair_offset, hair_blur, 0.0, 1.0);
+    inner_shadow(&canvas, rect, &rrect, 0.0, -hair_offset, hair_blur, 0.0, 1.0);
+
+    // 4. Верхний блик и свет снизу — материалу нужен объём.
     let sheen_h = (h as f32 * 0.10).max(2.0);
     let mut sheen = Paint::default();
-    let sheen_colors = [Color4f::from(Color::from_argb(72, 236, 241, 255)), Color4f::from(Color::TRANSPARENT)];
+    let sheen_colors = [
+        Color4f::from(Color::from_argb(72, 236, 241, 255)),
+        Color4f::from(Color::TRANSPARENT),
+    ];
     let gradient = skia_safe::gradient::Gradient::new(
         skia_safe::gradient::Colors::new(&sheen_colors, None, TileMode::Clamp, None),
         skia_safe::gradient::Interpolation::default(),
@@ -134,7 +297,10 @@ pub fn render(glass: Glass) -> Vec<u8> {
     canvas.draw_rect(rect, &sheen);
 
     let mut under = Paint::default();
-    let under_colors = [Color4f::from(Color::TRANSPARENT), Color4f::from(Color::from_argb(34, 255, 255, 255))];
+    let under_colors = [
+        Color4f::from(Color::TRANSPARENT),
+        Color4f::from(Color::from_argb(34, 255, 255, 255)),
+    ];
     let gradient = skia_safe::gradient::Gradient::new(
         skia_safe::gradient::Colors::new(&under_colors, None, TileMode::Clamp, None),
         skia_safe::gradient::Interpolation::default(),
@@ -146,7 +312,7 @@ pub fn render(glass: Glass) -> Vec<u8> {
     ));
     canvas.draw_rect(rect, &under);
 
-    // Волосяная кромка: без неё стекло сливается с фоном.
+    // 5. Волосяная кромка: без неё стекло сливается с фоном.
     let mut rim = Paint::default();
     rim.set_style(PaintStyle::Stroke);
     rim.set_stroke_width(1.5);
@@ -170,10 +336,34 @@ pub fn render(glass: Glass) -> Vec<u8> {
     out
 }
 
-/// Готовая капсула для нижней навигации: 1023×276 (341×92 pt при 3x).
+/// Готовая капсула для нижней навигации: 1023×276 (341×92 pt при 3x), градиент.
 pub fn dock_panel() -> (u32, u32, Vec<u8>) {
     let glass = Glass::dock_capsule();
-    (glass.width, glass.height, render(glass))
+    (glass.width, glass.height, render(glass, None, None))
+}
+
+/// Материал капсулы по кадру экрана: под стеклом размытое содержимое.
+///
+/// `frame` — RGBA прямых альф из `slint::Window::take_snapshot()`, `region` —
+/// место капсулы в тех же пикселях. `None` — кадр не подошёл по размеру.
+pub fn dock_panel_from_screen(
+    frame: &[u8],
+    frame_width: u32,
+    frame_height: u32,
+    region: Region,
+) -> Option<(u32, u32, Vec<u8>)> {
+    let glass = Glass::dock_capsule();
+    let bg = backdrop_from_frame(
+        frame,
+        frame_width,
+        frame_height,
+        region,
+        glass.width,
+        glass.height,
+    )?;
+    let luma = mean_luma(&bg);
+    let rgba = render(glass, Some(&bg), luma);
+    (rgba.iter().any(|b| *b != 0)).then_some((glass.width, glass.height, rgba))
 }
 
 #[cfg(test)]
@@ -187,7 +377,7 @@ mod tests {
 
     #[test]
     fn капсула_прозрачна_по_углам_и_просвечивает_в_центре() {
-        let rgba = render(Glass::dock_capsule());
+        let rgba = render(Glass::dock_capsule(), None, None);
         assert_eq!(px(&rgba, 1023, 0, 0)[3], 0, "угол прозрачный");
         let a = px(&rgba, 1023, 511, 138)[3];
         assert!(a > 100 && a < 230, "интерьер полупрозрачный, альфа {a}");
@@ -195,7 +385,7 @@ mod tests {
 
     #[test]
     fn верх_светлее_низа() {
-        let rgba = render(Glass::dock_capsule());
+        let rgba = render(Glass::dock_capsule(), None, None);
         let top = px(&rgba, 1023, 511, 6)[0] as i32;
         let bottom = px(&rgba, 1023, 511, 270)[0] as i32;
         assert!(top > bottom, "верх {top} светлее низа {bottom}");
@@ -203,7 +393,7 @@ mod tests {
 
     #[test]
     fn кромка_видна_на_краю() {
-        let rgba = render(Glass::dock_capsule());
+        let rgba = render(Glass::dock_capsule(), None, None);
         let edge = px(&rgba, 1023, 511, 1)[0] as i32;
         let inside = px(&rgba, 1023, 511, 30)[0] as i32;
         assert!(edge > inside, "кромка {edge} светлее интерьера {inside}");
@@ -214,5 +404,63 @@ mod tests {
         let (w, h, rgba) = dock_panel();
         assert_eq!((w, h), (1023, 276));
         assert_eq!(rgba.len(), (w * h * 4) as usize);
+    }
+
+    #[test]
+    fn материал_из_кадра_экрана_берёт_цвет_содержимого() {
+        // Красный «экран»: материал обязан покраснеть, иначе кадра под стеклом нет.
+        let (fw, fh) = (600, 1200);
+        let mut f = vec![255u8; (fw * fh * 4) as usize];
+        for p in f.chunks_mut(4) {
+            p[0] = 200;
+            p[1] = 40;
+            p[2] = 40;
+        }
+        let region = Region { x: 100.0, y: 1000.0, width: 400.0, height: 180.0 };
+        let (w, _h, rgba) = dock_panel_from_screen(&f, fw, fh, region).expect("материал");
+        let c = px(&rgba, w, 511, 138);
+        assert!(c[0] > c[1] + 40 && c[0] > c[2] + 40, "подложка прокрасила стекло: {c:?}");
+    }
+
+    #[test]
+    fn светлая_подложка_делает_стекло_плотнее() {
+        let dark = render(Glass::dock_capsule(), None, Some(0.05));
+        let light = render(Glass::dock_capsule(), None, Some(0.95));
+        assert!(
+            px(&light, 1023, 511, 138)[3] > px(&dark, 1023, 511, 138)[3],
+            "на светлом фоне стекло должно быть плотнее"
+        );
+    }
+
+    #[test]
+    fn чужой_размер_кадра_не_ломает_материал() {
+        let small = vec![0u8; 16];
+        let region = Region { x: 0.0, y: 0.0, width: 10.0, height: 10.0 };
+        assert!(dock_panel_from_screen(&small, 100, 100, region).is_none());
+    }
+
+    #[test]
+    fn кадр_экрана_размывается_в_материале() {
+        // Резкая граница чёрное/белое должна стать плавным переходом.
+        let (fw, fh) = (400, 400);
+        let mut f = vec![255u8; (fw * fh * 4) as usize];
+        for y in 0..fh {
+            for x in 0..fw {
+                let i = ((y * fw + x) * 4) as usize;
+                let v = if x < fw / 2 { 0 } else { 255 };
+                f[i] = v;
+                f[i + 1] = v;
+                f[i + 2] = v;
+            }
+        }
+        let region = Region { x: 0.0, y: 100.0, width: 400.0, height: 100.0 };
+        let (w, h, rgba) = dock_panel_from_screen(&f, fw, fh, region).expect("материал");
+        let mid = px(&rgba, w, w / 2, h / 2)[0] as i32;
+        let left = px(&rgba, w, 40, h / 2)[0] as i32;
+        let right = px(&rgba, w, w - 40, h / 2)[0] as i32;
+        assert!(
+            mid > left + 10 && mid < right - 10,
+            "на границе нет размытия: left {left}, mid {mid}, right {right}"
+        );
     }
 }

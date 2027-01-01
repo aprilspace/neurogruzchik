@@ -446,37 +446,48 @@ component DockItem inherits Rectangle {
     in property <bool> with_label: true;
     callback clicked();
 
+    // Масштаб капсулы: 1.0 — эталонные 341 pt. Все размеры плитки умножены на него,
+    // поэтому на узком экране иконки сжимаются вместе с капсулой, а не вылезают.
+    in property <float> s: 1.0;
+    in property <length> tile: 60.06px;
     // Плитка эталонного дока: 60.06 pt, скругление 22.5% (squircle §10.1),
     // градиент #1F1F1F -> #0F0F0F со светлой верхней кромкой (§10.2, §10.3).
-    width: 60.06px;
-    height: root.with_label ? 74.06px : 60.06px;
+    width: root.tile;
+    height: 92px - 4px * root.s;
+    // Плитка с подписью стоит выше центра, без подписи — по центру капсулы.
+    property <length> label_h: 12px * root.s;
+    property <length> top: (root.height - (root.tile + (root.with_label ? 2px * root.s + root.label_h : 0px))) / 2;
 
     Rectangle {
-        width: 60.06px;
-        height: 60.06px;
-        border-radius: 13.5px;
+        x: 0;
+        y: root.top;
+        width: root.tile;
+        height: root.tile;
+        border-radius: 13.5px * root.s;
         background: @linear-gradient(180deg, #212121 0%, #131313 55%, #0F0F0F 100%);
         clip: true;
         states [
             pressed when ta.pressed : {
-                x: 0.9px; y: 0.9px;
-                width: 58.26px; height: 58.26px;
-                border-radius: 13.1px;
+                x: 0.9px * root.s;
+                y: root.top + 0.9px * root.s;
+                width: root.tile - 1.8px * root.s;
+                height: root.tile - 1.8px * root.s;
+                border-radius: 13.1px * root.s;
             }
         ]
         animate width, height, x, y, border-radius { duration: 120ms; easing: ease-out; }
 
         // верхний блик плитки
         Rectangle {
-            x: 1px; y: 0.6px;
-            width: parent.width - 2px; height: parent.height * 0.42;
-            border-radius: 13px;
+            x: 1px * root.s; y: 0.6px * root.s;
+            width: parent.width - 2px * root.s; height: parent.height * 0.42;
+            border-radius: 13px * root.s;
             background: @linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.00) 100%);
         }
         // светлая кромка по контуру
         Rectangle {
             width: 100%; height: 100%;
-            border-radius: 13.5px;
+            border-radius: 13.5px * root.s;
             border-width: 0.7px;
             border-color: rgba(255, 255, 255, 0.14);
             background: transparent;
@@ -490,20 +501,21 @@ component DockItem inherits Rectangle {
         // активная вкладка: стеклянная подсветка поверх плитки
         if root.active : Rectangle {
             width: 100%; height: 100%;
-            border-radius: 13.5px;
+            border-radius: 13.5px * root.s;
             background: @linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.06) 100%);
             border-width: 1px;
             border-color: rgba(255, 255, 255, 0.26);
         }
     }
-    // подпись §10.3: 12 pt, по центру, без тени
+    // подпись §10.3: 12 pt, по центру, без тени; активная — белая и плотнее
     if root.with_label : Text {
-        width: parent.width;
-        y: 62.06px;
-        height: 12px;
+        x: -6px * root.s;
+        width: parent.width + 12px * root.s;
+        y: root.top + root.tile + 2px * root.s;
+        height: root.label_h;
         text: root.label;
         font-family: "Inter";
-        font-size: 12px;
+        font-size: 12px * root.s;
         font-weight: root.active ? 600 : 400;
         color: root.active ? #FFFFFF : rgba(255, 255, 255, 0.75);
         horizontal-alignment: center;
@@ -539,7 +551,9 @@ component GlassDock inherits Rectangle {
             background: rgba(24, 26, 38, 0.62);
         }
     }
-    Rectangle {
+    // Кромку рисует сам материал (§19.1). Второй контур нужен только заливке,
+    // иначе две почти одинаковые линии дают «двойную рамку».
+    if (root.material.width == 0) : Rectangle {
         width: 100%;
         height: 100%;
         border-radius: self.height / 2;
@@ -548,15 +562,22 @@ component GlassDock inherits Rectangle {
         background: transparent;
     }
 
+    // Всё внутри капсулы — от её ширины: на 341 pt масштаб ровно 1, дальше
+    // зазор 22.25 и плитка 60.06 сжимаются вместе, поэтому переполнения нет.
+    property <float> s: root.width / 341px;
+    property <length> pad: 17px * root.s;
+    property <length> gap: 22.25px * root.s;
+    property <length> tile: (root.with_labels ? 54px : 60.06px) * root.s;
+
     HorizontalLayout {
-        padding-left: 17px;
-        padding-right: 17px;
+        padding-left: root.pad;
+        padding-right: root.pad;
         alignment: center;
-        spacing: 22.25px;
-        DockItem { glyph: 0; accent: #F2C14E; label: "Главная"; active: root.active == 0; with_label: root.with_labels; clicked => { root.pick(0); } }
-        DockItem { glyph: 1; accent: #30D158; label: "Ролики"; active: root.active == 1; with_label: root.with_labels; clicked => { root.pick(1); } }
-        DockItem { glyph: 2; accent: #0A84FF; label: "Задания"; active: root.active == 2; with_label: root.with_labels; clicked => { root.pick(2); } }
-        DockItem { glyph: 3; accent: #BF5AF2; label: "Ещё"; active: root.active == 3; with_label: root.with_labels; clicked => { root.pick(3); } }
+        spacing: root.gap;
+        DockItem { s: root.s; tile: root.tile; glyph: 0; accent: #F2C14E; label: "Главная"; active: root.active == 0; with_label: root.with_labels; clicked => { root.pick(0); } }
+        DockItem { s: root.s; tile: root.tile; glyph: 1; accent: #30D158; label: "Ролики"; active: root.active == 1; with_label: root.with_labels; clicked => { root.pick(1); } }
+        DockItem { s: root.s; tile: root.tile; glyph: 2; accent: #0A84FF; label: "Задания"; active: root.active == 2; with_label: root.with_labels; clicked => { root.pick(2); } }
+        DockItem { s: root.s; tile: root.tile; glyph: 3; accent: #BF5AF2; label: "Ещё"; active: root.active == 3; with_label: root.with_labels; clicked => { root.pick(3); } }
     }
 }
 
@@ -570,6 +591,15 @@ export component MainWindow inherits Window {
     in property <image> glass_nav;
     // Подписи под иконками капсулы; значение хранит Rust (настройка «Ещё»).
     in-out property <bool> nav_labels: true;
+    // Пока Rust снимает кадр для стекла, капсула не рисуется: иначе в снимке
+    // под стеклом оказалась бы она сама. На экране это не видно — снимок идёт
+    // в отдельный растр, а не в окно.
+    in-out property <bool> glass_probe: false;
+    // Место капсулы: по этим числам Rust вырезает область из снимка экрана (S2).
+    in-out property <length> dock_w: min(341px, root.width - root.safe-area-insets.left - root.safe-area-insets.right - 34px);
+    in-out property <length> dock_h: 92px;
+    in-out property <length> dock_left: root.safe-area-insets.left + (root.width - root.safe-area-insets.left - root.safe-area-insets.right - self.dock_w) / 2;
+    in-out property <length> dock_top: root.height - root.safe-area-insets.bottom - 11.7px - self.dock_h;
     // 0 Главная, 1 Ролики, 2 Карточка, 3 Задания, 4 Задание, 5 Маршрут,
     // 6 Карта, 7 Ещё, 8 Редактор расстояний, 9 Мастер места, 10 Схема контейнера,
     // 11 Выбор роликов для задания, 12 Сканер этикетки, 13 Фото этикетки, 14 Редактор схемы
@@ -740,6 +770,8 @@ export component MainWindow inherits Window {
 
     callback nav(int);
     callback nav_labels_set(bool);
+    // Содержимое под капсулой изменилось (прокрутка, смена экрана) — пора обновить стекло.
+    callback dock_refresh();
     callback anim_tick();
     callback anim_toggle();
     callback dist_edit(string, string);
@@ -937,6 +969,7 @@ export component MainWindow inherits Window {
         // ---- Основная область ----
         if (root.screen != 12 && root.screen != 14) : ScrollView {
             vertical-stretch: 1;
+            changed viewport-y => { root.dock_refresh(); }
             // Прямой VerticalLayout внутри ScrollView: высота содержимого считается по layout,
             // поэтому прокрутка работает на всех экранах (список роликов, задания и т.д.).
             VerticalLayout {
@@ -2093,11 +2126,11 @@ export component MainWindow inherits Window {
 
     // ---- Плавающая стеклянная капсула навигации (эталон: док, §10.1/§19.1) ----
     // Лежит поверх содержимого: 341×92 pt, поле 17 pt по бокам, низ 11.7 pt.
-    if (root.show_nav) : GlassDock {
-        x: root.safe-area-insets.left + (root.width - root.safe-area-insets.left - root.safe-area-insets.right - self.width) / 2;
-        y: root.height - root.safe-area-insets.bottom - 11.7px - self.height;
-        width: min(341px, root.width - root.safe-area-insets.left - root.safe-area-insets.right - 34px);
-        height: 92px;
+    if (root.show_nav && !root.glass_probe) : GlassDock {
+        x: root.dock_left;
+        y: root.dock_top;
+        width: root.dock_w;
+        height: root.dock_h;
         material: root.glass_nav;
         with_labels: root.nav_labels;
         active: root.screen == 1 ? 1 : (root.screen == 3 || root.screen == 4 ? 2 : (root.screen == 7 ? 3 : 0));

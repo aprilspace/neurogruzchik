@@ -2623,6 +2623,8 @@ impl Controller {
                 if screen == 0 || screen == 1 || screen == 7 {
                     s.refresh_all();
                 }
+                #[cfg(target_os = "android")]
+                schedule_dock_glass(&s.ui.as_weak());
             });
         }
 
@@ -4067,6 +4069,15 @@ impl Controller {
             });
         }
 
+        // Стекло капсулы перерисовывается по живому кадру (S2).
+        #[cfg(target_os = "android")]
+        {
+            let cc = c.clone();
+            ui.on_dock_refresh(move || {
+                schedule_dock_glass(&cc.borrow().ui.as_weak());
+            });
+        }
+
         // Подписи под иконками капсулы: настройка живёт в модели склада.
         {
             let cc = c.clone();
@@ -4075,6 +4086,8 @@ impl Controller {
                 s.state.board.territory.settings.nav_labels = on;
                 s.state.persist();
                 s.ui.set_nav_labels(on);
+                #[cfg(target_os = "android")]
+                schedule_dock_glass(&s.ui.as_weak());
             });
         }
 
@@ -4347,7 +4360,18 @@ pub extern "C" fn android_main(app: slint::android::AndroidApp) {
 pub fn run_app(db_path: PathBuf) {
     let ui = MainWindow::new().expect("MainWindow");
     #[cfg(target_os = "android")]
-    install_glass(&ui);
+    {
+        install_glass(&ui);
+        // Первый снимок — когда окно уже что-то нарисовало.
+        let weak = ui.as_weak();
+        let first = slint::Timer::default();
+        first.start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(350),
+            move || refresh_dock_glass(&weak),
+        );
+        std::mem::forget(first);
+    }
     let controller = Controller::new(ui, db_path);
     let handle = controller.borrow().ui.clone();
     handle.run().expect("slint event loop");
@@ -5623,6 +5647,34 @@ mod tests {
         );
     }
 
+    /// Иконки капсулы масштабируются от её ширины: иначе на 360 pt они вылезают.
+    #[test]
+    fn ui_dock_scales_with_width() {
+        let ui = include_str!("../ui/app.slint");
+        assert!(
+            ui.contains("property <float> s: root.width / 341px;"),
+            "капсула должна считать масштаб от ширины"
+        );
+        assert!(
+            ui.contains("property <length> tile: (root.with_labels ? 54px : 60.06px) * root.s;"),
+            "плитка должна быть пропорциональна капсуле (60.06 pt — эталон без подписей)"
+        );
+        assert!(ui.contains("property <length> pad: 17px * root.s;"), "поле 17 pt тоже масштабируется");
+        assert!(ui.contains("property <length> gap: 22.25px * root.s;"), "зазор 22.25 pt тоже");
+    }
+
+    /// Подписи капсулы: 12 pt по §10.3 и активная — плотнее (600 против 500).
+    #[test]
+    fn ui_dock_labels_typography() {
+        let ui = include_str!("../ui/app.slint");
+        assert!(ui.contains("font-size: 12px * root.s;"), "подпись 12 pt");
+        assert!(ui.contains("font-weight: root.active ? 600 : 400;"), "вес подписи по документу");
+        assert!(
+            ui.contains("color: root.active ? #FFFFFF : rgba(255, 255, 255, 0.75);"),
+            "цвет подписи: белый и 75% белого"
+        );
+    }
+
     #[test]
     fn ui_map_back_knows_all_task_screens() {
         let code = include_str!("lib.rs");
@@ -5659,4 +5711,52 @@ fn install_glass(ui: &MainWindow) {
     let buffer =
         slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, width, height);
     ui.set_glass_nav(slint::Image::from_rgba8_premultiplied(buffer));
+}
+
+/// Материал капсулы по живому кадру экрана: Skia размывает то, что реально лежит
+/// под стеклом, тонирует по яркости и добавляет кромки (S2, docs/IOS27_STYLE.md §23).
+#[cfg(target_os = "android")]
+fn refresh_dock_glass(ui: &slint::Weak<MainWindow>) {
+    let Some(ui) = ui.upgrade() else { return };
+    let scale = ui.window().scale_factor();
+    let region = glass::Region {
+        x: ui.get_dock_left() * scale,
+        y: ui.get_dock_top() * scale,
+        width: ui.get_dock_w() * scale,
+        height: ui.get_dock_h() * scale,
+    };
+    ui.set_glass_probe(true);
+    // Паникующий рендерер не должен ронять приложение: без снимка остаётся градиент.
+    let frame = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ui.window().take_snapshot()
+    }));
+    ui.set_glass_probe(false);
+    let Ok(Ok(frame)) = frame else { return };
+    let pixels = frame.as_slice();
+    // Rgba8Pixel — ровно четыре u8 подряд (r, g, b, a), поэтому кадр читается
+    // как байты без копирования миллиона пикселей.
+    let bytes = unsafe { std::slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), pixels.len() * 4) };
+    let Some((w, h, rgba)) =
+        glass::dock_panel_from_screen(bytes, frame.width(), frame.height(), region)
+    else {
+        return;
+    };
+    let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, w, h);
+    ui.set_glass_nav(slint::Image::from_rgba8_premultiplied(buffer));
+}
+
+/// Обновление стекла с задержкой: прокрутка и перерисовки идут потоком, а снимок
+/// экрана дорогой, поэтому события схлопываются в один кадр через 80 мс.
+#[cfg(target_os = "android")]
+fn schedule_dock_glass(ui: &slint::Weak<MainWindow>) {
+    use std::time::Duration;
+    thread_local! {
+        static DOCK_TIMER: slint::Timer = slint::Timer::default();
+    }
+    let weak = ui.clone();
+    DOCK_TIMER.with(|timer| {
+        timer.start(slint::TimerMode::SingleShot, Duration::from_millis(120), move || {
+            refresh_dock_glass(&weak)
+        });
+    });
 }

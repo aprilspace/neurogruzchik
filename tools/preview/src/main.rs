@@ -51,6 +51,35 @@ fn main() {
     if !drawn {
         eprintln!("нечего рисовать: экран не запросил перерисовку");
     }
+    // Стекло капсулы как в APK: сначала кадр без капсулы, из него материал,
+    // потом второй кадр уже с материалом под иконками.
+    if std::env::var("GLASS").map(|v| v != "0").unwrap_or(true) {
+        ui.set_glass_probe(true);
+        window.request_redraw();
+        window.draw_if_needed(|renderer| {
+            renderer.render(&mut buf, w as usize);
+        });
+        let frame: Vec<u8> = buf.iter().flat_map(|p| [p.r, p.g, p.b, 255]).collect();
+        let region = glass::Region {
+            x: ui.get_dock_left(),
+            y: ui.get_dock_top(),
+            width: ui.get_dock_w(),
+            height: ui.get_dock_h(),
+        };
+        if let Some((gw, gh, rgba)) = glass::dock_panel_from_screen(&frame, w, h, region) {
+            let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, gw, gh);
+            ui.set_glass_nav(slint::Image::from_rgba8_premultiplied(buffer));
+            println!("стекло: материал {gw}x{gh} из кадра {}x{}", w, h);
+        } else {
+            println!("стекло: материал не собрался, остаётся заливка");
+        }
+        ui.set_glass_probe(false);
+        window.request_redraw();
+        window.draw_if_needed(|renderer| {
+            renderer.render(&mut buf, w as usize);
+        });
+    }
+
     let rgb: Vec<u8> = buf.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
     image::save_buffer(&out, &rgb, w, h, image::ColorType::Rgb8).unwrap();
     println!("сохранено {out} ({w}x{h})");
