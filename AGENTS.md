@@ -844,9 +844,10 @@ QA-отчёта 29–30.12) зафиксированы в `docs/PLAN.md` как 
 
 ## Ресурсы Apple локально (не в git)
 
-Официальные шрифты и шаблоны Apple лежат вне репозитория: `/workspace/apple-resources`
-(`SF-Pro.dmg` + распакованные `SF-Pro/fonts/`, `SF-Symbols-27.dmg`, метаданные символов
-`symbols-metadata/`, шаблоны иконок). В git их класть нельзя: лицензии Apple запрещают
-распространение; `*.dmg`, `*.psd`, `*.ai` уже в `.gitignore`. Числа и порядок работы —
+Официальные шрифты и шаблоны Apple лежат вне репозитория: **`/workspace/apple-resources`**
+(`sf-pro/`, `sf-symbols/`, `apple-icon-templates/`, `figma-ios27/`, `fonts-subset/`,
+`derived/`, `README.md`). Это постоянное хранилище; `/tmp` временный — туда не кладём.
+В git нельзя: лицензии Apple запрещают распространение; `*.dmg`, `*.psd`, `*.ai` уже
+в `.gitignore`. Проверка — `bash scripts/assets_status.sh`. Числа и правила —
 `docs/IOS27_STYLE.md` §11–§12. Субсет SF Pro даёт 56–65 КБ на начертание вместо 6 МБ.
 
