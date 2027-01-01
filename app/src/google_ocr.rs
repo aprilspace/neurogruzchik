@@ -25,7 +25,7 @@ const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 const TIMEOUT: Duration = Duration::from_secs(30);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(180);
 
-fn now_secs() -> i64 {
+pub(crate) fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -700,6 +700,32 @@ pub(crate) fn consent_retry(shown: u32) -> bool {
     shown < 3
 }
 
+/// Вход по аккаунту телефона: не больше трёх окон согласия, потом сдаёмся и
+/// уходим в браузер. `ask` — одна попытка получить токен, `wait` — ожидание
+/// возврата из окна согласия.
+fn phone_login(
+    ask: impl Fn() -> crate::android_glue::AccountToken,
+    wait: impl Fn() -> bool,
+) -> Result<Option<String>, String> {
+    let mut consents = 0u32;
+    loop {
+        if !consent_retry(consents) {
+            return Ok(None);
+        }
+        match ask() {
+            crate::android_glue::AccountToken::Token(token) => return Ok(Some(token)),
+            // Google показал своё окно согласия: ждём возврата и повторяем.
+            crate::android_glue::AccountToken::Consent => {
+                consents += 1;
+                if !wait() {
+                    return Err("окно согласия Google не закрылось за 3 минуты".to_string());
+                }
+            }
+            crate::android_glue::AccountToken::Failed(_) => return Ok(None),
+        }
+    }
+}
+
 /// Ждать возврата в приложение после окна согласия: сначала уход в фон,
 /// затем возврат. `false` — не дождались за отведённое время.
 fn wait_for_return(budget: Duration) -> bool {
@@ -736,27 +762,19 @@ fn login_phase1(cfg: &GoogleConfig) -> Result<Option<LoginOk>, String> {
     // Аккаунт телефона — первый способ: ни браузера, ни ввода пароля, ни
     // локального порта. Клиент типа Android для этого не нужен: токен выдаёт
     // аккаунт, который уже добавлен на телефоне.
-    let mut consents = 0u32;
-    loop {
-        match crate::android_glue::google_account_token(SCOPE) {
-            crate::android_glue::AccountToken::Token(token) => {
-                return Ok(Some(LoginOk {
-                    access: token,
-                    refresh: String::new(),
-                    expires: now_secs() + 3300,
-                }))
-            }
-            // Google показал своё окно согласия: ждём возврата и повторяем.
-            crate::android_glue::AccountToken::Consent if consent_retry(consents) => {
-                consents += 1;
-                if !wait_for_return(LOGIN_TIMEOUT) {
-                    return Err(
-                        "окно согласия Google не закрылось за 3 минуты".to_string()
-                    );
-                }
-            }
-            _ => break,
+    match phone_login(
+        || crate::android_glue::google_account_token(SCOPE),
+        || wait_for_return(LOGIN_TIMEOUT),
+    ) {
+        Ok(Some(access)) => {
+            return Ok(Some(LoginOk {
+                access,
+                refresh: String::new(),
+                expires: now_secs() + 3300,
+            }))
         }
+        Ok(None) => {}
+        Err(e) => return Err(e),
     }
     let listener = TcpListener::bind("127.0.0.1:0")
         .map_err(|e| format!("нет локального порта для возврата из браузера: {e}"))?;
@@ -1026,13 +1044,58 @@ mod tests {
         assert!(!consent_retry(3), "дальше вход не тянем");
     }
 
+    fn consent_outcomes(times: usize) -> (impl Fn() -> crate::android_glue::AccountToken, std::rc::Rc<std::cell::Cell<usize>>) {
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0usize));
+        let seen = calls.clone();
+        let ask = move || {
+            seen.set(seen.get() + 1);
+            if seen.get() <= times {
+                crate::android_glue::AccountToken::Consent
+            } else {
+                crate::android_glue::AccountToken::Failed("нет аккаунта".into())
+            }
+        };
+        (ask, calls)
+    }
+
+    #[test]
+    fn phone_login_shows_at_most_three_consent_windows() {
+        let (ask, calls) = consent_outcomes(usize::MAX);
+        let got = phone_login(ask, || true).expect("ожидание возврата не падает");
+        assert!(got.is_none(), "токена нет — уходим в браузер");
+        assert_eq!(calls.get(), 3, "окон согласия должно быть ровно три, не четыре");
+    }
+
+    #[test]
+    fn phone_login_takes_token_without_consent() {
+        let got = phone_login(
+            || crate::android_glue::AccountToken::Token("ya29.phone".into()),
+            || panic!("окно согласия не нужно"),
+        )
+        .expect("вход не падает");
+        assert_eq!(got.as_deref(), Some("ya29.phone"));
+    }
+
+    #[test]
+    fn phone_login_gives_up_without_account() {
+        let (ask, calls) = consent_outcomes(0);
+        assert!(phone_login(ask, || true).unwrap().is_none());
+        assert_eq!(calls.get(), 1, "без аккаунта повторять нечего");
+    }
+
+    #[test]
+    fn phone_login_reports_unclosed_consent_window() {
+        let (ask, _) = consent_outcomes(usize::MAX);
+        let err = phone_login(ask, || false).expect_err("окно не закрылось");
+        assert!(err.contains("окно согласия"), "ошибка: {err}");
+    }
+
     #[test]
     fn phone_account_is_tried_before_the_browser() {
         let src = include_str!("google_ocr.rs");
-        let attempt = "loop {\n        match crate::android_glue::google_account_token(SCOPE) {";
-        let account = src.find(attempt).expect("вход по аккаунту телефона не в цикле попыток");
+        let attempt = src.find("phone_login(").expect("нет входа по аккаунту телефона");
         let browser = src.find("TcpListener::bind").expect("нет локального порта браузера");
-        assert!(account < browser, "аккаунт телефона должен идти до браузера");
+        assert!(attempt < browser, "аккаунт телефона должен идти до браузера");
         assert!(
             !src.contains("if !cfg.android_client_id.trim().is_empty() {\n        if let Ok(token)"),
             "вход по аккаунту не должен зависеть от вшитого клиента Android"

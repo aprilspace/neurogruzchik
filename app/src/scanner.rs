@@ -396,10 +396,10 @@ impl ScannerHub {
                     let weak = ui_auto.clone();
                     let slot = cloud_best_auto.clone();
                     std::thread::spawn(move || {
+                        let _slot = crate::cloud_ocr::AutoGuard;
                         let parsed = image::RgbImage::from_raw(w, h, frame)
                             .map(|i| crate::cloud_ocr::try_recognize(&image::DynamicImage::ImageRgb8(i)))
                             .flatten();
-                        crate::cloud_ocr::end_auto();
                         let Some(p) = parsed else { return };
                         if let Ok(mut s) = slot.lock() {
                             *s = Some(p.clone());
@@ -499,14 +499,29 @@ impl ScannerHub {
     }
 
     pub fn process_photo(&self, path: PathBuf) {
+        self.start_photo();
+        self.ocr.submit_photo(path);
+    }
+
+    /// Начало фото-скана: камера гаснет, прошлые правки и облачный разбор
+    /// камеры к новому кадру не относятся.
+    fn start_photo(&self) {
         self.stop_camera();
         self.photo_mode.store(true, Ordering::SeqCst);
+        clear_cloud_best(&self.cloud_best);
         if let Some(ui) = self.ui.upgrade() {
             ui.set_scan_user_edited(false);
             ui.set_scan_has_result(false);
             ui.set_scan_status("Обрабатываю фото...".into());
         }
-        self.ocr.submit_photo(path);
+    }
+}
+
+/// Фото — новый кадр: облачный разбор прошлой камеры к нему не относится и не
+/// должен подмешиваться к результату фото.
+fn clear_cloud_best(slot: &Mutex<Option<LabelParse>>) {
+    if let Ok(mut s) = slot.lock() {
+        *s = None;
     }
 }
 
@@ -824,6 +839,51 @@ mod tests {
     }
 
     /// Разбор из облака важнее локального: `apply_update` обязан его подмешивать.
+    /// Тело функции по заголовку: проверка проводки не зависит от отступов.
+    fn body_of<'a>(src: &'a str, header: &str) -> &'a str {
+        let start = src.find(header).unwrap_or_else(|| panic!("нет функции: {header}")) + header.len();
+        let mut depth = 1usize;
+        for (i, ch) in src[start..].char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &src[start..start + i];
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("тело не закрыто: {header}")
+    }
+
+    #[test]
+    fn photo_start_clears_cloud_result() {
+        let src = include_str!("scanner.rs");
+        let start = body_of(src, "fn start_photo(&self) {");
+        assert!(
+            start.contains("clear_cloud_best("),
+            "фото начинается со старым облачным разбором камеры"
+        );
+        assert!(
+            start.contains("photo_mode.store(true"),
+            "режим фото не включается"
+        );
+        let photo = body_of(src, "pub fn process_photo(&self, path: PathBuf) {");
+        assert!(
+            photo.contains("self.start_photo()"),
+            "process_photo обходит начало фото-скана"
+        );
+    }
+
+    #[test]
+    fn photo_drops_cloud_result_of_previous_camera() {
+        let slot = Mutex::new(Some(parse("лён", "белый", Some(12.5))));
+        clear_cloud_best(&slot);
+        assert!(slot.lock().unwrap().is_none(), "старый облачный разбор остался");
+    }
+
     #[test]
     fn local_updates_keep_cloud_fields() {
         let src = include_str!("scanner.rs");

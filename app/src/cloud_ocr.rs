@@ -514,17 +514,51 @@ fn reset_day(now: u64) {
     }
 }
 
-/// Автоматический фолбэк: не чаще одного запроса в MIN_GAP_MS, не больше DAILY_LIMIT.
-fn quota_ok(now: u64) -> bool {
-    if now < LIMIT_UNTIL.load(Ordering::Relaxed) {
+/// Единое решение по авто-запросу: пауза провайдера, стоп после 429, суточный
+/// лимит. Порог передаётся снаружи: у Google он короче, и оба пути (`auto_due` и
+/// сам запрос из потока) обязаны спрашивать одно и то же.
+fn auto_ready(now: u64, last: u64, gap: u64, limit_until: u64, calls_today: u64) -> bool {
+    if now < limit_until {
         return false;
     }
-    let last = LAST_CALL_MS.load(Ordering::Relaxed);
-    if last != 0 && now.saturating_sub(last) < MIN_GAP_MS {
+    if last != 0 && now.saturating_sub(last) < gap {
         return false;
     }
+    calls_today < DAILY_LIMIT
+}
+
+/// Состояние счётчиков на момент решения: отдельным значением, чтобы решение
+/// проверялось без гонки с другими запросами.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct AutoState {
+    pub last: u64,
+    pub limit_until: u64,
+    pub calls_today: u64,
+}
+
+/// Решение по авто-запросу для конкретного конфига и состояния: пауза берётся
+/// у провайдера, поэтому Google ходит в облако чаще OCR.space.
+pub(crate) fn auto_ready_with(cfg: &CloudConfig, now: u64, st: AutoState) -> bool {
+    if !cfg.enabled {
+        return false;
+    }
+    let gap = auto_gap_ms(cfg.provider, cfg.google.is_authorized());
+    auto_ready(now, st.last, gap, st.limit_until, st.calls_today)
+}
+
+/// Снимок боевого состояния для авто-запроса из потока камеры.
+pub fn auto_ready_now() -> bool {
+    let now = now_ms();
     reset_day(now);
-    CALLS_TODAY.load(Ordering::Relaxed) < DAILY_LIMIT
+    auto_ready_with(
+        &config(),
+        now,
+        AutoState {
+            last: LAST_CALL_MS.load(Ordering::Relaxed),
+            limit_until: LIMIT_UNTIL.load(Ordering::Relaxed),
+            calls_today: CALLS_TODAY.load(Ordering::Relaxed),
+        },
+    )
 }
 
 fn daily_limit_left(now: u64) -> bool {
@@ -598,10 +632,10 @@ pub fn try_recognize(img: &image::DynamicImage) -> Option<LabelParse> {
     if !cfg.enabled {
         return None;
     }
-    let now = now_ms();
-    if !quota_ok(now) {
+    if !auto_ready_now() {
         return None;
     }
+    let now = now_ms();
     charge(now);
     run_cloud(&cfg, img).ok()
 }
@@ -668,17 +702,7 @@ pub fn auto_gap_ms(provider: CloudProvider, google_authorized: bool) -> u64 {
 /// Пора ли отправить кадр в облако из потока камеры: облако включено, квота
 /// есть, пауза после 429 не идёт, прошлый авто-запрос уже ответил.
 pub fn auto_due() -> bool {
-    let cfg = config();
-    if !cfg.enabled {
-        return false;
-    }
-    let now = now_ms();
-    let gap = auto_gap_ms(cfg.provider, cfg.google.is_authorized());
-    let last = LAST_CALL_MS.load(Ordering::Relaxed);
-    if last != 0 && now.saturating_sub(last) < gap {
-        return false;
-    }
-    quota_ok(now)
+    auto_ready_now()
 }
 
 /// Занять слот авто-запроса. `false` — уже идёт другой: кадр пропускаем, а не
@@ -692,6 +716,16 @@ pub fn begin_auto() -> bool {
 
 pub fn end_auto() {
     AUTO_BUSY.store(false, Ordering::SeqCst);
+}
+
+/// Занятость авто-запроса снимается при любом выходе, включая панику в потоке:
+/// иначе одно падение в разборе ответа глушило авто-облако до перезапуска.
+pub struct AutoGuard;
+
+impl Drop for AutoGuard {
+    fn drop(&mut self) {
+        end_auto();
+    }
 }
 
 /// Ручной скан забрал кадр: авто-фолбэк не тратит второй запрос в ту же секунду.
@@ -742,6 +776,89 @@ mod tests {
             "без входа в Google работает OCR.space со своим лимитом"
         );
         assert_eq!(auto_gap_ms(CloudProvider::OcrSpace, true), 8_000);
+    }
+
+    /// Решает не чистая пауза, а тот же порог в самом гейте: у авторизованного
+    /// Google кадр уходит через 2,5 с, у OCR.space — только через 8 с.
+    #[test]
+    fn auto_gate_uses_provider_gap() {
+        let now = 1_000_000u64;
+        let mut cfg = CloudConfig {
+            enabled: true,
+            provider: CloudProvider::Google,
+            ..CloudConfig::default()
+        };
+        cfg.google.client_id = "host-test.apps.googleusercontent.com".into();
+        cfg.google.client_secret = "secret".into();
+        cfg.google.access_token = "ya29.phone".into();
+        cfg.google.access_expires = crate::google_ocr::now_secs() + 1800;
+        let st = |last: u64| AutoState {
+            last,
+            limit_until: 0,
+            calls_today: 0,
+        };
+        assert!(
+            auto_ready_with(&cfg, now, st(now - 3_000)),
+            "через 3 с при Google отправляем"
+        );
+        cfg.provider = CloudProvider::OcrSpace;
+        assert!(
+            !auto_ready_with(&cfg, now, st(now - 3_000)),
+            "через 3 с при OCR.space ещё ждём"
+        );
+        assert!(
+            auto_ready_with(&cfg, now, st(now - 9_000)),
+            "через 9 с отправляем и на OCR.space"
+        );
+        cfg.enabled = false;
+        assert!(
+            !auto_ready_with(&cfg, now, st(0)),
+            "облако выключено — не отправляем"
+        );
+        cfg.enabled = true;
+        assert!(
+            !auto_ready_with(
+                &cfg,
+                now,
+                AutoState {
+                    last: 0,
+                    limit_until: now + 60_000,
+                    calls_today: 0
+                }
+            ),
+            "пауза после 429 сильнее готовности"
+        );
+        assert!(
+            !auto_ready_with(
+                &cfg,
+                now,
+                AutoState {
+                    last: 0,
+                    limit_until: 0,
+                    calls_today: DAILY_LIMIT
+                }
+            ),
+            "суточный лимит закрывает авто-облако"
+        );
+        assert!(
+            auto_ready_with(&cfg, now, st(0)),
+            "первый кадр уходит сразу"
+        );
+    }
+
+    /// Паника в авто-потоке не должна глушить авто-облако до перезапуска.
+    #[test]
+    fn auto_busy_is_released_after_panic() {
+        AUTO_BUSY.store(true, Ordering::SeqCst);
+        let fell = std::panic::catch_unwind(|| {
+            let _slot = AutoGuard;
+            panic!("сбой в разборе ответа");
+        });
+        assert!(fell.is_err(), "паника не дошла до стража");
+        assert!(
+            !AUTO_BUSY.load(Ordering::SeqCst),
+            "занятость авто-запроса осталась после паники"
+        );
     }
 
     #[test]

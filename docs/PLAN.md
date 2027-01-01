@@ -1820,6 +1820,19 @@ APK 40 661 957 Б, sha256 `23af0ac1…`.
 - [x] **Кнопка «Распознать облаком» стояла ниже полей.** Перенесена под превью камеры:
       человек видит кадр и не прокручивает поля. Проверка — `ui_cloud_button_sits_under_camera_preview`.
 
+- [x] QA 0.12.2 раунд 1 (NOT READY, `docs/qa/v0.12.2-qa-1.md`): **M1** пауза Google не
+      действовала — `auto_due` считал порог провайдера, но затем звал `quota_ok` с
+      `MIN_GAP_MS` = 8 с, и `try_recognize` перепроверял то же; теперь одно решение
+      `auto_ready_with(cfg, now, AutoState)` и `auto_ready_now()` для потока камеры, тест
+      `auto_gate_uses_provider_gap` (3 с при Google — можно, при OCR.space — нет).
+      **m1** четвёртое окно согласия: бюджет проверяется до вызова (`phone_login`), тесты
+      `phone_login_shows_at_most_three_consent_windows` и соседние. **m2** паника в
+      авто-потоке навсегда занимала `AUTO_BUSY`: RAII `AutoGuard`, тест
+      `auto_busy_is_released_after_panic`. **m3** `process_photo` не сбрасывал облачный
+      разбор прошлой камеры: `clear_cloud_best`, тест
+      `photo_drops_cloud_result_of_previous_camera`. **m4** SHA в `docs/PROGRESS.md`
+      поправлен. **n1** в `RELEASE_NOTES` оговорено, что без ключей браузер не спасёт.
+
 Остаток QA 0.12.1 (перенесён в 0.13.0, если не успеем здесь):
 
 - **m5** (пробел покрытия) — мутация «кнопка кучи внутри ветки стеллажа экрана 10» не
