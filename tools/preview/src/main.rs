@@ -30,6 +30,7 @@ fn main() {
 
     let ui = MainWindow::new().unwrap();
     ui.set_ios_home(std::env::var("IOS_HOME").map(|v| v != "0").unwrap_or(true));
+    ui.set_ios_page(std::env::var("IOS_PAGE").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
     // масштаб задаётся размером окна: рисуем сразу в физических пикселях
     window.set_size(PhysicalSize::new(w, h));
     let _ = &ui;
