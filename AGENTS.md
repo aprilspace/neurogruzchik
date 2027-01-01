@@ -815,3 +815,17 @@ QA-отчёта 29–30.12) зафиксированы в `docs/PLAN.md` как 
   подписанный APK из `~/build/dist` с `SHA256SUMS.txt` и QA-отчёт `READY` в
   `docs/qa/` по тому же SHA (`scripts/release_guard.py --tag vX.Y.Z --sha <коммит>`
   запускается локально перед `gh release create`).
+- **Ключ подписи в этом окружении:** постоянный том `/workspace/.apk-signing/`
+  (`release.keystore`, `CN=NeuroGruzchik Release`, годен до 2054, пароль в `pass.txt`).
+  Запуск: `ANDROID_KEYSTORE_PATH=/workspace/.apk-signing/release.keystore
+  ANDROID_KEYSTORE_PASSWORD="$(cat /workspace/.apk-signing/pass.txt)" bash
+  scripts/release_after_qa.sh --tag vX.Y.Z --sha <sha> --report docs/qa/<отчёт>.md`.
+- **Правки разметки Slint вставлять по уникальному якорю.** Повторяющиеся блоки
+  (`for r in root.pile_rolls`, `if (!root.rack_is_rack)`) есть на нескольких экранах, и
+  `str.replace(..., 1)` попадает в первый — так в 0.12.1 кнопка «Забрать всё» оказалась на
+  экране мастера вместо схемы контейнера (Major QA). Вставлять по номеру экрана
+  (`if (root.screen == 10)`) и проверять тестом **размещение** относительно этих якорей.
+- **QA-отчёт должен покрывать ровно тот код, что уходит в релиз.** `release_guard.py`
+  отказывает, если между `reviewed_sha` и релизным коммитом менялись `app/`, `core/`,
+  `proto/`, `.github/` — поэтому правки кода и тестов делать **до** последнего раунда QA,
+  а после READY — только документацию.
