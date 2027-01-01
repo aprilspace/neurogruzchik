@@ -1,0 +1,13 @@
+[package]
+name = "ios27-preview"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+i-slint-core = { version = "1.19.1", default-features = false, features = ["std", "image-decoders"] }
+
+[build-dependencies]
+slint-build = "1.19.1"

@@ -1,0 +1,2 @@
+Inter — SIL Open Font License 1.1, © The Inter Project Authors.
+Источник: https://github.com/rsms/inter/releases (v4.1), файлы extras/ttf/Inter-*.ttf.
