@@ -84,3 +84,4 @@
 | 01-01 08:47 | `062775b` | 0.12.1 выпущен: тег v0.12.1 на 062775b, APK 40 682 437 Б (versionName 0.12.1, versionCode 16780289, arm64-v8a, подпись CN=NeuroGruzchik Release), SHA-256 3fd5ca24…22ae, релиз https://github.com/aprilspace/neurogruzchik/releases/tag/v0.12.1 — п.21 очереди закрыт, m5/n6–n14 → PLAN 0.12.2 |
 | 01-01 10:35 | `e82a2d5` | 0.12.2: вход в Google через аккаунт телефона (окно согласия), облако из потока камеры, кнопка под превью |
 | 01-01 11:01 | `54a1acc` | 0.12.2 QA раунд 1: единый порог авто-облака (auto_ready_with), phone_login с тремя окнами, AutoGuard, сброс cloud_best на фото |
+| 01-01 11:52 | `4e98daf` | 0.12.2 QA раунд 2: фото после фиксации, cloud_gen, recognize_if, браузер без ключей |
