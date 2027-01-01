@@ -23,6 +23,10 @@ const FILES_URL: &str = "https://www.googleapis.com/drive/v3/files";
 /// Читаем документ из Drive: только текст этикетки, ничего больше.
 const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// Порт возврата из браузера. Фиксированный, чтобы `http://127.0.0.1:8765` можно
+/// было один раз добавить в разрешённые адреса клиента Google: со случайным портом
+/// Google отвечает `redirect_uri_mismatch`, и страница в браузере висит.
+const LOOPBACK_PORT: u16 = 8765;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(180);
 
 pub(crate) fn now_secs() -> i64 {
@@ -128,6 +132,50 @@ pub fn auth_url(client_id: &str, redirect_uri: &str, challenge: &str, state: &st
         url_encode(challenge),
         url_encode(state)
     )
+}
+
+/// Слушатель возврата из браузера: сначала постоянный порт (он прописан у Google),
+/// затем любой свободный — для клиента типа «Desktop» Google разрешает любой порт.
+fn bind_loopback() -> std::io::Result<TcpListener> {
+    TcpListener::bind(("127.0.0.1", LOOPBACK_PORT))
+        .or_else(|_| TcpListener::bind("127.0.0.1:0"))
+}
+
+/// Ответить браузеру на одно соединение. Chrome открывает предподключения без
+/// запроса: если читать их с большим таймаутом в общем цикле, настоящий redirect
+/// ждёт десятки секунд, и страница «висит». Поэтому каждое соединение — свой
+/// поток и короткий таймаут. `None` — это был не ответ Google (favicon и т.п.).
+fn answer_browser(
+    mut stream: std::net::TcpStream,
+    state: &str,
+    verifier: &str,
+    redirect: &str,
+) -> Option<Result<(), String>> {
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(700)));
+    let mut buf = [0u8; 4096];
+    let n = stream.read(&mut buf).unwrap_or(0);
+    let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+    let query = req
+        .split_whitespace()
+        .nth(1)
+        .and_then(|p| p.split_once('?').map(|(_, q)| q.to_string()))
+        .unwrap_or_default();
+    if !has_redirect_params(&query) {
+        let _ = stream.write_all(
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        return None;
+    }
+    let (landing, accepted) = accept_redirect(&query, state, verifier, redirect);
+    // Страница уходит сразу: браузер не ждёт обмена, обмен идёт в приложении.
+    let page = landing_page(landing);
+    let resp = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+        page.len()
+    );
+    let _ = stream.write_all(resp.as_bytes());
+    let _ = stream.flush();
+    Some(accepted)
 }
 
 fn url_encode(s: &str) -> String {
@@ -784,7 +832,7 @@ fn login_phase1(cfg: &GoogleConfig) -> Result<Option<LoginOk>, String> {
                 .to_string(),
         );
     }
-    let listener = TcpListener::bind("127.0.0.1:0")
+    let listener = bind_loopback()
         .map_err(|e| format!("нет локального порта для возврата из браузера: {e}"))?;
     let port = listener
         .local_addr()
@@ -794,52 +842,46 @@ fn login_phase1(cfg: &GoogleConfig) -> Result<Option<LoginOk>, String> {
     let (verifier, challenge) = pkce_pair()?;
     let state = b64url(&random_bytes(16)?);
     let url = auth_url(cfg.client_id.trim(), &redirect, &challenge, &state);
-    crate::android_glue::open_url(&url);
-
     listener
         .set_nonblocking(true)
         .map_err(|e| format!("слушатель не настроен: {e}"))?;
+    crate::android_glue::open_url(&url);
+
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
     let started = Instant::now();
     loop {
         if started.elapsed() > LOGIN_TIMEOUT {
             return Err("вход в Google не завершён за 3 минуты".to_string());
         }
         match listener.accept() {
-            Ok((mut stream, _)) => {
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                let mut buf = [0u8; 4096];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
-                let query = req
-                    .split_whitespace()
-                    .nth(1)
-                    .and_then(|p| p.split_once('?').map(|(_, q)| q.to_string()))
-                    .unwrap_or_default();
-                // Браузер первым просит /favicon.ico или держит соединение: это не
-                // ответ Google, страницу не показываем и ждём настоящий redirect.
-                if !has_redirect_params(&query) {
-                    let _ = stream.write_all(
-                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                    );
-                    continue;
-                }
-                let (landing, accepted) = accept_redirect(&query, &state, &verifier, &redirect);
-                // Страница отдаётся сразу: браузер не ждёт обмена, а обмен идёт
-                // в приложении, когда пользователь вернулся.
-                let page = landing_page(landing);
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
-                    page.len()
-                );
-                let _ = stream.write_all(resp.as_bytes());
-                let _ = stream.flush();
-                accepted?;
+            Ok((stream, _)) => {
+                let tx = tx.clone();
+                let state = state.clone();
+                let verifier = verifier.clone();
+                let redirect = redirect.clone();
+                std::thread::spawn(move || {
+                    if let Some(res) = answer_browser(stream, &state, &verifier, &redirect) {
+                        let _ = tx.send(res);
+                    }
+                });
+            }
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(e) => return Err(format!("приём ответа Google не удался: {e}")),
+        }
+        match rx.try_recv() {
+            Ok(Ok(())) => {
+                // Код принят: приложение само выходит на передний план, иначе
+                // человек остаётся в браузере и не понимает, что вход прошёл.
+                crate::android_glue::bring_to_front();
                 return Ok(None);
             }
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(120));
+            Ok(Err(e)) => return Err(e),
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                std::thread::sleep(Duration::from_millis(60));
             }
-            Err(e) => return Err(format!("приём ответа Google не удался: {e}")),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                return Err("приём ответа Google прерван".to_string())
+            }
         }
     }
 }
@@ -1115,12 +1157,103 @@ mod tests {
     fn phone_account_is_tried_before_the_browser() {
         let src = include_str!("google_ocr.rs");
         let attempt = src.find("phone_login(").expect("нет входа по аккаунту телефона");
-        let browser = src.find("TcpListener::bind").expect("нет локального порта браузера");
+        let browser = src
+            .find("let listener = bind_loopback()")
+            .expect("нет локального порта браузера");
         assert!(attempt < browser, "аккаунт телефона должен идти до браузера");
         assert!(
             !src.contains("if !cfg.android_client_id.trim().is_empty() {\n        if let Ok(token)"),
             "вход по аккаунту не должен зависеть от вшитого клиента Android"
         );
+    }
+
+    /// Настоящий обмен по loopback: браузер получает страницу целиком и сразу,
+    /// иначе вкладка «висит» на загрузке, а человек не понимает, что делать.
+    #[test]
+    fn browser_gets_page_and_code_is_queued() {
+        let _lock = LOGIN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        reset_login_state();
+        let listener = TcpListener::bind("127.0.0.1:0").expect("порт для теста");
+        let port = listener.local_addr().expect("адрес").port();
+        let redirect = format!("http://127.0.0.1:{port}");
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("соединение браузера");
+            answer_browser(stream, "S", "V", &redirect)
+        });
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).expect("соединение");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("таймаут чтения");
+        client
+            .write_all(b"GET /?code=4%2Fabc&state=S HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .expect("запрос");
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).expect("ответ сервера");
+        let got = server.join().expect("поток сервера").expect("ответ Google распознан");
+        assert!(got.is_ok(), "код не принят: {got:?}");
+        assert!(resp.starts_with("HTTP/1.1 200"), "браузер не получил страницу: {resp}");
+        assert!(resp.contains("Код принят"), "нет текста для человека: {resp}");
+        assert!(resp.contains("Content-Length:"), "нет длины — вкладка ждёт конца: {resp}");
+        assert!(is_pending(), "код не встал в очередь на обмен");
+        reset_login_state();
+    }
+
+    /// Предподключение Chrome без запроса не должно считаться ответом Google.
+    #[test]
+    fn stray_connection_is_answered_and_ignored() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("порт для теста");
+        let port = listener.local_addr().expect("адрес").port();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("соединение");
+            answer_browser(stream, "S", "V", "http://127.0.0.1:1")
+        });
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).expect("соединение");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("таймаут чтения");
+        client
+            .write_all(b"GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .expect("запрос");
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).expect("ответ сервера");
+        assert!(
+            server.join().expect("поток сервера").is_none(),
+            "служебный запрос принят за ответ Google"
+        );
+        assert!(resp.starts_with("HTTP/1.1 404"), "служебный запрос не закрыт: {resp}");
+    }
+
+    /// После принятого кода приложение само выходит на экран: иначе человек
+    /// остаётся в браузере и не понимает, что вход прошёл.
+    #[test]
+    fn accepted_code_brings_app_to_front() {
+        let src = include_str!("google_ocr.rs");
+        let body = crate::test_util::body_of(
+            src,
+            "fn login_phase1(cfg: &GoogleConfig) -> Result<Option<LoginOk>, String> {",
+        );
+        assert!(
+            body.contains("crate::android_glue::bring_to_front()"),
+            "после кода приложение не возвращается на экран"
+        );
+    }
+
+    /// Адрес возврата постоянный: его прописывают в консоли Google один раз.
+    #[test]
+    fn return_port_is_fixed_for_google_console() {
+        assert_eq!(LOOPBACK_PORT, 8765, "адрес возврата должен быть постоянным");
+        let src = include_str!("google_ocr.rs");
+        let body = crate::test_util::body_of(src, "fn bind_loopback() -> std::io::Result<TcpListener> {");
+        assert!(
+            body.contains("LOOPBACK_PORT"),
+            "порт возврата снова случайный: Google ответит redirect_uri_mismatch"
+        );
+        let bound = bind_loopback().expect("порт возврата");
+        let port = bound.local_addr().expect("адрес").port();
+        assert_ne!(port, 0, "порт не выбран");
+        if TcpListener::bind(("127.0.0.1", LOOPBACK_PORT)).is_ok() {
+            assert_eq!(port, LOOPBACK_PORT, "порт возврата уехал с постоянного");
+        }
     }
 
     #[test]

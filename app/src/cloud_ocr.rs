@@ -711,7 +711,13 @@ pub fn auto_due() -> bool {
 /// Занять слот авто-запроса. `false` — уже идёт другой: кадр пропускаем, а не
 /// копим очередь запросов.
 pub fn begin_auto() -> bool {
-    if !auto_due() {
+    begin_auto_with(auto_due())
+}
+
+/// Занятие слота при известной готовности: так «второй запрос поверх первого»
+/// проверяется тестом без сети и без общих счётчиков.
+fn begin_auto_with(ready: bool) -> bool {
+    if !ready {
         return false;
     }
     !AUTO_BUSY.swap(true, Ordering::SeqCst)
@@ -783,6 +789,10 @@ mod tests {
 
     /// Решает не чистая пауза, а тот же порог в самом гейте: у авторизованного
     /// Google кадр уходит через 2,5 с, у OCR.space — только через 8 с.
+    /// Тесты, трогающие слот авто-запроса, идут по очереди: иначе один снимает
+    /// занятость, пока другой проверяет, что страж её снял.
+    static AUTO_SLOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn auto_gate_uses_provider_gap() {
         let now = 1_000_000u64;
@@ -849,9 +859,33 @@ mod tests {
         );
     }
 
+    /// Кадры камеры уходят в облако сами: слот занимается без кнопки, второй
+    /// запрос поверх идущего не отправляется, после ответа облако снова готово.
+    #[test]
+    fn auto_cloud_takes_frames_without_a_button() {
+        let _lock = AUTO_SLOT.lock().unwrap_or_else(|e| e.into_inner());
+        end_auto();
+        assert!(begin_auto_with(true), "первый кадр камеры не ушёл в облако");
+        assert!(!begin_auto_with(true), "второй запрос поверх идущего");
+        end_auto();
+        assert!(begin_auto_with(true), "после ответа облако не готово");
+        end_auto();
+        assert!(!begin_auto_with(false), "слот занят без готовности");
+        let src = include_str!("cloud_ocr.rs");
+        let body = crate::test_util::body_of(
+            src,
+            "pub fn begin_auto() -> bool {",
+        );
+        assert!(
+            body.contains("auto_due()"),
+            "begin_auto не спрашивает готовность"
+        );
+    }
+
     /// Паника в авто-потоке не должна глушить авто-облако до перезапуска.
     #[test]
     fn auto_busy_is_released_after_panic() {
+        let _lock = AUTO_SLOT.lock().unwrap_or_else(|e| e.into_inner());
         AUTO_BUSY.store(true, Ordering::SeqCst);
         let fell = std::panic::catch_unwind(|| {
             let _slot = AutoGuard;

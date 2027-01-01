@@ -4409,6 +4409,15 @@ mod tests {
         let first_field = screen.find("label: \"Название ткани\"").expect("первое поле");
         assert!(preview < button, "кнопка должна быть ниже превью");
         assert!(button < first_field, "кнопка должна быть выше полей, чтобы превью не уезжало");
+        // Превью и кнопка вне прокрутки: иначе при прокрутке полей кадр уезжает
+        // вверх, и человек жмёт «Распознать облаком» вслепую.
+        assert!(
+            ui.contains("if (root.screen != 12 && root.screen != 14) : ScrollView {"),
+            "экран сканера снова внутри общей прокрутки"
+        );
+        let fields_scroll = screen.find("ScrollView {").expect("прокрутка полей");
+        assert!(preview < fields_scroll, "превью внутри прокрутки полей");
+        assert!(button < fields_scroll, "кнопка облака внутри прокрутки полей");
     }
 
     /// Облако читает кадры само: отправка живёт в потоке камеры, а не в

@@ -757,7 +757,7 @@ export component MainWindow inherits Window {
         }
 
         // ---- Основная область ----
-        if (root.screen != 14) : ScrollView {
+        if (root.screen != 12 && root.screen != 14) : ScrollView {
             vertical-stretch: 1;
             // Прямой VerticalLayout внутри ScrollView: высота содержимого считается по layout,
             // поэтому прокрутка работает на всех экранах (список роликов, задания и т.д.).
@@ -1594,91 +1594,6 @@ export component MainWindow inherits Window {
                     }
 
                     // ================= СКАНЕР ЭТИКЕТКИ =================
-                    if (root.screen == 12) : VerticalLayout {
-                        spacing: 8px;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            MiniBtn { label: "<"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.scan_close(); } }
-                            Text { text: "Сканер этикетки"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                        }
-                        Rectangle {
-                            height: 250px;
-                            background: #081827;
-                            border-radius: 14px;
-                            border-width: 1px;
-                            border-color: #24486A;
-                            clip: true;
-                            Image {
-                                source: root.scan_preview;
-                                width: parent.width;
-                                height: parent.height;
-                                image-fit: contain;
-                            }
-                        }
-                        // Кнопка под превью: человек видит кадр и сразу может отправить
-                        // его в облако, не прокручивая поля вниз.
-                        BigBtn {
-                            label: "Распознать облаком";
-                            sub: "отправить кадр в облако сейчас; в полёте облако читает кадры само";
-                            kind: 1;
-                            bh: 60px;
-                            clicked => { root.scan_cloud(); }
-                        }
-                        Text { text: root.scan_status; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
-                        FieldBox {
-                            label: "Название ткани";
-                            placeholder: "Распознаётся автоматически";
-                            hint: "Можно поправить руками — правка важнее распознанного.";
-                            text <=> root.scan_name;
-                            edited(t) => { root.scan_edit_changed(); }
-                        }
-                        FieldBox {
-                            label: "Цвет";
-                            placeholder: "Распознаётся автоматически";
-                            hint: "Цвет ткани с этикетки.";
-                            text <=> root.scan_color;
-                            edited(t) => { root.scan_edit_changed(); }
-                        }
-                        FieldBox {
-                            label: "Метраж";
-                            unit: "м";
-                            placeholder: "Распознаётся автоматически";
-                            hint: "Если на этикетке два числа (Gross/Net), берётся меньшее.";
-                            text <=> root.scan_meters;
-                            edited(t) => { root.scan_edit_changed(); }
-                        }
-                        if (root.scan_support != "") : Text { text: root.scan_support; color: #F2C14E; font-size: 12px; wrap: word-wrap; }
-                        if (root.scan_cloud_note != "") : Text { text: root.scan_cloud_note; color: #A9C0D8; font-size: 11px; wrap: word-wrap; }
-                        if (root.scan_autotrain_note != "") : Text { text: root.scan_autotrain_note; color: #8FA6BC; font-size: 11px; wrap: word-wrap; }
-                        BigBtn {
-                            label: root.scan_frozen ? "Значения зафиксированы" : "Зафиксировать значения";
-                            sub: root.scan_frozen ? "поля больше не меняются сами" : "остановить скан и оставить текущие значения";
-                            kind: root.scan_frozen ? 2 : 1;
-                            bh: 56px;
-                            enabled: !root.scan_frozen;
-                            clicked => { root.scan_freeze(); }
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            BigBtn { label: "Из фото"; kind: 1; bh: 56px; horizontal-stretch: 1; clicked => { root.scan_from_photo(); } }
-                            BigBtn { label: "Камера заново"; kind: 4; bh: 56px; horizontal-stretch: 1; clicked => { root.scan_reset(); } }
-                        }
-                        BigBtn {
-                            label: "Подтвердить и выбрать место";
-                            sub: "проверьте поля, затем укажите контейнер и ячейку";
-                            kind: root.scan_has_result ? 0 : 1;
-                            bh: 66px;
-                            enabled: root.scan_has_result;
-                            clicked => { root.scan_confirm(); }
-                        }
-                        Text {
-                            text: "Скан идёт непрерывно, пока открыт этот экран. Метраж берётся наименьший из двух (Gross/Net). Правка полей останавливает автообновление; «Камера заново» продолжает скан. Картинка всегда прямая, без разворотов: ориентацию текста OCR находит сам, телефон можно держать как удобно. Облако читает кадры само, пока идёт скан (при входе в Google — первым), ответ приходит своим потоком, поэтому превью и поля не замирают; «Распознать облаком» отправляет кадр немедленно.";
-                            color: #8FA6BC;
-                            font-size: 11px;
-                            wrap: word-wrap;
-                        }
-                    }
-
                     // ================= ВОПРОС ПРО GOOGLE =================
                     // Экран 16, не 14: 14 занят редактором схемы вне ScrollView.
                     if (root.screen == 16) : VerticalLayout {
@@ -1833,6 +1748,100 @@ export component MainWindow inherits Window {
         }
 
         // ---- Редактор схемы (вне ScrollView: перетаскивание не перехватывается прокруткой) ----
+        // ---- Сканер этикетки: превью и кнопка облака всегда на экране ----
+        // Экран 12 вынесен из общего ScrollView: иначе при прокрутке полей превью
+        // уезжает вверх и человек не видит, что именно уйдёт в облако.
+        if (root.screen == 12) : VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                MiniBtn { label: "<"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.scan_close(); } }
+                Text { text: "Сканер этикетки"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            }
+            Rectangle {
+                height: 220px;
+                background: #081827;
+                border-radius: 14px;
+                border-width: 1px;
+                border-color: #24486A;
+                clip: true;
+                Image {
+                    source: root.scan_preview;
+                    width: parent.width;
+                    height: parent.height;
+                    image-fit: contain;
+                }
+            }
+            // Кнопка сразу под превью и вне прокрутки: кадр виден в момент нажатия.
+            BigBtn {
+                label: "Распознать облаком";
+                sub: "отправить кадр в облако сейчас; в полёте облако читает кадры само";
+                kind: 1;
+                bh: 60px;
+                clicked => { root.scan_cloud(); }
+            }
+            Text { text: root.scan_status; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 8px;
+                    FieldBox {
+                        label: "Название ткани";
+                        placeholder: "Распознаётся автоматически";
+                        hint: "Можно поправить руками — правка важнее распознанного.";
+                        text <=> root.scan_name;
+                        edited(t) => { root.scan_edit_changed(); }
+                    }
+                    FieldBox {
+                        label: "Цвет";
+                        placeholder: "Распознаётся автоматически";
+                        hint: "Цвет ткани с этикетки.";
+                        text <=> root.scan_color;
+                        edited(t) => { root.scan_edit_changed(); }
+                    }
+                    FieldBox {
+                        label: "Метраж";
+                        unit: "м";
+                        placeholder: "Распознаётся автоматически";
+                        hint: "Если на этикетке два числа (Gross/Net), берётся меньшее.";
+                        text <=> root.scan_meters;
+                        edited(t) => { root.scan_edit_changed(); }
+                    }
+                    if (root.scan_support != "") : Text { text: root.scan_support; color: #F2C14E; font-size: 12px; wrap: word-wrap; }
+                    if (root.scan_cloud_note != "") : Text { text: root.scan_cloud_note; color: #A9C0D8; font-size: 11px; wrap: word-wrap; }
+                    if (root.scan_autotrain_note != "") : Text { text: root.scan_autotrain_note; color: #8FA6BC; font-size: 11px; wrap: word-wrap; }
+                    BigBtn {
+                        label: root.scan_frozen ? "Значения зафиксированы" : "Зафиксировать значения";
+                        sub: root.scan_frozen ? "поля больше не меняются сами" : "остановить скан и оставить текущие значения";
+                        kind: root.scan_frozen ? 2 : 1;
+                        bh: 56px;
+                        enabled: !root.scan_frozen;
+                        clicked => { root.scan_freeze(); }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        BigBtn { label: "Из фото"; kind: 1; bh: 56px; horizontal-stretch: 1; clicked => { root.scan_from_photo(); } }
+                        BigBtn { label: "Камера заново"; kind: 4; bh: 56px; horizontal-stretch: 1; clicked => { root.scan_reset(); } }
+                    }
+                    BigBtn {
+                        label: "Подтвердить и выбрать место";
+                        sub: "проверьте поля, затем укажите контейнер и ячейку";
+                        kind: root.scan_has_result ? 0 : 1;
+                        bh: 66px;
+                        enabled: root.scan_has_result;
+                        clicked => { root.scan_confirm(); }
+                    }
+                    Text {
+                        text: "Скан идёт непрерывно, пока открыт этот экран. Метраж берётся наименьший из двух (Gross/Net). Правка полей останавливает автообновление; «Камера заново» продолжает скан. Картинка всегда прямая, без разворотов: ориентацию текста OCR находит сам, телефон можно держать как удобно. Облако читает кадры само, пока идёт скан (при входе в Google — первым), ответ приходит своим потоком, поэтому превью и поля не замирают; «Распознать облаком» отправляет кадр немедленно.";
+                        color: #8FA6BC;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
         if (root.screen == 14) : Rectangle {
             vertical-stretch: 1;
             background: #0F2A43;

@@ -133,6 +133,53 @@ mod imp {
         }));
     }
 
+    /// Вернуть приложение на передний план: после возврата из браузера человек
+    /// должен увидеть «Нейрогрузчик», а не вкладку Chrome с нашей страницей.
+    pub fn bring_to_front() {
+        let Some(app) = app() else { return };
+        app.clone().run_on_java_main_thread(Box::new(move || {
+            let Ok(vm) = (unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) }) else {
+                return;
+            };
+            let Ok(mut guard) = vm.attach_current_thread() else { return };
+            let env = &mut *guard;
+            let _: jni::errors::Result<()> = (|| {
+                let act = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
+                let pkg = env
+                    .call_method(&act, "getPackageName", "()Ljava/lang/String;", &[])?
+                    .l()?;
+                let pm = env
+                    .call_method(&act, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])?
+                    .l()?;
+                let intent = env
+                    .call_method(
+                        &pm,
+                        "getLaunchIntentForPackage",
+                        "(Ljava/lang/String;)Landroid/content/Intent;",
+                        &[JValue::Object(&pkg)],
+                    )?
+                    .l()?;
+                if !intent.is_null() {
+                    // 0x10000000 = NEW_TASK, 0x20000000 = REORDER_TO_FRONT.
+                    env.call_method(
+                        &intent,
+                        "addFlags",
+                        "(I)Landroid/content/Intent;",
+                        &[JValue::Int(0x3000_0000)],
+                    )?;
+                    env.call_method(
+                        &act,
+                        "startActivity",
+                        "(Landroid/content/Intent;)V",
+                        &[JValue::Object(&intent)],
+                    )?;
+                }
+                std::mem::forget(act);
+                Ok(())
+            })();
+        }));
+    }
+
     /// Вход через аккаунт, который уже добавлен на телефоне: тонкая обёртка
     /// над `google_account_token` для обновления часового токена.
     pub fn google_silent_token(scope: &str) -> Result<String, String> {
@@ -397,6 +444,9 @@ mod desktop {
     pub fn google_silent_token(_scope: &str) -> Result<String, String> {
         Err("вход через аккаунт телефона доступен только на Android".to_string())
     }
+
+    /// На хосте окна приложения нет: возвращать нечего.
+    pub fn bring_to_front() {}
     pub fn images_granted() -> bool {
         true
     }
