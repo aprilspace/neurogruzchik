@@ -24,6 +24,9 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 const DAILY_LIMIT: u64 = 400;
 /// Не чаще одного запроса в 8 с: камера шлёт кадры потоком, облако — не для потока.
 const MIN_GAP_MS: u64 = 8_000;
+/// Google считает только квоту проекта (суточного лимита на IP нет), поэтому
+/// при входе через Google авто-скан идёт чаще: облако — основной способ чтения.
+const GOOGLE_GAP_MS: u64 = 2_500;
 /// Пауза после отказа по лимиту: первый 429 — минута, повторный подряд — пять.
 /// Долгая пауза сразу выглядела бы как «облако сломалось».
 const LIMIT_PAUSE_FIRST_MS: u64 = 60_000;
@@ -45,6 +48,8 @@ static LAST_ERROR: Mutex<String> = Mutex::new(String::new());
 static LIMIT_UNTIL: AtomicU64 = AtomicU64::new(0);
 /// Сколько отказов по лимиту подряд: от этого зависит длина паузы.
 static LIMIT_HITS: AtomicU64 = AtomicU64::new(0);
+/// Авто-запрос уже в полёте: второй кадр не шлём, пока не ответил первый.
+static AUTO_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Что показать про облако: настройки, вход и последняя попытка.
 #[derive(Clone, Debug, PartialEq)]
@@ -651,6 +656,44 @@ pub fn decline_google(cfg: &mut CloudConfig) {
     cfg.provider = CloudProvider::OcrSpace;
 }
 
+/// Пауза между авто-запросами: у Google суточного лимита нет, у OCR.space есть.
+pub fn auto_gap_ms(provider: CloudProvider, google_authorized: bool) -> u64 {
+    if provider == CloudProvider::Google && google_authorized {
+        GOOGLE_GAP_MS
+    } else {
+        MIN_GAP_MS
+    }
+}
+
+/// Пора ли отправить кадр в облако из потока камеры: облако включено, квота
+/// есть, пауза после 429 не идёт, прошлый авто-запрос уже ответил.
+pub fn auto_due() -> bool {
+    let cfg = config();
+    if !cfg.enabled {
+        return false;
+    }
+    let now = now_ms();
+    let gap = auto_gap_ms(cfg.provider, cfg.google.is_authorized());
+    let last = LAST_CALL_MS.load(Ordering::Relaxed);
+    if last != 0 && now.saturating_sub(last) < gap {
+        return false;
+    }
+    quota_ok(now)
+}
+
+/// Занять слот авто-запроса. `false` — уже идёт другой: кадр пропускаем, а не
+/// копим очередь запросов.
+pub fn begin_auto() -> bool {
+    if !auto_due() {
+        return false;
+    }
+    !AUTO_BUSY.swap(true, Ordering::SeqCst)
+}
+
+pub fn end_auto() {
+    AUTO_BUSY.store(false, Ordering::SeqCst);
+}
+
 /// Ручной скан забрал кадр: авто-фолбэк не тратит второй запрос в ту же секунду.
 pub fn hold_auto() {
     LAST_CALL_MS.store(now_ms(), Ordering::Relaxed);
@@ -688,6 +731,17 @@ mod tests {
             last_provider: last.map(|l| l.2),
             last_error: last.map(|l| l.3.to_string()).unwrap_or_default(),
         }
+    }
+
+    #[test]
+    fn auto_gap_is_shorter_for_google() {
+        assert_eq!(auto_gap_ms(CloudProvider::Google, true), 2_500);
+        assert_eq!(
+            auto_gap_ms(CloudProvider::Google, false),
+            8_000,
+            "без входа в Google работает OCR.space со своим лимитом"
+        );
+        assert_eq!(auto_gap_ms(CloudProvider::OcrSpace, true), 8_000);
     }
 
     #[test]

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer, Weak};
 
+use neurocore::label::LabelParse;
 use neurocore::scan::ScanAccumulator;
 
 use crate::ocr::{spawn_ocr_worker, OcrHandle, RgbaFrame, ScanSource, ScanUpdate};
@@ -39,6 +40,9 @@ pub struct ScannerHub {
     last_crop: Arc<Mutex<Option<image::GrayImage>>>,
     /// Нажата «Распознать облаком»: следующий кадр уйдёт в облако.
     cloud_once: Arc<AtomicBool>,
+    /// Последний разбор из облака: он важнее локального, даже если локальный
+    /// кадр позже и «увереннее» — облако читает ту же этикетку точнее.
+    cloud_best: Arc<Mutex<Option<LabelParse>>>,
 }
 
 fn rgba_image(frame: RgbaFrame) -> Image {
@@ -69,18 +73,21 @@ impl ScannerHub {
         let acc = Arc::new(Mutex::new(ScanAccumulator::new()));
         let last_crop = Arc::new(Mutex::new(None));
         let cloud_once = Arc::new(AtomicBool::new(false));
+        let cloud_best = Arc::new(Mutex::new(None));
         let acc_for_ocr = acc.clone();
         let crop_for_ocr = last_crop.clone();
+        let cloud_for_ocr = cloud_best.clone();
         let ocr = spawn_ocr_worker(move |update: ScanUpdate| {
             let weak = ui_for_ocr.clone();
             let acc_for_cb = acc_for_ocr.clone();
             let crop_for_cb = crop_for_ocr.clone();
+            let cloud_for_cb = cloud_for_ocr.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     if ui.get_screen() != SCREEN_SCAN {
                         return;
                     }
-                    apply_update(&ui, update, &acc_for_cb, &crop_for_cb);
+                    apply_update(&ui, update, &acc_for_cb, &crop_for_cb, &cloud_for_cb);
                 }
             });
         });
@@ -98,6 +105,7 @@ impl ScannerHub {
             photo_mode: Arc::new(AtomicBool::new(false)),
             last_crop,
             cloud_once,
+            cloud_best,
         }
     }
 
@@ -132,6 +140,9 @@ impl ScannerHub {
         self.photo_mode.store(false, Ordering::SeqCst);
         if let Ok(mut a) = self.acc.lock() {
             a.reset();
+        }
+        if let Ok(mut c) = self.cloud_best.lock() {
+            *c = None;
         }
         if let Some(ui) = self.ui.upgrade() {
             ui.set_scan_name("".into());
@@ -308,6 +319,8 @@ impl ScannerHub {
         let photo_mode = self.photo_mode.clone();
         let cloud_once = self.cloud_once.clone();
         let ui_cloud = self.ui.clone();
+        let ui_auto = self.ui.clone();
+        let cloud_best_auto = self.cloud_best.clone();
         let running_for_fail = running.clone();
         let stop_for_fail = stop.clone();
 
@@ -372,6 +385,31 @@ impl ScannerHub {
                                     );
                                 }
                             }
+                        });
+                    });
+                }
+                // Облако — основной способ чтения: пока скан идёт, кадры уходят
+                // в облако своим потоком. Локальный OCR при этом не ждёт облако,
+                // поэтому интерфейс и превью не замирают.
+                if crate::cloud_ocr::begin_auto() {
+                    let frame = rgb.clone();
+                    let weak = ui_auto.clone();
+                    let slot = cloud_best_auto.clone();
+                    std::thread::spawn(move || {
+                        let parsed = image::RgbImage::from_raw(w, h, frame)
+                            .map(|i| crate::cloud_ocr::try_recognize(&image::DynamicImage::ImageRgb8(i)))
+                            .flatten();
+                        crate::cloud_ocr::end_auto();
+                        let Some(p) = parsed else { return };
+                        if let Ok(mut s) = slot.lock() {
+                            *s = Some(p.clone());
+                        }
+                        let _ = slint::invoke_from_event_loop(move || {
+                            let Some(ui) = weak.upgrade() else { return };
+                            if ui.get_screen() != SCREEN_SCAN {
+                                return;
+                            }
+                            apply_cloud(&ui, p);
                         });
                     });
                 }
@@ -472,6 +510,74 @@ impl ScannerHub {
     }
 }
 
+/// Что делать с разбором из облака: правка человека и фиксация важнее.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CloudApply {
+    Skip,
+    Fill,
+    FillAndFreeze,
+}
+
+pub(crate) fn cloud_apply(frozen: bool, user_edited: bool, complete: bool) -> CloudApply {
+    if frozen || user_edited {
+        return CloudApply::Skip;
+    }
+    if complete {
+        CloudApply::FillAndFreeze
+    } else {
+        CloudApply::Fill
+    }
+}
+
+/// Поле из облака важнее локального: облако читает ту же этикетку точнее,
+/// поэтому заполненные им поля не перезаписываются локальным разбором.
+pub(crate) fn prefer_cloud(cloud: Option<&LabelParse>, local: &LabelParse) -> LabelParse {
+    let Some(c) = cloud else {
+        return local.clone();
+    };
+    let mut out = local.clone();
+    if !c.name.is_empty() {
+        out.name = c.name.clone();
+    }
+    if !c.color.is_empty() {
+        out.color = c.color.clone();
+    }
+    if c.meters.is_some() {
+        out.meters = c.meters;
+    }
+    out
+}
+
+/// Применить разбор из облака: заполнить поля, при полном наборе — зафиксировать.
+fn apply_cloud(ui: &MainWindow, p: LabelParse) {
+    let action = cloud_apply(
+        ui.get_scan_frozen(),
+        ui.get_scan_user_edited(),
+        p.is_complete(),
+    );
+    if action == CloudApply::Skip {
+        return;
+    }
+    if !p.name.is_empty() {
+        ui.set_scan_name(p.name.clone().into());
+    }
+    if !p.color.is_empty() {
+        ui.set_scan_color(p.color.clone().into());
+    }
+    if let Some(m) = p.meters {
+        ui.set_scan_meters(neurocore::label::format_meters(m).into());
+    }
+    ui.set_scan_has_result(true);
+    if action == CloudApply::FillAndFreeze {
+        ui.set_scan_frozen(true);
+        ui.set_scan_status(
+            "Облако: прочитано, значения зафиксированы. Проверьте и подтвердите".into(),
+        );
+    } else {
+        ui.set_scan_status(format!("Облако: {}", summary(&p)).into());
+    }
+}
+
 /// Пора ли повторить подъём камеры после сбоя: не чаще раза в 5 с.
 fn retry_after_failure(failed: bool, since: Option<Duration>) -> bool {
     failed && since.map(|d| d > Duration::from_secs(5)).unwrap_or(true)
@@ -482,6 +588,7 @@ fn apply_update(
     u: ScanUpdate,
     acc: &Arc<Mutex<ScanAccumulator>>,
     last_crop: &Arc<Mutex<Option<image::GrayImage>>>,
+    cloud_best: &Arc<Mutex<Option<LabelParse>>>,
 ) {
     match u.source {
         ScanSource::Photo => {
@@ -534,6 +641,9 @@ fn apply_update(
     };
     // Подтверждённые слова правят близкие опечатки (A17): порог частоты и
     // расстояние заданы в `dataset::Vocab::correct`.
+    // Поле, прочитанное облаком, локальные кадры больше не перебивают.
+    let cloud_now = cloud_best.lock().ok().and_then(|c| c.clone());
+    best = prefer_cloud(cloud_now.as_ref(), &best);
     if crate::dataset::autotrain_enabled() {
         if let Some(fixed) = crate::dataset::correct(&best.name) {
             best.name = fixed;
@@ -646,6 +756,84 @@ mod slow_mark_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(name: &str, color: &str, meters: Option<f64>) -> LabelParse {
+        LabelParse {
+            name: name.to_string(),
+            color: color.to_string(),
+            meters,
+            raw: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn cloud_fills_only_when_person_did_not_edit() {
+        assert_eq!(cloud_apply(false, false, false), CloudApply::Fill);
+        assert_eq!(cloud_apply(false, false, true), CloudApply::FillAndFreeze);
+        assert_eq!(
+            cloud_apply(false, true, true),
+            CloudApply::Skip,
+            "правка человека важнее облака"
+        );
+        assert_eq!(
+            cloud_apply(true, false, true),
+            CloudApply::Skip,
+            "зафиксированные значения не трогаем"
+        );
+    }
+
+    #[test]
+    fn cloud_fields_win_over_local() {
+        let cloud = parse("Футер", "синий", Some(50.0));
+        let local = parse("Футе", "сини", Some(40.0));
+        let out = prefer_cloud(Some(&cloud), &local);
+        assert_eq!(out.name, "Футер", "облако читает точнее");
+        assert_eq!(out.color, "синий");
+        assert_eq!(out.meters, Some(50.0), "метраж облака важнее");
+    }
+
+    #[test]
+    fn cloud_empty_fields_do_not_erase_local() {
+        let cloud = parse("", "", None);
+        let local = parse("Футер", "синий", Some(50.0));
+        let out = prefer_cloud(Some(&cloud), &local);
+        assert_eq!(out.name, "Футер");
+        assert_eq!(out.color, "синий");
+        assert_eq!(out.meters, Some(50.0));
+    }
+
+    #[test]
+    fn no_cloud_keeps_local_result() {
+        let local = parse("Футер", "синий", Some(50.0));
+        assert_eq!(prefer_cloud(None, &local), local);
+    }
+
+    /// Облако отправляется из потока камеры: иначе кадры в облако не уходят
+    /// вовсе, и «облако приоритетом» остаётся только на словах.
+    #[test]
+    fn camera_frames_go_to_cloud_in_background() {
+        let src = include_str!("scanner.rs");
+        let frame = src.find("on_ocr_frame").expect("обработчик кадра камеры");
+        let call = src.find("cloud_ocr::begin_auto()").expect("нет авто-отправки в облако");
+        let local = src.find("ocr_prev.submit_camera").expect("локальный OCR");
+        assert!(frame < call, "авто-облако должно быть в обработчике кадра");
+        assert!(
+            call < local,
+            "облако уходит в свой поток до локального OCR, иначе кадр ждёт ответ"
+        );
+    }
+
+    /// Разбор из облака важнее локального: `apply_update` обязан его подмешивать.
+    #[test]
+    fn local_updates_keep_cloud_fields() {
+        let src = include_str!("scanner.rs");
+        let upd = src.find("fn apply_update(").expect("применение кадра");
+        let block = &src[upd..upd + 3000.min(src.len() - upd)];
+        assert!(
+            block.contains("prefer_cloud("),
+            "локальные кадры перебивают облачные поля"
+        );
+    }
 
     #[test]
     fn failed_camera_retries_after_pause() {

@@ -3999,7 +3999,7 @@ impl Controller {
                 s.ui.set_google_error("".into());
                 google_ocr::start_login(cfg.google.clone());
                 s.ui.set_cloud_google_label("Вход в Google…".into());
-                s.toast("Открываю браузер: войдите в Google и вернитесь в приложение");
+                s.toast("Вход в Google: беру аккаунт телефона, браузер — только если его нет");
             });
         }
         {
@@ -4037,7 +4037,7 @@ impl Controller {
                     s.ui.set_google_error("".into());
                     google_ocr::start_login(cfg.google.clone());
                     s.ui.set_cloud_google_label("Вход в Google…".into());
-                    s.toast("Открываю браузер: выберите аккаунт Google на телефоне");
+                    s.toast("Вход в Google: беру аккаунт телефона, браузер — только если его нет");
                 } else {
                     s.toast("Вход в Google не настроен в этой сборке: нужны ключи OAuth при сборке APK");
                 }
@@ -4368,6 +4368,32 @@ mod tests {
         assert!(ui.contains("переключит облако на OCR.space"), "нет последствия отказа");
         assert!(ui.contains("root.cloud_ask_yes();"), "кнопка входа связана");
         assert!(ui.contains("root.cloud_ask_no();"), "кнопка отказа связана");
+    }
+
+    /// Кнопка «Распознать облаком» стоит под превью камеры: человек видит кадр
+    /// и может отправить его в облако, не прокручивая поля (иначе превью уезжает
+    /// вверх и непонятно, что именно распознаётся).
+    #[test]
+    fn ui_cloud_button_sits_under_camera_preview() {
+        let ui = include_str!("../ui/app.slint");
+        let start = ui.find("if (root.screen == 12)").expect("экран сканера");
+        let screen = &ui[start..];
+        let preview = screen.find("source: root.scan_preview").expect("превью камеры");
+        let button = screen.find("label: \"Распознать облаком\"").expect("кнопка облака");
+        let first_field = screen.find("label: \"Название ткани\"").expect("первое поле");
+        assert!(preview < button, "кнопка должна быть ниже превью");
+        assert!(button < first_field, "кнопка должна быть выше полей, чтобы превью не уезжало");
+    }
+
+    /// Облако читает кадры само: отправка живёт в потоке камеры, а не в
+    /// обработчике кнопки, иначе интерфейс ждал бы ответ 2–5 секунд.
+    #[test]
+    fn ui_scan_screen_explains_background_cloud() {
+        let ui = include_str!("../ui/app.slint");
+        assert!(
+            ui.contains("Облако читает кадры само"),
+            "экран сканера не объясняет авто-облако"
+        );
     }
 
     /// Один номер экрана — один блок контента. Дубль 14 (вопрос про Google и

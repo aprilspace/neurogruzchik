@@ -78,10 +78,11 @@ impl GoogleConfig {
         !self.client_id.trim().is_empty() && !self.client_secret.trim().is_empty()
     }
 
-    /// Вход возможен: браузерный клиент или клиент Android (аккаунт телефона).
-    /// Сборка только с Android-клиентом тоже имеет право на вход.
+    /// Вход возможен: браузерный клиент, клиент Android или аккаунт телефона.
+    /// На Android аккаунт есть почти всегда, и токен выдаёт он сам — вшитые
+    /// ключи для этого не нужны.
     pub fn can_login(&self) -> bool {
-        self.has_client() || !self.android_client_id.trim().is_empty()
+        self.has_client() || !self.android_client_id.trim().is_empty() || cfg!(target_os = "android")
     }
 
     pub fn is_authorized(&self) -> bool {
@@ -693,6 +694,31 @@ pub fn accept_redirect(
     }
 }
 
+/// Сколько раз ждём окно согласия Google: три попытки — человек успевает нажать
+/// «Разрешить», а зависший вход не тянется бесконечно.
+pub(crate) fn consent_retry(shown: u32) -> bool {
+    shown < 3
+}
+
+/// Ждать возврата в приложение после окна согласия: сначала уход в фон,
+/// затем возврат. `false` — не дождались за отведённое время.
+fn wait_for_return(budget: Duration) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(5) {
+        if !is_foreground() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    while started.elapsed() < budget {
+        if is_foreground() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+
 /// Первая фаза входа: токен аккаунта телефона либо приём кода из браузера.
 /// `Ok(None)` — код принят и ждёт обмена на переднем плане (`poll_login`).
 fn login_phase1(cfg: &GoogleConfig) -> Result<Option<LoginOk>, String> {
@@ -707,14 +733,29 @@ fn login_phase1(cfg: &GoogleConfig) -> Result<Option<LoginOk>, String> {
             expires: cfg.access_expires,
         }));
     }
-    // Аккаунт телефона: без браузера и без ввода пароля.
-    if !cfg.android_client_id.trim().is_empty() {
-        if let Ok(token) = crate::android_glue::google_silent_token(SCOPE) {
-            return Ok(Some(LoginOk {
-                access: token,
-                refresh: String::new(),
-                expires: now_secs() + 3300,
-            }));
+    // Аккаунт телефона — первый способ: ни браузера, ни ввода пароля, ни
+    // локального порта. Клиент типа Android для этого не нужен: токен выдаёт
+    // аккаунт, который уже добавлен на телефоне.
+    let mut consents = 0u32;
+    loop {
+        match crate::android_glue::google_account_token(SCOPE) {
+            crate::android_glue::AccountToken::Token(token) => {
+                return Ok(Some(LoginOk {
+                    access: token,
+                    refresh: String::new(),
+                    expires: now_secs() + 3300,
+                }))
+            }
+            // Google показал своё окно согласия: ждём возврата и повторяем.
+            crate::android_glue::AccountToken::Consent if consent_retry(consents) => {
+                consents += 1;
+                if !wait_for_return(LOGIN_TIMEOUT) {
+                    return Err(
+                        "окно согласия Google не закрылось за 3 минуты".to_string()
+                    );
+                }
+            }
+            _ => break,
         }
     }
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -975,6 +1016,26 @@ mod tests {
         assert!(
             include_str!("google_ocr.rs").contains(&keep),
             "занятость входа снимается сразу после приёма кода, до обмена"
+        );
+    }
+
+    #[test]
+    fn consent_window_is_waited_but_not_forever() {
+        assert!(consent_retry(0), "первое окно согласия ждём");
+        assert!(consent_retry(2), "третья попытка ещё разрешена");
+        assert!(!consent_retry(3), "дальше вход не тянем");
+    }
+
+    #[test]
+    fn phone_account_is_tried_before_the_browser() {
+        let src = include_str!("google_ocr.rs");
+        let attempt = "loop {\n        match crate::android_glue::google_account_token(SCOPE) {";
+        let account = src.find(attempt).expect("вход по аккаунту телефона не в цикле попыток");
+        let browser = src.find("TcpListener::bind").expect("нет локального порта браузера");
+        assert!(account < browser, "аккаунт телефона должен идти до браузера");
+        assert!(
+            !src.contains("if !cfg.android_client_id.trim().is_empty() {\n        if let Ok(token)"),
+            "вход по аккаунту не должен зависеть от вшитого клиента Android"
         );
     }
 
