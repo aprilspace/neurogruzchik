@@ -85,25 +85,6 @@ component MiniBtn inherits Rectangle {
     }
 }
 
-component NavTab inherits Rectangle {
-    in property <string> label;
-    in property <bool> active: false;
-    callback clicked();
-    height: 56px;
-    border-radius: 12px;
-    background: root.active ? #F2C14E : transparent;
-    Text {
-        text: root.label;
-        color: root.active ? #0F2235 : #A9C0D8;
-        font-size: 15px;
-        font-weight: root.active ? 700 : 400;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    TouchArea {
-        clicked => { root.clicked(); }
-    }
-}
 
 component RackGrid inherits Rectangle {
     in property <int> cols: 1;
@@ -394,432 +375,189 @@ component MapCanvas inherits Rectangle {
     }
 }
 
-
 // ===========================================================================
-// iOS 27, главный экран (эталон владельца). Значения — docs/IOS27_STYLE.md
-// §10, §17, §19: плитка 60.5, зазор 25.5, поле 27, шаг строк 95, подпись 11.5,
-// карточка 153/r26, капсула поиска 77x33, док 92, кольцо-индикатор 134x5.
-// ===========================================================================
-
-
-// ===========================================================================
-// iOS 27, главный экран (эталон владельца). Значения — docs/IOS27_STYLE.md
-// §10, §17, §19: плитка 60.5, зазор 25.5, поле 27, шаг строк 85, подпись 11.5,
-// карточка 153/r26, капсула поиска 77x33, док 92, индикатор 134x5.
+// Капсула нижней навигации. Значения — с эталонных скриншотов (приоритет) и
+// кита: docs/IOS27_STYLE.md §10.1, §17.1, §19.1.
+//   капсула 341×92 pt, поле 17 pt по бокам, низ 11.7 pt от края экрана;
+//   плитка иконки 60.06 pt (метка 0.1% §17.2), зазор между плитками 22.25 pt;
+//   подпись 12 pt; кромка капсулы — волосяная, материал рисует Skia.
 // ===========================================================================
 
-
-// ===========================================================================
-// iOS 27, главный экран (эталон владельца). Значения — docs/IOS27_STYLE.md
-// §10, §17, §19: плитка 60.5, зазор 25.5, поле 27, шаг строк 85, подпись 11.5,
-// карточка 153/r26, капсула поиска 77x33, док 92, индикатор 134x5.
-// ===========================================================================
-
-component IosGlyph inherits Rectangle {
+component DockGlyph inherits Rectangle {
     in property <int> kind: 0;
-    in property <color> accent: #0A84FF;
+    in property <color> tint: #FFFFFF;
     width: 30px;
     height: 30px;
     background: transparent;
 
-    // 0 — ящик
-    if kind == 0 : Rectangle {
-        x: (parent.width - 26px) / 2;
-        y: (parent.height - 24px) / 2;
-        width: 26px;
-        height: 24px;
-        border-radius: 5px;
-        background: accent;
-        Rectangle { width: 100%; height: 7px; border-radius: 5px; background: rgba(255, 255, 255, 0.30); }
+    // 0 — дом (главная)
+    if kind == 0 : Path {
+        commands: "M 15 3 L 27 13.2 L 27 13.2 L 24.4 13.2 L 24.4 25.6 L 17.4 25.6 L 17.4 18.4 L 12.6 18.4 L 12.6 25.6 L 5.6 25.6 L 5.6 13.2 L 3 13.2 Z";
+        fill: root.tint;
     }
-    // 1 — сканер: уголки
+    // 1 — рулоны: два рулона в стопке (торец с сердечником)
     if kind == 1 : Rectangle {
         background: transparent;
-        x: (parent.width - 26px) / 2;
-        y: (parent.height - 26px) / 2;
-        width: 26px;
-        height: 26px;
-        Rectangle { x: 0; y: 0; width: 9px; height: 9px; border-radius: 2px; border-width: 2px; border-color: accent; }
-        Rectangle { x: parent.width - 9px; y: 0; width: 9px; height: 9px; border-radius: 2px; border-width: 2px; border-color: accent; }
-        Rectangle { x: 0; y: parent.height - 9px; width: 9px; height: 9px; border-radius: 2px; border-width: 2px; border-color: accent; }
-        Rectangle { x: parent.width - 9px; y: parent.height - 9px; width: 9px; height: 9px; border-radius: 2px; border-width: 2px; border-color: accent; }
+        Rectangle {
+            x: 3px; y: 4px; width: 24px; height: 9.5px;
+            border-radius: 4.75px;
+            background: root.tint;
+        }
+        Rectangle {
+            x: 6px; y: 6.4px; width: 5.2px; height: 5.2px;
+            border-radius: 2.6px;
+            background: rgba(0, 0, 0, 0.55);
+        }
+        Rectangle {
+            x: 3px; y: 16.5px; width: 24px; height: 9.5px;
+            border-radius: 4.75px;
+            background: root.tint;
+        }
+        Rectangle {
+            x: 6px; y: 18.9px; width: 5.2px; height: 5.2px;
+            border-radius: 2.6px;
+            background: rgba(0, 0, 0, 0.55);
+        }
     }
-    // 2 — список
+    // 2 — задания: три пункта с отметкой
     if kind == 2 : Rectangle {
         background: transparent;
-        x: (parent.width - 22px) / 2;
-        y: (parent.height - 20px) / 2;
-        width: 22px;
-        height: 20px;
-        Rectangle { y: 0; width: 100%; height: 3px; border-radius: 1.5px; background: accent; }
-        Rectangle { y: 8.5px; width: 100%; height: 3px; border-radius: 1.5px; background: accent; }
-        Rectangle { y: 17px; width: 60%; height: 3px; border-radius: 1.5px; background: accent; }
+        Rectangle { x: 2px; y: 3px; width: 7px; height: 7px; border-radius: 1.8px; border-width: 1.8px; border-color: root.tint; background: transparent; }
+        Rectangle { x: 2px; y: 11.5px; width: 7px; height: 7px; border-radius: 1.8px; border-width: 1.8px; border-color: root.tint; background: transparent; }
+        Rectangle { x: 2px; y: 20px; width: 7px; height: 7px; border-radius: 1.8px; border-width: 1.8px; border-color: root.tint; background: transparent; }
+        Rectangle { x: 12.5px; y: 5.3px; width: 15.5px; height: 2.4px; border-radius: 1.2px; background: root.tint; }
+        Rectangle { x: 12.5px; y: 13.8px; width: 15.5px; height: 2.4px; border-radius: 1.2px; background: root.tint; }
+        Rectangle { x: 12.5px; y: 22.3px; width: 15.5px; height: 2.4px; border-radius: 1.2px; background: root.tint; }
     }
-    // 3 — маршрут
+    // 3 — ещё: три точки
     if kind == 3 : Rectangle {
         background: transparent;
-        Path { commands: "M 5 6 L 21 22"; stroke: accent; stroke-width: 3px; }
-        Rectangle { x: 6px; y: 3px; width: 9px; height: 9px; border-radius: 4.5px; background: accent; }
-        Rectangle { x: parent.width - 15px; y: parent.height - 12px; width: 9px; height: 9px; border-radius: 4.5px; background: accent; }
-    }
-    // 4 — карта: четыре квадрата
-    if kind == 4 : Rectangle {
-        background: transparent;
-        x: (parent.width - 24px) / 2;
-        y: (parent.height - 24px) / 2;
-        width: 24px;
-        height: 24px;
-        Rectangle { x: 0; y: 0; width: 10px; height: 10px; border-radius: 3px; background: accent; }
-        Rectangle { x: 14px; y: 0; width: 10px; height: 10px; border-radius: 3px; background: rgba(255, 255, 255, 0.55); }
-        Rectangle { x: 0; y: 14px; width: 10px; height: 10px; border-radius: 3px; background: rgba(255, 255, 255, 0.55); }
-        Rectangle { x: 14px; y: 14px; width: 10px; height: 10px; border-radius: 3px; background: accent; }
-    }
-    // 5 — камера
-    if kind == 5 : Rectangle {
-        background: transparent;
-        Rectangle {
-            x: (parent.width - 26px) / 2;
-            y: (parent.height - 22px) / 2;
-            width: 26px;
-            height: 22px;
-            border-radius: 6px;
-            background: rgba(255, 255, 255, 0.92);
-            Rectangle { x: (parent.width - 12px) / 2; y: (parent.height - 12px) / 2; width: 12px; height: 12px; border-radius: 6px; background: accent; }
-        }
-    }
-    // 6 — настройки: кольцо
-    if kind == 6 : Rectangle {
-        background: transparent;
-        Rectangle {
-            x: (parent.width - 24px) / 2;
-            y: (parent.height - 24px) / 2;
-            width: 24px;
-            height: 24px;
-            border-radius: 12px;
-            border-width: 4px;
-            border-color: accent;
-            Rectangle { x: (parent.width - 6px) / 2; y: (parent.height - 6px) / 2; width: 6px; height: 6px; border-radius: 3px; background: accent; }
-        }
-    }
-    // 7 — график
-    if kind == 7 : Rectangle {
-        background: transparent;
-        x: (parent.width - 24px) / 2;
-        y: (parent.height - 24px) / 2;
-        width: 24px;
-        height: 24px;
-        Rectangle { x: 0; y: 14px; width: 5px; height: 10px; border-radius: 2px; background: accent; }
-        Rectangle { x: 9.5px; y: 8px; width: 5px; height: 16px; border-radius: 2px; background: accent; }
-        Rectangle { x: 19px; y: 2px; width: 5px; height: 22px; border-radius: 2px; background: rgba(255, 255, 255, 0.7); }
-    }
-    // 8 — рулоны
-    if kind == 8 : Rectangle {
-        background: transparent;
-        Rectangle { x: (parent.width - 20px) / 2; y: 4px; width: 20px; height: 9px; border-radius: 4.5px; background: accent; }
-        Rectangle { x: (parent.width - 20px) / 2; y: 17px; width: 20px; height: 9px; border-radius: 4.5px; background: rgba(255, 255, 255, 0.55); }
+        Rectangle { x: 3px; y: 13px; width: 5.4px; height: 5.4px; border-radius: 2.7px; background: root.tint; }
+        Rectangle { x: 12.3px; y: 13px; width: 5.4px; height: 5.4px; border-radius: 2.7px; background: root.tint; }
+        Rectangle { x: 21.6px; y: 13px; width: 5.4px; height: 5.4px; border-radius: 2.7px; background: root.tint; }
     }
 }
 
-component IosTile inherits Rectangle {
-    in property <string> label: "";
+component DockItem inherits Rectangle {
+    in property <string> label;
     in property <int> glyph: 0;
-    in property <color> accent: #0A84FF;
+    in property <color> accent: #FFFFFF;
+    in property <bool> active: false;
     in property <bool> with_label: true;
     callback clicked();
-    width: 60.5px;
-    height: with_label ? 79px : 60.5px;
-    background: transparent;
 
-    VerticalLayout {
-        spacing: 2px;
-        tile := Rectangle {
-            width: 60.5px;
-            height: 60.5px;
-            border-radius: 14.5px;
-            clip: true;
-            // плашка: верхний ободок #292929, интерьер #1F1F1F -> #0E0E0E, нижняя кромка #3C3C3E
-            background: @linear-gradient(180deg, #2E2E2E 0%, #202020 1.6%, #161616 45%, #0E0E0E 96%, #3C3C3E 100%);
-            IosGlyph {
-                kind: root.glyph;
-                accent: root.accent;
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
+    // Плитка эталонного дока: 60.06 pt, скругление 22.5% (squircle §10.1),
+    // градиент #1F1F1F -> #0F0F0F со светлой верхней кромкой (§10.2, §10.3).
+    width: 60.06px;
+    height: root.with_label ? 74.06px : 60.06px;
+
+    Rectangle {
+        width: 60.06px;
+        height: 60.06px;
+        border-radius: 13.5px;
+        background: @linear-gradient(180deg, #212121 0%, #131313 55%, #0F0F0F 100%);
+        clip: true;
+        states [
+            pressed when ta.pressed : {
+                x: 0.9px; y: 0.9px;
+                width: 58.26px; height: 58.26px;
+                border-radius: 13.1px;
             }
+        ]
+        animate width, height, x, y, border-radius { duration: 120ms; easing: ease-out; }
+
+        // верхний блик плитки
+        Rectangle {
+            x: 1px; y: 0.6px;
+            width: parent.width - 2px; height: parent.height * 0.42;
+            border-radius: 13px;
+            background: @linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.00) 100%);
         }
-        if (root.with_label) : Text {
-            text: root.label;
-            font-family: "Inter";
-            font-size: 11.5px;
-            font-weight: 500;
-            color: #DAD9DD;
-            horizontal-alignment: center;
-            vertical-alignment: top;
-            overflow: elide;
-            width: 100%;
-            height: 16.5px;
+        // светлая кромка по контуру
+        Rectangle {
+            width: 100%; height: 100%;
+            border-radius: 13.5px;
+            border-width: 0.7px;
+            border-color: rgba(255, 255, 255, 0.14);
+            background: transparent;
+        }
+        DockGlyph {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            kind: root.glyph;
+            tint: root.accent;
+        }
+        // активная вкладка: стеклянная подсветка поверх плитки
+        if root.active : Rectangle {
+            width: 100%; height: 100%;
+            border-radius: 13.5px;
+            background: @linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.06) 100%);
+            border-width: 1px;
+            border-color: rgba(255, 255, 255, 0.26);
         }
     }
-    touch := TouchArea {
-        width: 100%;
-        height: 100%;
+    // подпись §10.3: 12 pt, по центру, без тени
+    if root.with_label : Text {
+        width: parent.width;
+        y: 62.06px;
+        height: 12px;
+        text: root.label;
+        font-family: "Inter";
+        font-size: 12px;
+        font-weight: root.active ? 600 : 400;
+        color: root.active ? #FFFFFF : rgba(255, 255, 255, 0.75);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
         clicked => { root.clicked(); }
     }
-    opacity: touch.pressed ? 0.62 : 1.0;
-    animate opacity { duration: 110ms; easing: ease-out; }
 }
 
-component IosWidget inherits Rectangle {
-    in property <int> kind: 0; // 0 — календарь, 1 — погода
-    height: 153px;
-    border-radius: 26px;
-    clip: true;
-    background: @linear-gradient(180deg, #1C1C1C 0%, #131313 60%, #0F0F0F 100%);
-    Rectangle { width: 100%; height: 1px; background: rgba(255, 255, 255, 0.06); }
+component GlassDock inherits Rectangle {
+    in property <image> material;
+    in property <bool> with_labels: true;
+    in property <int> active: 0;
+    callback pick(int);
 
-    if kind == 0 : VerticalLayout {
-        padding: 14px;
-        spacing: 0px;
-        Text {
-            text: "СРЕДА";
-            font-family: "Inter";
-            font-size: 12.5px;
-            font-weight: 600;
-            letter-spacing: 0.6px;
-            color: #E15243;
-        }
-        Text {
-            text: "30";
-            font-family: "Inter";
-            font-size: 62px;
-            font-weight: 300;
-            color: #FFFFFF;
-            vertical-alignment: center;
-        }
-        Text {
-            text: "Событий нет";
-            font-family: "Inter";
-            font-size: 13.5px;
-            color: #807F83;
-            wrap: word-wrap;
-        }
-    }
-    if kind == 1 : Rectangle {
-        background: @linear-gradient(180deg, #426CA6 0%, #5D87BE 55%, #7497C1 100%);
-        VerticalLayout {
-            padding: 14px;
-            spacing: 0px;
-            Text { text: "Москва"; font-family: "Inter"; font-size: 15px; font-weight: 600; color: rgba(255, 255, 255, 0.92); }
-            Text { text: "+21°"; font-family: "Inter"; font-size: 44px; font-weight: 300; color: #FFFFFF; }
-            Rectangle { vertical-stretch: 1; background: transparent; }
-            Text { text: "Ясно"; font-family: "Inter"; font-size: 13px; color: rgba(255, 255, 255, 0.85); }
-            Rectangle {
-                width: 100%; height: 34px; background: transparent;
-                Rectangle { x: 96px; y: 8px; width: 34px; height: 20px; border-radius: 10px; background: rgba(255, 255, 255, 0.30); }
-                Rectangle { x: 102px; y: 0; width: 20px; height: 20px; border-radius: 10px; background: rgba(255, 255, 255, 0.30); }
-                Rectangle { x: 116px; y: 4px; width: 16px; height: 16px; border-radius: 8px; background: rgba(255, 255, 255, 0.30); }
-            }
-        }
-    }
-}
+    background: transparent;
 
-component IosHome inherits Rectangle {
-    callback open(int);
-    in-out property <int> page: 0;
-    background: @linear-gradient(180deg, #1A1B2B 0%, #12121C 42%, #0B0B11 100%);
+    // стекло капсулы (Skia); без растра — запасная тёмная заливка
     Rectangle {
-        width: 100%; height: 100%;
-        background: @linear-gradient(180deg, #3B3F6A66 0%, #2A2C4A22 45%, #00000000 80%);
-    }
-
-    // ---- статус-бар ----
-    Text {
-        x: 30px; y: 12px; width: 110px; height: 22px;
-        text: "16:54";
-        font-family: "Inter"; font-size: 16.5px; font-weight: 600;
-        color: #FFFFFF; vertical-alignment: center;
-    }
-    Rectangle {
-        x: (parent.width - self.width) / 2; y: 14px;
-        width: 89px; height: 34px; border-radius: 17px; background: #000000;
-    }
-    Rectangle {
-        x: parent.width - 52px; y: 22px;
-        width: 24px; height: 11.5px; border-radius: 3.5px;
-        background: rgba(255, 255, 255, 0.35);
-        Rectangle { x: 1.4px; y: 1.4px; width: 15px; height: 8.7px; border-radius: 2.4px; background: #34C759; }
-    }
-    Rectangle { x: parent.width - 26.5px; y: 25px; width: 1.6px; height: 5.5px; border-radius: 0.8px; background: rgba(255, 255, 255, 0.35); }
-
-    // ---- виджеты ----
-    HorizontalLayout {
-        x: 27px; y: 60px; width: parent.width - 54px;
-        spacing: 14px;
-        IosWidget { kind: 0; horizontal-stretch: 1; }
-        IosWidget { kind: 1; horizontal-stretch: 1; }
-    }
-
-    // ---- страницы с плитками ----
-    Rectangle {
-        x: 0; y: 224px;
         width: 100%;
-        height: parent.height - 396px;
+        height: 100%;
+        border-radius: self.height / 2;
         clip: true;
-        background: transparent;
-        pages := Rectangle {
-            x: -(root.page * parent.width);
-            width: parent.width * 2;
-            height: parent.height;
-            background: transparent;
-            animate x { duration: 260ms; easing: ease-out; }
-            Rectangle {
-                x: 0; width: parent.width / 2; height: parent.height; background: transparent;
-                VerticalLayout {
-                    x: 27px; width: parent.width - 54px;
-                    spacing: 4px;
-                    HorizontalLayout {
-                        spacing: 25.5px;
-                        IosTile { label: "Склад"; glyph: 0; accent: #0A84FF; clicked => { root.open(0); } }
-                        IosTile { label: "Сканер"; glyph: 1; accent: #30D158; clicked => { root.open(20); } }
-                        IosTile { label: "Задачи"; glyph: 2; accent: #FF9F0A; clicked => { root.open(3); } }
-                        IosTile { label: "Маршрут"; glyph: 3; accent: #BF5AF2; clicked => { root.open(5); } }
-                    }
-                    HorizontalLayout {
-                        spacing: 25.5px;
-                        IosTile { label: "Карта"; glyph: 4; accent: #64D2FF; clicked => { root.open(6); } }
-                        IosTile { label: "Ролики"; glyph: 8; accent: #FFD60A; clicked => { root.open(1); } }
-                        IosTile { label: "Камера"; glyph: 5; accent: #FF453A; clicked => { root.open(20); } }
-                        IosTile { label: "Отчёты"; glyph: 7; accent: #5E5CE6; clicked => { root.open(7); } }
-                    }
-                    HorizontalLayout {
-                        spacing: 25.5px;
-                        IosTile { label: "Настройки"; glyph: 6; accent: #8E8E93; clicked => { root.open(7); } }
-                        IosTile { label: "Обучение"; glyph: 2; accent: #0A84FF; clicked => { root.open(7); } }
-                        IosTile { label: "Облако"; glyph: 4; accent: #64D2FF; clicked => { root.open(7); } }
-                        IosTile { label: "Журнал"; glyph: 7; accent: #30D158; clicked => { root.open(7); } }
-                    }
-                    HorizontalLayout {
-                        spacing: 25.5px;
-                        IosTile { label: "Схема"; glyph: 0; accent: #FF9F0A; clicked => { root.open(7); } }
-                        IosTile { label: "Метраж"; glyph: 3; accent: #BF5AF2; clicked => { root.open(8); } }
-                        IosTile { label: "Помощь"; glyph: 6; accent: #FF453A; clicked => { root.open(7); } }
-                        IosTile { label: "Инфо"; glyph: 8; accent: #8E8E93; clicked => { root.open(7); } }
-                    }
-                    HorizontalLayout {
-                        spacing: 25.5px;
-                        IosTile { label: "Приёмка"; glyph: 2; accent: #30D158; clicked => { root.open(1); } }
-                        IosTile { label: "Отгрузка"; glyph: 8; accent: #FF9F0A; clicked => { root.open(1); } }
-                        IosTile { label: "Инвент."; glyph: 7; accent: #64D2FF; clicked => { root.open(1); } }
-                        IosTile { label: "Настр."; glyph: 6; accent: #8E8E93; clicked => { root.open(7); } }
-                    }
-                }
-            }
-            Rectangle {
-                x: parent.width / 2; width: parent.width / 2; height: parent.height; background: transparent;
-                VerticalLayout {
-                    x: 27px; width: parent.width - 54px;
-                    spacing: 4px;
-                    HorizontalLayout {
-                        spacing: 25.5px;
-                        IosTile { label: "Добавить"; glyph: 0; accent: #0A84FF; clicked => { root.open(21); } }
-                        IosTile { label: "Расстояния"; glyph: 7; accent: #5E5CE6; clicked => { root.open(8); } }
-                        IosTile { label: "Сканер"; glyph: 1; accent: #30D158; clicked => { root.open(20); } }
-                        IosTile { label: "Ещё"; glyph: 6; accent: #8E8E93; clicked => { root.open(7); } }
-                    }
-                    HorizontalLayout {
-                        spacing: 25.5px;
-                        IosTile { label: "Отчёты"; glyph: 7; accent: #5E5CE6; clicked => { root.open(7); } }
-                        IosTile { label: "Журнал"; glyph: 7; accent: #30D158; clicked => { root.open(7); } }
-                        IosTile { label: "Облако"; glyph: 4; accent: #64D2FF; clicked => { root.open(7); } }
-                        IosTile { label: "Обучение"; glyph: 2; accent: #0A84FF; clicked => { root.open(7); } }
-                    }
-                    HorizontalLayout {
-                        spacing: 25.5px;
-                        IosTile { label: "Схема"; glyph: 0; accent: #FF9F0A; clicked => { root.open(7); } }
-                        IosTile { label: "Настройки"; glyph: 6; accent: #8E8E93; clicked => { root.open(7); } }
-                        IosTile { label: "Помощь"; glyph: 6; accent: #FF453A; clicked => { root.open(7); } }
-                        IosTile { label: "Инфо"; glyph: 8; accent: #8E8E93; clicked => { root.open(7); } }
-                    }
-                    HorizontalLayout {
-                        spacing: 25.5px;
-                        IosTile { label: "Ролики"; glyph: 8; accent: #FFD60A; clicked => { root.open(1); } }
-                        IosTile { label: "Задания"; glyph: 2; accent: #FF9F0A; clicked => { root.open(3); } }
-                        IosTile { label: "Маршрут"; glyph: 3; accent: #BF5AF2; clicked => { root.open(5); } }
-                        IosTile { label: "Карта"; glyph: 4; accent: #64D2FF; clicked => { root.open(6); } }
-                    }
-                }
-            }
+        if (root.material.width > 0) : Image {
+            width: 100%;
+            height: 100%;
+            source: root.material;
+            image-fit: fill;
+        }
+        if (root.material.width == 0) : Rectangle {
+            background: rgba(24, 26, 38, 0.62);
         }
     }
-
-    // ---- точки страниц ----
     Rectangle {
-        x: (parent.width - 19px) / 2;
-        y: parent.height - 158px;
-        width: 19px;
-        height: 6px;
-        background: transparent;
-        Rectangle { x: 0; width: 6px; height: 6px; border-radius: 3px; background: root.page == 0 ? #FFFFFFD9 : #FFFFFF4D; }
-        Rectangle { x: 13px; width: 6px; height: 6px; border-radius: 3px; background: root.page == 1 ? #FFFFFFD9 : #FFFFFF4D; }
-        TouchArea {
-            width: 100%; height: 100%;
-            clicked => { root.page = root.page == 0 ? 1 : 0; }
-        }
-    }
-
-    // ---- капсула «Поиск» ----
-    Rectangle {
-        x: (parent.width - self.width) / 2;
-        y: parent.height - 145px;
-        width: 77px;
-        height: 33px;
-        border-radius: 16.5px;
-        background: rgba(255, 255, 255, 0.07);
+        width: 100%;
+        height: 100%;
+        border-radius: self.height / 2;
         border-width: 1px;
-        border-color: rgba(255, 255, 255, 0.10);
-        Rectangle { x: 9px; y: 11px; width: 7px; height: 7px; border-radius: 3.5px; border-width: 1.3px; border-color: rgba(255, 255, 255, 0.85); }
-        Path { commands: "M 15 17 L 18 20"; stroke: rgba(255, 255, 255, 0.85); stroke-width: 1.3px; }
-        Text {
-            x: 22px; y: 0; width: 48px; height: 31px;
-            text: "Поиск";
-            font-family: "Inter"; font-size: 10.5px; font-weight: 600;
-            color: rgba(255, 255, 255, 0.92);
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        TouchArea { clicked => { root.open(1); } }
+        border-color: rgba(255, 255, 255, 0.16);
+        background: transparent;
     }
 
-    // ---- док ----
-    Rectangle {
-        x: (parent.width - self.width) / 2;
-        y: parent.height - 104px;
-        width: min(parent.width - 30px, 345px);
-        height: 92px;
-        border-radius: 46px;
-        background: rgba(255, 255, 255, 0.055);
-        border-width: 1px;
-        border-color: rgba(255, 255, 255, 0.10);
-        HorizontalLayout {
-            padding: 16px;
-            spacing: 20px;
-            IosTile { width: 60px; height: 60px; glyph: 0; accent: #0A84FF; with_label: false; clicked => { root.open(0); } }
-            IosTile { width: 60px; height: 60px; glyph: 5; accent: #FF453A; with_label: false; clicked => { root.open(20); } }
-            IosTile { width: 60px; height: 60px; glyph: 8; accent: #FFD60A; with_label: false; clicked => { root.open(1); } }
-            IosTile { width: 60px; height: 60px; glyph: 6; accent: #8E8E93; with_label: false; clicked => { root.open(7); } }
-        }
+    HorizontalLayout {
+        padding-left: 17px;
+        padding-right: 17px;
+        alignment: center;
+        spacing: 22.25px;
+        DockItem { glyph: 0; accent: #F2C14E; label: "Главная"; active: root.active == 0; with_label: root.with_labels; clicked => { root.pick(0); } }
+        DockItem { glyph: 1; accent: #30D158; label: "Ролики"; active: root.active == 1; with_label: root.with_labels; clicked => { root.pick(1); } }
+        DockItem { glyph: 2; accent: #0A84FF; label: "Задания"; active: root.active == 2; with_label: root.with_labels; clicked => { root.pick(2); } }
+        DockItem { glyph: 3; accent: #BF5AF2; label: "Ещё"; active: root.active == 3; with_label: root.with_labels; clicked => { root.pick(3); } }
     }
-
-    // ---- индикатор «домой» ----
-    Rectangle {
-        x: (parent.width - self.width) / 2;
-        y: parent.height - 9px;
-        width: 134px;
-        height: 5px;
-        border-radius: 2.5px;
-        background: rgba(255, 255, 255, 0.85);
-    }
-
-    TouchArea { clicked => { root.open(0); } }
 }
 
 export component MainWindow inherits Window {
@@ -827,12 +565,11 @@ export component MainWindow inherits Window {
     background: #0F2A43;
 
     in-out property <int> screen: 0;
-    // Стартуем с главного экрана в стиле iOS 27; любая плитка открывает старый UI.
-    in-out property <bool> ios_home: true;
-    in-out property <int> ios_page: 0;
-    // Стекло нижней панели, нарисованное Skia (glass/src/lib.rs). Пусто — работает
+    // Стекло капсулы навигации, нарисованное Skia (glass/src/lib.rs). Пусто — работает
     // обычная заливка: на хосте и в превью Skia не подключена.
     in property <image> glass_nav;
+    // Подписи под иконками капсулы; значение хранит Rust (настройка «Ещё»).
+    in-out property <bool> nav_labels: true;
     // 0 Главная, 1 Ролики, 2 Карточка, 3 Задания, 4 Задание, 5 Маршрут,
     // 6 Карта, 7 Ещё, 8 Редактор расстояний, 9 Мастер места, 10 Схема контейнера,
     // 11 Выбор роликов для задания, 12 Сканер этикетки, 13 Фото этикетки, 14 Редактор схемы
@@ -1002,6 +739,7 @@ export component MainWindow inherits Window {
     in-out property <string> reset_demo_label: "Сбросить схему и демо-данные";
 
     callback nav(int);
+    callback nav_labels_set(bool);
     callback anim_tick();
     callback anim_toggle();
     callback dist_edit(string, string);
@@ -1203,6 +941,7 @@ export component MainWindow inherits Window {
             // поэтому прокрутка работает на всех экранах (список роликов, задания и т.д.).
             VerticalLayout {
                 padding: 12px;
+                padding-bottom: root.show_nav ? 116px : 12px;
                 spacing: 10px;
 
                     // ================= ГЛАВНАЯ =================
@@ -1655,6 +1394,13 @@ export component MainWindow inherits Window {
                             kind: root.expert ? 1 : 0;
                             bh: 70px;
                             clicked => { root.set_mode(!root.expert); }
+                        }
+                        BigBtn {
+                            label: root.nav_labels ? "Подписи в капсуле: вкл" : "Подписи в капсуле: выкл";
+                            sub: "текст под иконками нижней навигации";
+                            kind: root.nav_labels ? 1 : 4;
+                            bh: 62px;
+                            clicked => { root.nav_labels_set(!root.nav_labels); }
                         }
                         if (!root.expert) : Text {
                             text: "Рабочий режим: добавление ролика, список роликов, задания, маршрут и схема склада. Настройки склада скрыты - они в режиме эксперта.";
@@ -2343,38 +2089,23 @@ export component MainWindow inherits Window {
             }
         }
 
-        // ---- Нижняя навигация (только на корневых экранах) ----
-        if (root.show_nav) : Rectangle {
-            height: 68px;
-            background: #0A1F33;
-            if (root.glass_nav.width > 0) : Image {
-                width: 100%;
-                height: 100%;
-                source: root.glass_nav;
-                image-fit: fill;
-            }
-            HorizontalLayout {
-                padding: 6px;
-                spacing: 6px;
-                NavTab { label: "Главная"; active: root.screen == 0; clicked => { root.nav(0); } }
-                NavTab { label: "Ролики"; active: root.screen == 1; clicked => { root.nav(1); } }
-                NavTab { label: "Задания"; active: root.screen == 3 || root.screen == 4; clicked => { root.nav(3); } }
-                NavTab { label: "Ещё"; active: root.screen == 7; clicked => { root.nav(7); } }
-                NavTab { label: "Главный"; active: false; clicked => { root.ios_home = true; } }
-            }
-        }
     }
 
-    // Главный экран iOS 27 поверх рабочего UI (закрывает его целиком, пока открыт).
-    if (root.ios_home) : IosHome {
-        width: 100%;
-        height: 100%;
-        page: root.ios_page;
-        open(code) => {
-            root.ios_home = false;
-            if (code == 20) { root.scan_open(); }
-            else if (code == 21) { root.picker_new(); }
-            else { root.nav(code); }
+    // ---- Плавающая стеклянная капсула навигации (эталон: док, §10.1/§19.1) ----
+    // Лежит поверх содержимого: 341×92 pt, поле 17 pt по бокам, низ 11.7 pt.
+    if (root.show_nav) : GlassDock {
+        x: root.safe-area-insets.left + (root.width - root.safe-area-insets.left - root.safe-area-insets.right - self.width) / 2;
+        y: root.height - root.safe-area-insets.bottom - 11.7px - self.height;
+        width: min(341px, root.width - root.safe-area-insets.left - root.safe-area-insets.right - 34px);
+        height: 92px;
+        material: root.glass_nav;
+        with_labels: root.nav_labels;
+        active: root.screen == 1 ? 1 : (root.screen == 3 || root.screen == 4 ? 2 : (root.screen == 7 ? 3 : 0));
+        pick(code) => {
+            if (code == 0) { root.nav(0); }
+            else if (code == 1) { root.nav(1); }
+            else if (code == 2) { root.nav(3); }
+            else { root.nav(7); }
         }
     }
 }

@@ -29,8 +29,12 @@ fn main() {
     slint::platform::set_platform(Box::new(PreviewPlatform { window: window.clone() })).unwrap();
 
     let ui = MainWindow::new().unwrap();
-    ui.set_ios_home(std::env::var("IOS_HOME").map(|v| v != "0").unwrap_or(true));
-    ui.set_ios_page(std::env::var("IOS_PAGE").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+    if let Ok(n) = std::env::var("SCREEN").map(|v| v.parse::<i32>()) {
+        if let Ok(n) = n { ui.set_screen(n); }
+    }
+    if let Ok(v) = std::env::var("NAV_LABELS") {
+        ui.set_nav_labels(v != "0");
+    }
     // масштаб задаётся размером окна: рисуем сразу в физических пикселях
     window.set_size(PhysicalSize::new(w, h));
     let _ = &ui;

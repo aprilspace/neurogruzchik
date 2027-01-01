@@ -261,6 +261,13 @@ pub struct Settings {
     /// Лимит данных дообучения, МБ. Старые записи вытесняются, лимит не превышается.
     #[serde(default = "default_autotrain_limit_mb")]
     pub autotrain_limit_mb: f64,
+    /// Подписи под иконками капсулы нижней навигации.
+    #[serde(default = "default_nav_labels")]
+    pub nav_labels: bool,
+}
+
+fn default_nav_labels() -> bool {
+    true
 }
 
 fn default_autotrain() -> bool {
@@ -297,6 +304,7 @@ impl Default for Settings {
             descent_seconds: default_descent_seconds(),
             autotrain: default_autotrain(),
             autotrain_limit_mb: default_autotrain_limit_mb(),
+            nav_labels: default_nav_labels(),
         }
     }
 }

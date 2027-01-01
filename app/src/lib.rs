@@ -1641,6 +1641,9 @@ impl Controller {
         // Карта и рёбра.
         self.refresh_map();
 
+        // Подписи капсулы навигации — настройка «Ещё».
+        ui.set_nav_labels(b.territory.settings.nav_labels);
+
         // Настройки (эксперт).
         let s = &b.territory.settings;
         ui.set_settings_speed(format!("{}", round1(s.walk_speed_m_per_min)).into());
@@ -4064,6 +4067,17 @@ impl Controller {
             });
         }
 
+        // Подписи под иконками капсулы: настройка живёт в модели склада.
+        {
+            let cc = c.clone();
+            ui.on_nav_labels_set(move |on| {
+                let mut s = cc.borrow_mut();
+                s.state.board.territory.settings.nav_labels = on;
+                s.state.persist();
+                s.ui.set_nav_labels(on);
+            });
+        }
+
         // Облако: включение, поставщик, ключи, вход в Google (PLAN §4.1).
         {
             let cc = c.clone();
@@ -5633,7 +5647,7 @@ mod tests {
 /// остаётся обычная заливка панели.
 #[cfg(target_os = "android")]
 fn install_glass(ui: &MainWindow) {
-    let Ok((width, height, rgba)) = std::panic::catch_unwind(glass::nav_panel) else {
+    let Ok((width, height, rgba)) = std::panic::catch_unwind(glass::dock_panel) else {
         println!("glass: Skia не отрисовал панель, остаётся обычная заливка");
         return;
     };
@@ -5641,7 +5655,7 @@ fn install_glass(ui: &MainWindow) {
         println!("glass: пустой растр, остаётся обычная заливка");
         return;
     }
-    println!("glass: панель {width}x{height} на Skia, {} КБ", rgba.len() / 1024);
+    println!("glass: капсула {width}x{height} на Skia, {} КБ", rgba.len() / 1024);
     let buffer =
         slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, width, height);
     ui.set_glass_nav(slint::Image::from_rgba8_premultiplied(buffer));

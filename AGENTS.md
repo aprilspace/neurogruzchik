@@ -883,3 +883,11 @@ QA-отчёта 29–30.12) зафиксированы в `docs/PLAN.md` как 
 - После `scripts/local_apk.sh` **сверять** `lib/arm64-v8a/libneurogruzchik.so` из APK с
   `$CARGO_TARGET_DIR/aarch64-linux-android/release/libneurogruzchik.so`: скрипт умеет
   упаковать ранее собранный `.so`.
+
+## Нижняя навигация (v0.18.0)
+
+Экрана-копии iOS в приложении больше нет (`IosHome` и генератор удалены) — не возвращать.
+Внизу плавающая капсула `GlassDock` (app/ui/app.slint): 341×92 pt, плитка 60.06 pt (метка
+0.1%), зазор 22.25, поле 17, низ 11.7. Материал — `glass::dock_panel()` (1023×276, альфа
+0.58). Подписи — настройка `Settings.nav_labels` (по умолчанию вкл), переключатель в «Ещё».
+Превью: `cd tools/preview && SCREEN=7 NAV_LABELS=0 cargo run -- 390 844 out.png`.
