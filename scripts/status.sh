@@ -40,7 +40,15 @@ else
   code=0
 fi
 
+# APK обязан соответствовать main: иначе владелец ставит сборку без свежих правок.
+apk_line="ок"
+if ! bash scripts/apk_drift.sh >/tmp/status_apk.log 2>&1; then
+  apk_line="ОТСТАЁТ ($(grep -m1 'ОТСТАВАНИЕ' /tmp/status_apk.log || echo 'см. scripts/apk_drift.sh'))"
+  [ "$code" -eq 0 ] && { verdict="APK отстаёт от main"; code=6; }
+fi
+
 echo "SHA: $sha_line"
+echo "APK: $apk_line"
 echo "ТЕСТЫ ЛОКА: $tests_line"
 echo "АУДИТ: код $audit_code"
 echo "ПРОСТОЙ: $stall"

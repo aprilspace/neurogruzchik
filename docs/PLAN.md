@@ -1962,3 +1962,9 @@ APK 40 661 957 Б, sha256 `23af0ac1…`.
       NativeActivity (`onNewIntent` через android-activity), а на хосте это не
       проверить; сначала пусть владелец подтвердит вход по loopback.
 
+## Страж выкладки APK (01.01.2027)
+
+Правка поведения в `main` без нового APK — незакрытый шаг. Проверяется скриптами, а не
+памятью: `scripts/apk_drift.sh` (коды 0/1/2), ответ 2 от `scripts/push_main.sh`, строка
+`APK:` в `scripts/status.sh`, тест `scripts/test_apk_drift.py`, выкладка одной командой —
+`scripts/release_now.sh`.
