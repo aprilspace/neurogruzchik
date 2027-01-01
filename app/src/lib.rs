@@ -444,8 +444,6 @@ enum RouteAfterEdit {
     Drop,
 }
 
-/// Карту перерисовываем при любом решении, кроме `Drop`: убранный маршрут уже
-/// перерисовал `drop_open_route`.
 /// Место ячейки по виду контейнера: у стеллажа отсек и полка важны, у кучи — нет,
 /// иначе «Забрать всё» в куче не нашло бы ни одного ролика.
 fn cell_location_for(container: &str, rack: bool, section: u32, level: u8) -> Location {
@@ -468,6 +466,8 @@ fn cell_location_for(container: &str, rack: bool, section: u32, level: u8) -> Lo
     }
 }
 
+/// Карту перерисовываем при любом решении, кроме `Drop`: убранный маршрут уже
+/// перерисовал `drop_open_route`.
 fn map_needs_redraw(verdict: RouteAfterEdit) -> bool {
     verdict != RouteAfterEdit::Drop
 }
@@ -4938,8 +4938,7 @@ mod tests {
         assert_eq!(anim_floor_step(2, 1, 2), (2, false), "этаж тот же — не перерисовываем");
     }
 
-    /// QA 0.12.0 раунд 4, M1: список проходов строится отдельно от карты и переживает
-    /// правку расстояний на экране, где карты нет.
+    /// Ячейка кучи: отсек и полка нулевые, иначе «Забрать всё» не нашло бы ролики.
     #[test]
     fn cell_location_follows_container_kind() {
         let rack = cell_location_for("K01", true, 3, 2);
@@ -4952,6 +4951,25 @@ mod tests {
             (pile.section, pile.level),
             (0, 0),
             "у кучи отсек и полка нулевые, иначе ролики не найдутся"
+        );
+    }
+
+    /// После «Забрать всё» экран контейнера пересобирается: без этого счётчик
+    /// невыданных не обновится и кнопка останется видимой.
+    #[test]
+    fn after_change_refreshes_container_view() {
+        let src = include_str!("lib.rs");
+        let code = code_only(&src);
+        let body = squash(fn_body(&code, "fn after_change(&mut self) {"));
+        let refresh = ["self.refresh_", "container_view();"].concat();
+        let guard = ["if screen == 10 {", " ", &refresh].concat();
+        assert!(
+            body.contains(&guard),
+            "after_change обязан обновлять экран контейнера (10): {body}"
+        );
+        assert!(
+            body.contains(&["self.refresh_", "all();"].concat()),
+            "общий пересчёт экранов тоже нужен"
         );
     }
 

@@ -1894,6 +1894,9 @@ versionName 0.11.1, minSdk 26, targetSdk 35, подпись CN=NeuroGruzchik Rel
 `pile_open_count` (куча) считаются в `fill_container_ui` через `Board::rolls_in_cell`,
 поэтому после «Забрать всё» кнопка исчезает.
 
+Приложение 191 тест (включая `after_change_refreshes_container_view`: без обновления
+экрана 10 счётчик невыданных не пересчитался бы и кнопка осталась бы видимой).
+
 Проверки: `rolls_in_cell_separates_cells_and_takes_every_roll` (две ячейки одного
 стеллажа: забрано ровно два ролика, соседняя полка не тронута),
 `take_cell_issues_every_roll_and_undo_returns_one_by_one`,
