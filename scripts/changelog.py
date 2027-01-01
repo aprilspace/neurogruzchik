@@ -46,7 +46,13 @@ def commits(prev, tag):
     out = git("log", "--no-merges", "--pretty=%s", spec)
     if out.returncode != 0:
         return []
-    return [line.strip() for line in out.stdout.splitlines() if line.strip()]
+    # Повторный прогон релиза даёт коммиты с одинаковым заголовком: в списке они лишние.
+    seen = []
+    for line in out.stdout.splitlines():
+        subject = line.strip()
+        if subject and subject not in seen:
+            seen.append(subject)
+    return seen
 
 
 def group(subject):

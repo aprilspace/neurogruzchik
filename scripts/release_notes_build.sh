@@ -13,7 +13,9 @@ tag="${1:?нужен тег: bash scripts/release_notes_build.sh v0.21.0}"
 notes="${2:-dist/RELEASE_NOTES.md}"
 out="${3:-/tmp/notes-$tag.md}"
 
-python3 scripts/release_notes_check.py --tag "$tag" --notes "$notes" || exit 1
+# Диагностика — в stderr: stdout у скрипта ровно одна строка, путь к готовому файлу
+# (его забирает `NOTES_FINAL=$(...)` в release_now.sh).
+python3 scripts/release_notes_check.py --tag "$tag" --notes "$notes" >&2 || exit 1
 
 {
   cat "$notes"
