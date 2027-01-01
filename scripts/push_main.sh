@@ -26,7 +26,8 @@ remote_sha=$(git ls-remote origin main | awk '{print $1}')
 if [ "$remote_sha" = "$local_sha" ]; then
   echo "OK: origin/main = $remote_sha (совпадает с локальным HEAD)"
   # Код приложения ушёл в main — APK обязан догнать его тем же шагом.
-  if ! bash scripts/apk_drift.sh; then
+  # Внутри release_now дрейф ожидаем: APK собирается сразу после этого push.
+  if [ "${NG_RELEASE_STEP:-0}" != "1" ] && ! bash scripts/apk_drift.sh; then
     echo "СТОП: main опередил выложенный APK. Шаг не закрыт, пока APK не выложен:"
     echo "  bash scripts/release_now.sh"
     exit 2

@@ -71,7 +71,17 @@ def main():
         assert '0.13.1' in r.stdout, r.stdout
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print('страж APK: 4 расклада проверены')
+    # Выкладка одной командой не должна упираться в собственный коммит: release_now
+    # помечает шаг push, а push_main в этом режиме дрейф не проверяет.
+    with open(os.path.join(ROOT, 'scripts', 'push_main.sh'), encoding='utf-8') as f:
+        push = f.read()
+    with open(os.path.join(ROOT, 'scripts', 'release_now.sh'), encoding='utf-8') as f:
+        rel = f.read()
+    assert 'NG_RELEASE_STEP:-0' in push, 'push_main не знает про режим выкладки'
+    assert 'NG_RELEASE_STEP=1 bash scripts/push_main.sh' in rel, (
+        'release_now не помечает push как шаг выкладки: релиз остановится на дрейфе'
+    )
+    print('страж APK: 4 расклада и режим выкладки проверены')
     return 0
 
 

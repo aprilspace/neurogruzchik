@@ -46,7 +46,9 @@ Co-authored-by: openhands <openhands@all-hands.dev>" || exit 1
 fi
 
 echo "== 3/6 push"
-bash scripts/push_main.sh || exit 1
+# NG_RELEASE_STEP=1: страж дрейфа внутри push_main не останавливает выкладку, потому что
+# APK собирается следующим шагом этой же команды (иначе релиз упирается в свой же коммит).
+NG_RELEASE_STEP=1 bash scripts/push_main.sh || exit 1
 
 echo "== 4/6 APK $tag"
 bash scripts/local_apk.sh || exit 1
