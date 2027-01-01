@@ -598,5 +598,78 @@
   "светлый Backgrounds/Tertiary (сетка свотчей: #FFFFFF, стиль в узлах отсутствует)",
   "часть Vibrant Fills",
   "variables API: нужен скоуп file_variables:read"
- ]
+ ],
+ "vector_spec": {
+  "file": "docs/ios27-vector-spec.json",
+  "script": "scripts/figma_vector_spec.py",
+  "source": "Figma kit dz3w3TOW6uchDMdLphZKlt, node 561:6199 (Home Screen - iPhone | Widgets=Small), class 402x874"
+ },
+ "typography": {
+  "status_bar_time": "SF Pro 17.67 / 590, lh 22",
+  "search_pill": "SF Pro 11.5 / 590, lh 16",
+  "widget_name": "SF Pro 12 / 510, lh 14.32"
+ },
+ "geometry_vector": {
+  "icon": 64,
+  "icon_cell": [
+   64,
+   83
+  ],
+  "label_area": 19,
+  "column_pitch": 92.667,
+  "row_pitch": 100.33,
+  "widget": [
+   164,
+   164
+  ],
+  "widget_radius": 28,
+  "search": [
+   77,
+   30
+  ],
+  "dock_capsule": [
+   368,
+   103
+  ],
+  "dock_inset": 17,
+  "dock_icon_offset": 20,
+  "dock_pitch": 88.667,
+  "island": [
+   95,
+   36.667
+  ],
+  "status_bar": 62
+ },
+ "glass_recipe": {
+  "edge_inner_shadows": [
+   {
+    "color": "#282828",
+    "offset": -40,
+    "radius": 10,
+    "spread": -40,
+    "blend": "LINEAR_DODGE"
+   },
+   {
+    "color": "#282828",
+    "offset": 40,
+    "radius": 10,
+    "spread": -40,
+    "blend": "LINEAR_DODGE"
+   },
+   {
+    "color": "#282828",
+    "offset": -1.25,
+    "radius": 0.25,
+    "blend": "LINEAR_DODGE"
+   },
+   {
+    "color": "#282828",
+    "offset": 1.25,
+    "radius": 0.25,
+    "blend": "LINEAR_DODGE"
+   }
+  ],
+  "widget_bg_gradient": "LINEAR_DODGE #171717 -> #000000",
+  "note": "параметры эффекта GLASS в ките не раскрыты, блюр подбираем на устройстве"
+ }
 }

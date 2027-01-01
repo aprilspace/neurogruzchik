@@ -1,0 +1,266 @@
+{
+ "source": {
+  "file": "iOS and iPadOS 27 (Community)",
+  "key": "dz3w3TOW6uchDMdLphZKlt",
+  "node": "561:6199",
+  "node_name": "Widgets=Small",
+  "class_width_pt": 402.0,
+  "note": "значения точные для класса 402 pt; для 375 pt берём пропорции"
+ },
+ "canvas": {
+  "w": 402.0,
+  "h": 874.0
+ },
+ "status_bar": {
+  "bar": [
+   402.0,
+   62.0
+  ],
+  "time_text": {
+   "id": "I2971:30418;5465:16809",
+   "name": "Time",
+   "type": "TEXT",
+   "w": 38.0,
+   "h": 22.0,
+   "fills": [
+    "#FFFFFF"
+   ],
+   "text": {
+    "font": "SF Pro",
+    "size": 17.670000076293945,
+    "weight": 590,
+    "letterSpacing": 0.0,
+    "lineHeight": 22.0,
+    "chars": "9:41"
+   }
+  },
+  "island": {
+   "id": "I2971:30418;13188:19818",
+   "name": "Dynamic Island",
+   "type": "RECTANGLE",
+   "w": 95.0,
+   "h": 36.66659927368164,
+   "radius": 100.0,
+   "fills": [
+    "#000000"
+   ]
+  }
+ },
+ "icon_grid": {
+  "area": [
+   402.0,
+   642.0
+  ],
+  "row": [
+   342.0,
+   83.0
+  ],
+  "row_pitch": 100.33,
+  "icon": [
+   64.0,
+   64.0
+  ],
+  "icon_cell": [
+   64.0,
+   83.0
+  ],
+  "column_pitch": 92.667
+ },
+ "search_field": {
+  "frame": {
+   "id": "5593:10800",
+   "name": "Search Field",
+   "type": "FRAME",
+   "w": 77.0,
+   "h": 30.0,
+   "radius": 100.0
+  },
+  "glyph": {
+   "id": "5593:10802",
+   "name": "Search",
+   "type": "TEXT",
+   "w": 11.0,
+   "h": 16.0,
+   "fills": [
+    "#FFFFFF"
+   ],
+   "text": {
+    "font": "SF Pro",
+    "size": 11.5,
+    "weight": 590,
+    "letterSpacing": 0.0,
+    "lineHeight": 16.0,
+    "chars": "􀊫"
+   }
+  }
+ },
+ "dock": {
+  "frame": [
+   402.0,
+   140.0
+  ],
+  "capsule": {
+   "id": "13138:25449",
+   "name": "Dock",
+   "type": "FRAME",
+   "w": 368.0,
+   "h": 103.0
+  },
+  "icons": [
+   {
+    "id": "13138:25451",
+    "name": "App Icons",
+    "type": "INSTANCE",
+    "w": 64.0,
+    "h": 64.0
+   },
+   {
+    "id": "13138:25452",
+    "name": "App Icons",
+    "type": "INSTANCE",
+    "w": 64.0,
+    "h": 64.0
+   },
+   {
+    "id": "13138:25453",
+    "name": "App Icons",
+    "type": "INSTANCE",
+    "w": 64.0,
+    "h": 64.0
+   },
+   {
+    "id": "13138:25454",
+    "name": "App Icons",
+    "type": "INSTANCE",
+    "w": 64.0,
+    "h": 64.0
+   }
+  ]
+ },
+ "widget": {
+  "frame": {
+   "id": "5593:32314",
+   "name": "Widget",
+   "type": "INSTANCE",
+   "w": 164.0,
+   "h": 164.0,
+   "radius": 28.0
+  },
+  "name_text": {
+   "id": "I5593:32314;0:8902",
+   "name": "Widget Name",
+   "type": "TEXT",
+   "w": 79.0,
+   "h": 14.0,
+   "fills": [
+    "#FFFFFF"
+   ],
+   "effects": [
+    {
+     "type": "DROP_SHADOW",
+     "color": "#000000",
+     "alpha": 1.0,
+     "radius": 25.0,
+     "offset": {
+      "x": 0.0,
+      "y": 2.0
+     },
+     "blendMode": "NORMAL"
+    }
+   ],
+   "text": {
+    "font": "SF Pro",
+    "size": 12.0,
+    "weight": 510,
+    "letterSpacing": 0.0,
+    "lineHeight": 14.3203125,
+    "chars": "Widget Name"
+   }
+  },
+  "background": {
+   "id": "I5593:32314;10486:20765",
+   "name": "Background",
+   "type": "FRAME",
+   "w": 163.6699981689453,
+   "h": 163.6699981689453,
+   "radius": 28.0,
+   "fills": [
+    "#6155F5",
+    "GRADIENT_LINEAR[#171717 0 > #000000 1]"
+   ],
+   "effects": [
+    {
+     "type": "INNER_SHADOW",
+     "color": "#666666",
+     "alpha": 1.0,
+     "radius": 0.5,
+     "spread": -4.0,
+     "offset": {
+      "x": 0.0,
+      "y": -4.0
+     },
+     "blendMode": "LINEAR_DODGE"
+    },
+    {
+     "type": "INNER_SHADOW",
+     "color": "#666666",
+     "alpha": 1.0,
+     "radius": 0.5,
+     "spread": -4.0,
+     "offset": {
+      "x": 0.0,
+      "y": 4.0
+     },
+     "blendMode": "LINEAR_DODGE"
+    },
+    {
+     "type": "INNER_SHADOW",
+     "color": "#1A1A1A",
+     "alpha": 1.0,
+     "radius": 0.0,
+     "offset": {
+      "x": 0.0,
+      "y": -1.0
+     },
+     "blendMode": "LINEAR_DODGE"
+    },
+    {
+     "type": "INNER_SHADOW",
+     "color": "#1A1A1A",
+     "alpha": 1.0,
+     "radius": 0.0,
+     "offset": {
+      "x": 0.0,
+      "y": 1.0
+     },
+     "blendMode": "LINEAR_DODGE"
+    },
+    {
+     "type": "INNER_SHADOW",
+     "color": "#222222",
+     "alpha": 1.0,
+     "radius": 10.0,
+     "spread": -20.0,
+     "offset": {
+      "x": 0.0,
+      "y": -20.0
+     },
+     "blendMode": "LINEAR_DODGE"
+    },
+    {
+     "type": "INNER_SHADOW",
+     "color": "#222222",
+     "alpha": 1.0,
+     "radius": 10.0,
+     "spread": -20.0,
+     "offset": {
+      "x": 0.0,
+      "y": 20.0
+     },
+     "blendMode": "LINEAR_DODGE"
+    }
+   ]
+  }
+ },
+ "glass_effect": null
+}
