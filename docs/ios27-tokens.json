@@ -8,7 +8,8 @@
   "nodes": 38793,
   "named_styles": 86,
   "extracted": "2026-12-23",
-  "tool": "scripts/figma_extract_tokens.py"
+  "tool": "scripts/figma_extract_tokens.py",
+  "notes": "Файл читается токеном (HTTP 200); variables endpoint — 403 (нет скоупа file_variables:read)."
  },
  "colors": {
   "labels": {
@@ -68,7 +69,26 @@
    }
   },
   "fills": {
-   "tertiary": "#767680 @0.24",
+   "tertiary": {
+    "light": "#767680 @0.12",
+    "dark": "#767680 @0.24",
+    "status": "измерено"
+   },
+   "secondary": {
+    "light": "#787880 @0.16",
+    "dark": "#787880 @0.32",
+    "status": "светлая измерена, тёмная по шкале systemFill"
+   },
+   "primary": {
+    "light": "#787880 @0.20",
+    "dark": "#787880 @0.36",
+    "status": "по шкале systemFill"
+   },
+   "quaternary": {
+    "light": "#747480 @0.08",
+    "dark": "#747480 @0.18",
+    "status": "светлая измерена, тёмная по шкале"
+   },
    "control": "#787880 @0.16",
    "glass_small_dark": "#767680 @0.24",
    "glass_small_light": "#747480 @0.08"
@@ -575,9 +595,8 @@
   "list_group": 10
  },
  "unresolved": [
-  "Fills/Primary",
-  "Fills/Secondary",
-  "Backgrounds/Tertiary для светлой темы",
-  "часть Vibrant Fills"
+  "светлый Backgrounds/Tertiary (сетка свотчей: #FFFFFF, стиль в узлах отсутствует)",
+  "часть Vibrant Fills",
+  "variables API: нужен скоуп file_variables:read"
  ]
 }
