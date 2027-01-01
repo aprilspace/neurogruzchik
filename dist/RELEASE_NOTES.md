@@ -91,3 +91,12 @@
 - APK arm64-v8a, `com.aprilspace.neurogruzchik`, versionName 0.11.1, minSdk 26,
   targetSdk 35, подпись CN=NeuroGruzchik Release.
 - Размер 40 661 957 Б, sha256 `23af0ac1a05f109684c9d752feb65df63594672992b90dc7095e9e1ebfcbec1b`.
+
+## Выпуск
+
+- Тег `v0.12.0` на коммите `058062a`, APK собран локально `scripts/local_apk.sh`
+  (arm64-v8a, `versionName 0.12.0`, `targetSdk 35`), 40 670 149 байт.
+- Подпись: `CN=NeuroGruzchik Release, OU=Dev, O=NeuroGruzchik, C=RU`,
+  SHA-256 `d07cb5e5c4f389c48299f84dd1ff317eb840dd233bf47923701e1ef10ccbac27`.
+- SHA-256 APK: `14a4a74cf2cc7cc049f1b3d1d2e0e7c0b76cadf50d0cf66eebfacc0615132e32`.
+- Релиз: https://github.com/aprilspace/neurogruzchik/releases/tag/v0.12.0

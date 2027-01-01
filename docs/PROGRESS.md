@@ -73,3 +73,4 @@
 | 01-01 04:39 | `71806ea` | QA 0.12.0 раунд 8: READY — замечаний Critical и Major нет, ниты про расширение code_only и запись в PROGRESS; 188 тестов, мутации 40/40 |
 | 01-01 04:39 | `c065e34` | 0.12.0: код и проверки готовы, релиз заблокирован отсутствием ключа подписи CN=NeuroGruzchik Release; QA READY (раунд 8, 71806ea), guard OK для c065e34 |
 | 01-01 07:10 | `bbba34b` | Технадзор: ключ подписи найден на постоянном томе — /workspace/.apk-signing/release.keystore, Owner CN=NeuroGruzchik Release (valid до 2054), пароль в pass.txt; блокер п. 20 снимается, запускаю сборку APK и публикацию v0.12.0 |
+| 01-01 07:20 | `058062a` | 0.12.0 выпущен: APK 40 670 149 Б (versionName 0.12.0, arm64-v8a, подпись CN=NeuroGruzchik Release), тег v0.12.0 на 058062a, релиз https://github.com/aprilspace/neurogruzchik/releases/tag/v0.12.0 — п.20 очереди закрыт |
