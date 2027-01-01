@@ -2062,3 +2062,18 @@ watchOS 27» дал геометрию иконок: сетка 8×8 по 128 px
 в документации нет, — `docs/IOS27_STYLE.md` §15. Тайминги системных переходов закрыты,
 достаются только записью экрана.
 
+## Добор данных (23.12.2026)
+
+По анимациям добрано из DocC: дефолты Core Animation (`mass 1`, `stiffness 100`,
+`damping 10`), `settlingDuration`, `CASpringAnimation(perceptualDuration:bounce:)`,
+`UIView.animate(springDuration:)`, `UISpringTransition`-параметры, зум-переход
+`navigationTransition(.zoom(sourceID:in:))`. Закрытыми остаются только
+`Animation.systemOverlayDisappearanceDelay`, тайминги пуш/модальных переходов UIKit
+и значение `UINavigationControllerHideShowBarDuration` — достаются одной строкой на Mac
+(`print(Animation.systemOverlayDisappearanceDelay)`) или записью экрана.
+
+По цветам: Variables API кита отдаёт 403, значит `Fills/Primary`, `Fills/Secondary`
+и часть `Vibrant Fills` — только через Dev Mode или пипетку по скриншотам.
+
+Детали — `docs/IOS27_STYLE.md` §15.7 и §13.6.
+

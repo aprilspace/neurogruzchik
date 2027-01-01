@@ -2157,4 +2157,8 @@ apple-resources/reference-screens) главнее кита Figma и шаблон
 Анимации зафиксированы по официальным источникам (§15): пресеты .smooth/.snappy/.bouncy
 (0.5 с, bounce 0/0.15/0.3), spring(0.5/0.825), interactiveSpring(0.15/0.86/0.25) и формулы
 перевода в физику. Системные тайминги Apple не публикует — только запись экрана.
+Добор: CA-дефолты пружин (1/100/10), settlingDuration, CASpringAnimation(duration:bounce:),
+navigationTransition(.zoom) — в §15.7; закрытые константы Apple достаются только рантаймом
+или записью экрана. Variables API Figma отдаёт 403 — дыры в заливках закрываются Dev Mode
+или пипеткой.
 

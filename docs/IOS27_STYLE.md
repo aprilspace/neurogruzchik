@@ -680,9 +680,14 @@ destructive `#FF383C`. Поле ввода внутри алерта — r26, ф
 5. **Алерт, шторка, тумблер, поле**: метрики §13.5.
 
 Не разрешено в JSON (осталось плейсхолдером): `Fills/Primary`, `Fills/Secondary`,
-светлый `Backgrounds/Tertiary` и часть `Vibrant Fills` — эти значения в ките заданы
-через вложенные компоненты и в выгрузку не попали. Если понадобятся, доснимем точечно
-через Dev Mode.
+светлый `Backgrounds/Tertiary` и часть `Vibrant Fills` — эти значения заданы через
+вложенные компоненты и в выгрузку не попали. Добрать через Variables API не удалось:
+`/v1/files/<key>/variables/local` отдаёт **403** (нужен скоуп `file_variables:read`).
+Остаётся Dev Mode или пипетка по скриншотам владельца (§0, §10).
+
+Косвенная сверка: `Fills/Tertiary` в ките `#767680 @0.24` совпадает с тёмным
+`tertiarySystemFill`, а фон контрола `#787880 @0.16` — со светлым `secondarySystemFill`,
+то есть шкала заливок в iOS 27 та же, что у системных `UIColor.systemFill`-ов.
 
 ## 14. Шаблон иконок в Figma: детальный разбор (23.12.2026)
 
@@ -863,6 +868,7 @@ stiffness = (2π / duration)²
 
 Всё это закрывается только записью экрана владельца: 240 fps, покадровый разбор,
 как в §10, но по времени. Пока записи нет — работаем по таблице §15.4.
+Что удалось добрать дополнительно — §15.7.
 
 Ссылки:
 
@@ -874,3 +880,34 @@ stiffness = (2π / duration)²
 - `https://developer.apple.com/documentation/swiftui/view/glasseffectid(_:in:)`, `.../glasseffect(_:in:)`
 - `https://developer.apple.com/videos/play/wwdc2023/10158` (Animate with springs)
 - `https://developer.apple.com/design/human-interface-guidelines/motion` (Motion: «make motion optional», «let people cancel motion»)
+
+### 15.7. Дополнение: что добрано после §15.1–15.6
+
+Ещё раз прошёл по DocC (JSON-endpoint) и WWDC. Новое, чего не было выше:
+
+| Что | Значение / API | Источник |
+|---|---|---|
+| Core Animation, физика по умолчанию | `mass = 1`, `stiffness = 100`, `damping = 10` | DocC `CASpringAnimation.mass / .stiffness / .damping` |
+| `settlingDuration` | вычисляется из параметров; в примере DocC: `duration 2 с`, `damping 5` → оседание ≈ **2.85 с**; `damping 15` → чуть больше **1 с** | DocC `CASpringAnimation.settlingDuration` |
+| Модель duration/bounce в Core Animation | `CASpringAnimation(perceptualDuration:bounce:)` — те же две ручки, что в SwiftUI (iOS 17+) | DocC `perceptualDuration`, `bounce` |
+| UIKit-зеркало SwiftUI-пружины | `UIView.animate(springDuration: 0.5) { … }` | WWDC24 «Enhance your UI animations and transitions» |
+| UIKit-пружина через отношение | `UISpringTimingParameters(dampingRatio:)` — только ζ, начальная скорость = 0 | DocC `UISpringTimingParameters` |
+| Морфинг перехода из элемента | `navigationTransition(.zoom(sourceID:in:))` + `matchedTransitionSource(id:in:)` | DocC + WWDC25 323 |
+| Константа анимации навбара | `UINavigationControllerHideShowBarDuration` — константа задокументирована, **значение не публикуется** (в сообществе называют 0.2 с, не подтверждено) | DocC + Stack Overflow |
+| Дефолтная длительность транзакции CA | `CATransaction.animationDuration()` — значение в документации не указано | DocC |
+
+Практический вывод по закрытым константам: их можно получить точно, но только не из
+документации — либо замером записи экрана (240 fps), либо на Mac с Xcode одной строкой:
+
+```swift
+print(Animation.systemOverlayDisappearanceDelay)   // секунды
+print(Animation.systemOverlayDisappearance)
+```
+
+Пока такого замера нет, в коде используем §15.4 и держим эти два значения в одном месте
+(константы темы), чтобы заменить одной правкой.
+
+Отдельно: `Fills/Primary`, `Fills/Secondary` и часть `Vibrant Fills` из кита добрать
+не удалось — Variables API отдаёт 403 (§13.6). Тут поможет только Dev Mode или пипетка
+по скриншотам.
+
