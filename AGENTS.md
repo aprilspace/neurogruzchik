@@ -561,6 +561,23 @@ python3 scripts/check_persist.py
    интерфейса. Мелкие правки тестов, комментариев, документации и одиночные исправления
    релизом не оформляются — они копятся в `main` и входят в следующий крупный релиз.
 
+### Грабли выкладки (проверено 23.12.2026, v0.22.0)
+
+`dist/` в `.gitignore`, но `scripts/release_notes_check.py` требует, чтобы первая строка
+`dist/RELEASE_NOTES.md` была «# vX.Y.Z — <этап>» нового тега. Если забыть — `release_now.sh`
+доходит до шага 6 (тег и APK уже сделаны, `main` запушен) и отказывает. Тогда релиз
+докладывается вручную, без пересборки:
+
+```
+export GH_TOKEN="$OpenHandsCloudFreeDeepSeek"
+NOTES=$(bash scripts/release_notes_build.sh vX.Y.Z)
+gh release create vX.Y.Z /workspace/.build/dist/neurogruzchik-arm64-v8a.apk \
+  /workspace/.build/dist/SHA256SUMS.txt --repo aprilspace/neurogruzchik \
+  --title "Нейрогрузчик vX.Y.Z — ARM64 APK" --notes-file "$NOTES"
+bash scripts/progress.sh "выложен APK vX.Y.Z (<sha256 первых 12>)"
+bash scripts/apk_drift.sh
+```
+
 ## Требования к интерфейсу (v0.2+)
 
 - Два режима: **Рабочий** (по умолчанию; минимум кнопок и настроек, крупные элементы) и
