@@ -446,6 +446,28 @@ enum RouteAfterEdit {
 
 /// Карту перерисовываем при любом решении, кроме `Drop`: убранный маршрут уже
 /// перерисовал `drop_open_route`.
+/// Место ячейки по виду контейнера: у стеллажа отсек и полка важны, у кучи — нет,
+/// иначе «Забрать всё» в куче не нашло бы ни одного ролика.
+fn cell_location_for(container: &str, rack: bool, section: u32, level: u8) -> Location {
+    if rack {
+        Location {
+            container: container.to_string(),
+            storage: StorageKind::Rack,
+            section,
+            level,
+            note: String::new(),
+        }
+    } else {
+        Location {
+            container: container.to_string(),
+            storage: StorageKind::Pile,
+            section: 0,
+            level: 0,
+            note: String::new(),
+        }
+    }
+}
+
 fn map_needs_redraw(verdict: RouteAfterEdit) -> bool {
     verdict != RouteAfterEdit::Drop
 }
@@ -1001,6 +1023,47 @@ impl Controller {
             selected,
             taken: r.status == RollStatus::Issued,
         }
+    }
+
+    /// Место открытой ячейки: контейнер, отсек и полка для стеллажа, контейнер — для
+    /// кучи. По нему «Забрать всё» находит ролики (QA-идея из `docs/IDEAS.md`).
+    fn cell_location(&self) -> Location {
+        let id = self.state.browse_container_id.clone();
+        let rack = self
+            .state
+            .board
+            .territory
+            .container(&id)
+            .map(|c| c.kind.has_racks())
+            .unwrap_or(false);
+        cell_location_for(&id, rack, self.state.browse_section, self.state.browse_level)
+    }
+
+    /// «Забрать всё» в открытой ячейке: шаг отмены на каждый ролик, поэтому «Отменить»
+    /// возвращает их по одному, как ручные нажатия.
+    fn take_cell_all(&mut self) {
+        if self.state.browse_container_id.is_empty() {
+            self.toast("Сначала откройте контейнер");
+            return;
+        }
+        let now = neurocore::now_ts();
+        let at = self.cell_location();
+        let undos = self.state.board.take_cell(&at, now);
+        if undos.is_empty() {
+            self.toast("В этой ячейке нечего забирать: роликов нет или они уже выданы");
+            return;
+        }
+        let mut ids: Vec<String> = Vec::new();
+        for u in undos {
+            self.state.record_take(u.clone());
+            self.state.undos.insert(u.roll_id.clone(), u.clone());
+            ids.push(u.roll_id);
+        }
+        self.after_change();
+        self.toast(&format!(
+            "Забрал всё в ячейке: {} (кнопка «Отмена» вернёт по одному)",
+            ids.join(", ")
+        ));
     }
 
     fn cell_roll_row(&self, r: &Roll) -> RollRow {
@@ -2891,6 +2954,15 @@ impl Controller {
             ui.on_roll_take_toggle(move |id| {
                 let mut s = cc.borrow_mut();
                 s.take_toggle(&id);
+            });
+        }
+
+        // «Забрать всё» в открытой ячейке.
+        {
+            let cc = c.clone();
+            ui.on_cell_take_all(move || {
+                let mut s = cc.borrow_mut();
+                s.take_cell_all();
             });
         }
 
@@ -4860,6 +4932,36 @@ mod tests {
 
     /// QA 0.12.0 раунд 4, M1: список проходов строится отдельно от карты и переживает
     /// правку расстояний на экране, где карты нет.
+    #[test]
+    fn cell_location_follows_container_kind() {
+        let rack = cell_location_for("K01", true, 3, 2);
+        assert_eq!(rack.container, "K01");
+        assert_eq!(rack.storage, StorageKind::Rack);
+        assert_eq!((rack.section, rack.level), (3, 2));
+        let pile = cell_location_for("K02", false, 3, 2);
+        assert_eq!(pile.storage, StorageKind::Pile);
+        assert_eq!(
+            (pile.section, pile.level),
+            (0, 0),
+            "у кучи отсек и полка нулевые, иначе ролики не найдутся"
+        );
+    }
+
+    #[test]
+    fn cell_take_all_is_wired_to_the_cell_screen() {
+        let join = |parts: &[&str]| parts.concat();
+        let src = include_str!("lib.rs");
+        let body = squash(fn_body(&code_only(&src), "fn take_cell_all(&mut self) {"));
+        assert!(body.contains(&join(&["self.state.board.take_", "cell(&at, now)"])), "забирает ролики ячейки");
+        assert!(body.contains(&join(&["self.state.record_", "take(u.clone())"])), "шаг отмены в стек");
+        assert!(body.contains(&join(&["self.", "after_change();"])), "экран обновляется");
+        assert!(body.contains("cell_location()"), "место берётся из открытой ячейки");
+        let ui = include_str!("../ui/app.slint");
+        assert!(ui.contains("callback cell_take_all();"), "кнопка есть в разметке");
+        assert_eq!(ui.matches("Забрать всё").count(), 2, "стеллаж и куча");
+        assert!(src.contains(&join(&["ui.on_cell_", "take_all(move ||"])), "обработчик подключён");
+    }
+
     #[test]
     fn edge_rows_describe_every_passage() {
         let mut t = neurocore::territory::seed_territory();

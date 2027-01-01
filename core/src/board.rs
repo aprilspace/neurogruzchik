@@ -363,6 +363,23 @@ impl Board {
         })
     }
 
+    /// Ролики ячейки, которые ещё не выданы: та же ячейка, статус не `Issued`.
+    /// Порядок — порядок ролей в реестре, чтобы «Забрать всё» шло сверху вниз по списку.
+    pub fn rolls_in_cell(&self, at: &Location) -> Vec<String> {
+        self.rolls
+            .iter()
+            .filter(|r| same_cell(&r.location, at) && r.status != RollStatus::Issued)
+            .map(|r| r.id.clone())
+            .collect()
+    }
+
+    /// «Забрал» для всех роликов ячейки: шаг отмены на каждый ролик, поэтому «Отменить»
+    /// снимает их по одному и в обратном порядке, как ручные нажатия.
+    pub fn take_cell(&mut self, at: &Location, now: i64) -> Vec<TakeUndo> {
+        let ids = self.rolls_in_cell(at);
+        ids.iter().filter_map(|id| self.take_roll(id, now)).collect()
+    }
+
     /// Возврат ролика на прежнее место при отмене шага. Место не проверяется: оно было
     /// допустимым в момент шага, а схема территории с тех пор могла измениться.
     pub fn restore_roll_location(
@@ -912,6 +929,17 @@ impl Board {
 }
 
 /// Проверка корректности места хранения для текущей схемы территории.
+/// Одна ли это ячейка: у стеллажа совпадают контейнер, отсек и полка, у кучи — только
+/// контейнер (отсек и полка у кучи нулевые, ролики различаются подписью).
+pub fn same_cell(a: &Location, b: &Location) -> bool {
+    a.container == b.container
+        && a.storage == b.storage
+        && match a.storage {
+            StorageKind::Rack => a.section == b.section && a.level == b.level,
+            StorageKind::Pile => true,
+        }
+}
+
 pub fn validate_location(t: &Territory, loc: &Location) -> Result<(), String> {
     let c = t.container(&loc.container).ok_or_else(|| format!("Контейнер «{}» не найден на схеме", loc.container))?;
     match c.kind {
@@ -1178,6 +1206,81 @@ mod tests {
         let r = imported.route_for_rolls(&["Р-003".into()]);
         assert_eq!(r.stops.len(), 1);
         assert_eq!(r.unreachable.len(), 0);
+    }
+
+    /// Ячейка стеллажа с роликами из демо-данных: (контейнер, отсек, полка).
+    fn demo_rack_cell(b: &Board) -> Location {
+        b.rolls
+            .iter()
+            .map(|r| r.location.clone())
+            .find(|l| l.storage == StorageKind::Rack)
+            .expect("в демо-данных есть ролик на стеллаже")
+    }
+
+    #[test]
+    fn rolls_in_cell_takes_only_that_cell() {
+        let b = fresh_board();
+        let at = demo_rack_cell(&b);
+        let ids = b.rolls_in_cell(&at);
+        assert!(!ids.is_empty(), "в демо-ячейке есть ролики");
+        for id in &ids {
+            let r = b.roll(id).unwrap();
+            assert!(same_cell(&r.location, &at), "{id} лежит в другой ячейке");
+            assert_ne!(r.status, RollStatus::Issued);
+        }
+        let expected = b
+            .rolls
+            .iter()
+            .filter(|r| same_cell(&r.location, &at) && r.status != RollStatus::Issued)
+            .count();
+        assert_eq!(ids.len(), expected, "ровно ролики этой ячейки");
+        let other = b
+            .rolls
+            .iter()
+            .find(|r| !same_cell(&r.location, &at))
+            .map(|r| r.id.clone());
+        if let Some(other) = other {
+            assert!(!ids.contains(&other), "чужой ролик в списке ячейки");
+        }
+    }
+
+    #[test]
+    fn take_cell_issues_every_roll_and_undo_returns_one_by_one() {
+        let mut b = fresh_board();
+        let at = demo_rack_cell(&b);
+        let ids = b.rolls_in_cell(&at);
+        let undos = b.take_cell(&at, 1_700_000_100);
+        assert_eq!(undos.len(), ids.len(), "шаг отмены на каждый ролик");
+        for id in &ids {
+            assert_eq!(b.roll(id).unwrap().status, RollStatus::Issued, "{id} выдан");
+        }
+        assert!(b.rolls_in_cell(&at).is_empty(), "второй раз забирать нечего");
+        for u in undos.iter().rev() {
+            assert!(b.undo_take_roll(u, 1_700_000_200), "отмена {}", u.roll_id);
+            assert_ne!(b.roll(&u.roll_id).unwrap().status, RollStatus::Issued);
+        }
+        assert_eq!(b.rolls_in_cell(&at).len(), ids.len(), "все вернулись в ячейку");
+    }
+
+    #[test]
+    fn same_cell_pile_matches_whole_container() {
+        let mut b = fresh_board();
+        let pile = b
+            .rolls
+            .iter()
+            .map(|r| r.location.clone())
+            .find(|l| l.storage == StorageKind::Pile)
+            .expect("в демо-данных есть ролик в куче");
+        let mut other = pile.clone();
+        other.note = "у входа".to_string();
+        assert!(same_cell(&pile, &other), "куча — весь контейнер");
+        let mut rack_neighbour = pile.clone();
+        rack_neighbour.storage = StorageKind::Rack;
+        rack_neighbour.section = 1;
+        rack_neighbour.level = 1;
+        assert!(!same_cell(&pile, &rack_neighbour), "стеллаж и куча — разные ячейки");
+        let taken = b.take_cell(&pile, 1_700_000_300);
+        assert_eq!(taken.len(), b.rolls.iter().filter(|r| r.location.storage == StorageKind::Pile).count());
     }
 
     #[test]
