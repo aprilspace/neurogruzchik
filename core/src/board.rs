@@ -1225,8 +1225,11 @@ mod tests {
         assert!(!ids.is_empty(), "в демо-ячейке есть ролики");
         for id in &ids {
             let r = b.roll(id).unwrap();
-            assert!(same_cell(&r.location, &at), "{id} лежит в другой ячейке");
-            assert_ne!(r.status, RollStatus::Issued);
+            assert_eq!(r.location.container, at.container, "{id}: другой контейнер");
+            assert_eq!(r.location.storage, at.storage, "{id}: другой вид хранения");
+            assert_eq!(r.location.section, at.section, "{id}: другой отсек");
+            assert_eq!(r.location.level, at.level, "{id}: другая полка");
+            assert_ne!(r.status, RollStatus::Issued, "{id}: уже выдан");
         }
         let expected = b
             .rolls
@@ -1242,6 +1245,66 @@ mod tests {
         if let Some(other) = other {
             assert!(!ids.contains(&other), "чужой ролик в списке ячейки");
         }
+    }
+
+    /// Две разные ячейки одного стеллажа: (первая, вторая). Нужны, чтобы проверить
+    /// разделение по полке и «забрать всё» больше одного ролика.
+    fn two_cells(b: &Board) -> (Location, Location) {
+        let base = demo_rack_cell(b);
+        let c = b.territory.container(&base.container).expect("контейнер есть");
+        let first = Location {
+            container: base.container.clone(),
+            storage: StorageKind::Rack,
+            section: 1,
+            level: 1,
+            note: String::new(),
+        };
+        let second = if c.shelf_count() >= 2 {
+            Location {
+                level: 2,
+                ..first.clone()
+            }
+        } else {
+            Location {
+                section: 2.min(c.bays().max(2)),
+                ..first.clone()
+            }
+        };
+        assert_ne!(
+            (first.section, first.level),
+            (second.section, second.level),
+            "ячейки должны различаться"
+        );
+        (first, second)
+    }
+
+    #[test]
+    fn rolls_in_cell_separates_cells_and_takes_every_roll() {
+        let mut b = fresh_board();
+        let (first, second) = two_cells(&b);
+        let ids: Vec<String> = b.rolls.iter().take(3).map(|r| r.id.clone()).collect();
+        let now = 1_700_000_400;
+        for id in ids.iter().take(2) {
+            b.move_roll(id, first.clone(), "", now).expect("первая ячейка");
+        }
+        b.move_roll(&ids[2], second.clone(), "", now)
+            .expect("вторая ячейка");
+
+        let in_cell = b.rolls_in_cell(&first);
+        assert_eq!(in_cell.len(), 2, "в ячейке ровно два ролика: {in_cell:?}");
+        assert_eq!(in_cell, vec![ids[0].clone(), ids[1].clone()]);
+        assert!(
+            !in_cell.contains(&ids[2]),
+            "ролик с другой полки не должен попасть в ячейку"
+        );
+
+        let undos = b.take_cell(&first, now + 1);
+        assert_eq!(undos.len(), 2, "забираются оба ролика ячейки");
+        assert_ne!(
+            b.roll(&ids[2]).unwrap().status,
+            RollStatus::Issued,
+            "ролик с другой полки не забран"
+        );
     }
 
     #[test]
