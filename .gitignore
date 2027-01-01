@@ -29,3 +29,9 @@ target/
 
 # Готовые APK и SHA256 (локальная сборка)
 dist/
+
+# ресурсы Apple Design Resources: держим локально, в git не кладём (лицензия LYL142)
+*.dmg
+*.psd
+*.ai
+Apple Design Resources/
