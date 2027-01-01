@@ -479,6 +479,9 @@ component DockItem inherits Rectangle {
     // поэтому на узком экране иконки сжимаются вместе с капсулой, а не вылезают.
     in property <float> s: 1.0;
     in property <length> tile: 60.06px;
+    // Плитка, нарисованная Skia (glass::dock_tile): сквиркл n=4.38 §11.2, стекло,
+    // кромка и глиф в пикселях экрана. Пусто — рисуем запасной вид средствами Slint.
+    in property <image> tile_img;
     // Плитка эталонного дока: 60.06 pt, скругление 22.5% (squircle §10.1),
     // градиент #1F1F1F -> #0F0F0F со светлой верхней кромкой (§10.2, §10.3).
     width: root.tile;
@@ -493,8 +496,14 @@ component DockItem inherits Rectangle {
         width: root.tile;
         height: root.tile;
         border-radius: 13.5px * root.s;
-        background: @linear-gradient(180deg, #212121 0%, #131313 55%, #0F0F0F 100%);
+        background: transparent;
         clip: true;
+        if root.tile_img.width > 0 : Image {
+            width: 100%;
+            height: 100%;
+            source: root.tile_img;
+            image-fit: fill;
+        }
         states [
             pressed when ta.pressed : {
                 x: 0.9px * root.s;
@@ -507,28 +516,28 @@ component DockItem inherits Rectangle {
         animate width, height, x, y, border-radius { duration: 120ms; easing: ease-out; }
 
         // верхний блик плитки
-        Rectangle {
+        if root.tile_img.width == 0 : Rectangle {
             x: 1px * root.s; y: 0.6px * root.s;
             width: parent.width - 2px * root.s; height: parent.height * 0.42;
             border-radius: 13px * root.s;
             background: @linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.00) 100%);
         }
         // светлая кромка по контуру
-        Rectangle {
+        if root.tile_img.width == 0 : Rectangle {
             width: 100%; height: 100%;
             border-radius: 13.5px * root.s;
             border-width: 0.7px;
             border-color: rgba(255, 255, 255, 0.14);
             background: transparent;
         }
-        DockGlyph {
+        if root.tile_img.width == 0 : DockGlyph {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             kind: root.glyph;
             tint: root.accent;
         }
-        // активная вкладка: стеклянная подсветка поверх плитки
-        if root.active : Rectangle {
+        // активная вкладка: стеклянная подсветка поверх плитки (у растра — внутри)
+        if root.active && root.tile_img.width == 0 : Rectangle {
             width: 100%; height: 100%;
             border-radius: 13.5px * root.s;
             background: @linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.06) 100%);
@@ -558,6 +567,10 @@ component DockItem inherits Rectangle {
 
 component GlassDock inherits Rectangle {
     in property <image> material;
+    in property <image> tile0;
+    in property <image> tile1;
+    in property <image> tile2;
+    in property <image> tile3;
     in property <bool> with_labels: true;
     in property <int> active: 0;
     callback pick(int);
@@ -603,10 +616,10 @@ component GlassDock inherits Rectangle {
         padding-right: root.pad;
         alignment: center;
         spacing: root.gap;
-        DockItem { s: root.s; tile: root.tile; glyph: 0; accent: #F2C14E; label: "Главная"; active: root.active == 0; with_label: root.with_labels; clicked => { root.pick(0); } }
-        DockItem { s: root.s; tile: root.tile; glyph: 1; accent: #30D158; label: "Ролики"; active: root.active == 1; with_label: root.with_labels; clicked => { root.pick(1); } }
-        DockItem { s: root.s; tile: root.tile; glyph: 2; accent: #0A84FF; label: "Задания"; active: root.active == 2; with_label: root.with_labels; clicked => { root.pick(2); } }
-        DockItem { s: root.s; tile: root.tile; glyph: 3; accent: #BF5AF2; label: "Ещё"; active: root.active == 3; with_label: root.with_labels; clicked => { root.pick(3); } }
+        DockItem { s: root.s; tile: root.tile; tile_img: root.tile0; glyph: 0; accent: #F2C14E; label: "Главная"; active: root.active == 0; with_label: root.with_labels; clicked => { root.pick(0); } }
+        DockItem { s: root.s; tile: root.tile; tile_img: root.tile1; glyph: 1; accent: #30D158; label: "Ролики"; active: root.active == 1; with_label: root.with_labels; clicked => { root.pick(1); } }
+        DockItem { s: root.s; tile: root.tile; tile_img: root.tile2; glyph: 2; accent: #0A84FF; label: "Задания"; active: root.active == 2; with_label: root.with_labels; clicked => { root.pick(2); } }
+        DockItem { s: root.s; tile: root.tile; tile_img: root.tile3; glyph: 3; accent: #BF5AF2; label: "Ещё"; active: root.active == 3; with_label: root.with_labels; clicked => { root.pick(3); } }
     }
 }
 
@@ -618,6 +631,16 @@ export component MainWindow inherits Window {
     // Стекло капсулы навигации, нарисованное Skia (glass/src/lib.rs). Пусто — работает
     // обычная заливка: на хосте и в превью Skia не подключена.
     in property <image> glass_nav;
+    // Плитки капсулы, нарисованные Skia под плотность экрана (glass::dock_tile).
+    in-out property <image> dock_tile0;
+    in-out property <image> dock_tile1;
+    in-out property <image> dock_tile2;
+    in-out property <image> dock_tile3;
+    // Размер плитки в пунктах: Rust рисует растр ровно в этих пикселях, поэтому
+    // иконка не зависит от плотности и от ширины экрана.
+    out property <float> dock_tile_pt: (root.nav_labels ? 54.0 : 60.06) * (root.dock_w / 341px);
+    // Активная вкладка капсулы: её плитка рисуется светлее.
+    out property <int> dock_active: root.screen == 1 ? 1 : (root.screen == 3 || root.screen == 4 ? 2 : (root.screen == 7 ? 3 : 0));
     // Подписи под иконками капсулы; значение хранит Rust (настройка «Ещё»).
     in-out property <bool> nav_labels: true;
     // Пока Rust снимает кадр для стекла, капсула не рисуется: иначе в снимке
@@ -634,6 +657,7 @@ export component MainWindow inherits Window {
     // значит и снимок для стекла надо пересобрать.
     changed width => { root.dock_refresh(); }
     changed height => { root.dock_refresh(); }
+    changed dock_active => { root.dock_refresh(); }
     // 0 Главная, 1 Ролики, 2 Карточка, 3 Задания, 4 Задание, 5 Маршрут,
     // 6 Карта, 7 Ещё, 8 Редактор расстояний, 9 Мастер места, 10 Схема контейнера,
     // 11 Выбор роликов для задания, 12 Сканер этикетки, 13 Фото этикетки, 14 Редактор схемы
@@ -2211,8 +2235,12 @@ export component MainWindow inherits Window {
         width: root.dock_w;
         height: root.dock_h;
         material: root.glass_nav;
+        tile0: root.dock_tile0;
+        tile1: root.dock_tile1;
+        tile2: root.dock_tile2;
+        tile3: root.dock_tile3;
         with_labels: root.nav_labels;
-        active: root.screen == 1 ? 1 : (root.screen == 3 || root.screen == 4 ? 2 : (root.screen == 7 ? 3 : 0));
+        active: root.dock_active;
         pick(code) => {
             if (code == 0) { root.nav(0); }
             else if (code == 1) { root.nav(1); }

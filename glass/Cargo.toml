@@ -8,3 +8,5 @@ license = "MIT"
 
 [dependencies]
 skia-safe = "0.157"
+# Нужен только генератору значков (src/bin/gen_app_icons.rs): PNG без лишних кодеков.
+image = { version = "0.25", default-features = false, features = ["png"] }

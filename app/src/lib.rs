@@ -4069,12 +4069,15 @@ impl Controller {
             });
         }
 
-        // Стекло капсулы перерисовывается по живому кадру (S2).
-        #[cfg(target_os = "android")]
+        // Плитки капсулы перерисовываются при смене геометрии и активной вкладки;
+        // стекло по живому кадру — только там, где есть Skia (S2).
         {
             let cc = c.clone();
             ui.on_dock_refresh(move || {
-                schedule_dock_glass(&cc.borrow().ui.as_weak());
+                let s = cc.borrow();
+                refresh_dock_tiles(&s.ui);
+                #[cfg(target_os = "android")]
+                schedule_dock_glass(&s.ui.as_weak());
             });
         }
 
@@ -4086,6 +4089,7 @@ impl Controller {
                 s.state.board.territory.settings.nav_labels = on;
                 s.state.persist();
                 s.ui.set_nav_labels(on);
+                refresh_dock_tiles(&s.ui);
                 #[cfg(target_os = "android")]
                 schedule_dock_glass(&s.ui.as_weak());
             });
@@ -5783,14 +5787,14 @@ mod tests {
     #[test]
     fn dock_region_пересчитывается_в_пиксели_кадра() {
         let geom = (24.5, 696.3, 341.0, 92.0);
-        let (x, _, w, _) = dock_region_px(geom, 2.625, (1080, 2340), (1080, 2340));
-        assert!((x - 24.5 * 2.625).abs() < 0.01, "x {x}");
-        assert!((w - 341.0 * 2.625).abs() < 0.01, "ширина {w}");
+        let r = glass::region_px(geom, 2.625, (1080, 2340), (1080, 2340));
+        assert!((r.x - 24.5 * 2.625).abs() < 0.01, "x {}", r.x);
+        assert!((r.width - 341.0 * 2.625).abs() < 0.01, "ширина {}", r.width);
 
         // Снимок всей поверхности в 2× больше окна — координаты тоже в 2× больше.
-        let (_, y, w, _) = dock_region_px(geom, 2.625, (1080, 2340), (2160, 4680));
-        assert!((w - 341.0 * 2.625 * 2.0).abs() < 0.01, "ширина {w}");
-        assert!((y - 696.3 * 2.625 * 2.0).abs() < 0.06, "y {y}");
+        let r = glass::region_px(geom, 2.625, (1080, 2340), (2160, 4680));
+        assert!((r.width - 341.0 * 2.625 * 2.0).abs() < 0.01, "ширина {}", r.width);
+        assert!((r.y - 696.3 * 2.625 * 2.0).abs() < 0.06, "y {}", r.y);
     }
 
     /// Подписи капсулы: 12 pt по §10.3 и активная — плотнее (600 против 500).
@@ -5829,6 +5833,7 @@ mod tests {
 /// остаётся обычная заливка панели.
 #[cfg(target_os = "android")]
 fn install_glass(ui: &MainWindow) {
+    refresh_dock_tiles(ui);
     // Растр под плотность экрана: иначе на 2x/3.5x стекло растягивается и мылится.
     let scale = ui.window().scale_factor();
     let dock = glass::Region {
@@ -5861,21 +5866,31 @@ fn install_glass(ui: &MainWindow) {
 /// Область капсулы в пикселях кадра. Кадр и окно могут отличаться по размеру
 /// (снимок всей поверхности против размера окна), поэтому пересчёт идёт через их
 /// отношение, а не только через `scale_factor`.
-fn dock_region_px(
-    geom: (f32, f32, f32, f32),
-    scale: f32,
-    window_px: (u32, u32),
-    frame: (u32, u32),
-) -> (f32, f32, f32, f32) {
-    let kx = if window_px.0 > 0 { frame.0 as f32 / window_px.0 as f32 } else { 1.0 };
-    let ky = if window_px.1 > 0 { frame.1 as f32 / window_px.1 as f32 } else { 1.0 };
-    let (left, top, width, height) = geom;
-    (
-        left * scale * kx,
-        top * scale * ky,
-        width * scale * kx,
-        height * scale * ky,
-    )
+/// Плитки капсулы: сквиркл-маска §11.2, стеклянная заливка, кромка и глиф рисуются
+/// Skia сразу в пикселях экрана. Поэтому иконка одинаково чёткая на 2x…3.5x, край
+/// не «мылится» растягиванием, а от GPU ничего не зависит — путь растра на CPU.
+fn refresh_dock_tiles(ui: &MainWindow) {
+    let scale = ui.window().scale_factor();
+    let size_pt = ui.get_dock_tile_pt();
+    if !(8.0..=200.0).contains(&size_pt) {
+        return;
+    }
+    let active = ui.get_dock_active();
+    let make = |glyph: glass::Glyph, tint: [u8; 3], index: i32| {
+        let (w, h, rgba) = glass::dock_tile(glass::Tile {
+            size_pt,
+            scale,
+            glyph,
+            tint,
+            active: index == active,
+        });
+        let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, w, h);
+        slint::Image::from_rgba8_premultiplied(buffer)
+    };
+    ui.set_dock_tile0(make(glass::Glyph::Home, [0xF2, 0xC1, 0x4E], 0));
+    ui.set_dock_tile1(make(glass::Glyph::Rolls, [0x30, 0xD1, 0x58], 1));
+    ui.set_dock_tile2(make(glass::Glyph::Tasks, [0x0A, 0x84, 0xFF], 2));
+    ui.set_dock_tile3(make(glass::Glyph::More, [0xBF, 0x5A, 0xF2], 3));
 }
 
 /// Материал капсулы по живому кадру экрана: Skia размывает то, что реально лежит
@@ -5901,9 +5916,7 @@ fn refresh_dock_glass(ui: &slint::Weak<MainWindow>) {
     // как байты без копирования миллиона пикселей.
     let bytes = unsafe { std::slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), pixels.len() * 4) };
     let frame_size = (frame.width(), frame.height());
-    let (rx, ry, rw, rh) =
-        dock_region_px(geom, scale, (window_px.width, window_px.height), frame_size);
-    let region = glass::Region { x: rx, y: ry, width: rw, height: rh };
+    let region = glass::region_px(geom, scale, (window_px.width, window_px.height), frame_size);
     let Some((w, h, rgba)) = glass::dock_panel_from_screen(bytes, frame.width(), frame.height(), region)
     else {
         return;

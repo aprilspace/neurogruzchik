@@ -14,6 +14,10 @@ use skia_safe::{
     PaintStyle, PathBuilder, PathFillType, Point, RRect, Rect, TileMode, Vector,
 };
 
+pub mod icon;
+pub mod tile;
+pub use tile::{dock_tile, Glyph, Tile};
+
 /// Размеры и материал стекла в физических пикселях.
 #[derive(Clone, Copy, Debug)]
 pub struct Glass {
@@ -369,6 +373,27 @@ pub fn dock_panel_for(region: Region) -> (u32, u32, Vec<u8>) {
 ///
 /// `frame` — RGBA прямых альф из `slint::Window::take_snapshot()`, `region` —
 /// место капсулы в тех же пикселях. `None` — кадр не подошёл по размеру.
+/// Пиксели кадра для области капсулы: геометрия приходит из Slint в логических
+/// пикселях (pt), а снимок окна — в физических, причём размер снимка не обязан
+/// совпадать с окном. Поэтому пересчёт идёт через отношение кадра к окну, иначе
+/// стекло уезжает и растягивается на другой плотности.
+pub fn region_px(
+    geom: (f32, f32, f32, f32),
+    scale: f32,
+    window_px: (u32, u32),
+    frame_px: (u32, u32),
+) -> Region {
+    let kx = if window_px.0 > 0 { frame_px.0 as f32 / window_px.0 as f32 } else { 1.0 };
+    let ky = if window_px.1 > 0 { frame_px.1 as f32 / window_px.1 as f32 } else { 1.0 };
+    let (left, top, width, height) = geom;
+    Region {
+        x: left * scale * kx,
+        y: top * scale * ky,
+        width: width * scale * kx,
+        height: height * scale * ky,
+    }
+}
+
 pub fn dock_panel_from_screen(
     frame: &[u8],
     frame_width: u32,

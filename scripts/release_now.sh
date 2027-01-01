@@ -67,12 +67,14 @@ else
 fi
 
 echo "== 6/6 релиз"
+NOTES_FINAL=$(bash scripts/release_notes_build.sh "$tag") || exit 1
+echo "текст релиза: $NOTES_FINAL"
 if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
   gh release upload "$tag" "$APK" "$SUMS" --repo "$REPO" --clobber || exit 1
 else
   gh release create "$tag" "$APK" "$SUMS" --repo "$REPO" \
      --title "Нейрогрузчик $tag — ARM64 APK" \
-     --notes-file dist/RELEASE_NOTES.md || exit 1
+     --notes-file "$NOTES_FINAL" || exit 1
 fi
 
 bash scripts/progress.sh "выложен APK $tag ($(sha256sum "$APK" | cut -c1-12)…)" || true

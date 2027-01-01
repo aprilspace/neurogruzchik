@@ -1,0 +1,428 @@
+//! Плитка-иконка нижней капсулы: маска-сквиркл, стекло и глиф — растром Skia.
+//!
+//! Почему не средствами Slint, как было до v0.21.0:
+//! - `border-radius` даёт круговую дугу, а маска иконок iOS — суперэллипс
+//!   `|x|ⁿ + |y|ⁿ = 1` при n = 4.38 (§11.2, замер по шести экспортам Apple):
+//!   на 60 pt прямая сторона длиннее, а угол «мягче», и разница видна глазом;
+//! - плитка и глиф должны масштабироваться вместе с плотностью экрана и шириной
+//!   капсулы, а программный рендерер Slint (превью) трансформации не умеет —
+//!   растр Skia одинаково точен и в APK, и в превью;
+//! - сглаживание краёв задаёт Skia: те же 1:1 пиксели, что и в стекле капсулы.
+
+use skia_safe::{
+    gradient, shaders, surfaces, AlphaType, Color, Color4f, ColorType, ImageInfo, Paint,
+    PaintStyle, Path, PathBuilder, Point, RRect, Rect, TileMode,
+};
+
+/// Показатель суперэллипса маски иконок: замер §11.2 (остаточная ошибка 0.9 px RMS).
+pub const MASK_N: f32 = 4.38;
+/// Глифы нарисованы в поле 30 pt — так же, как рисовались в Slint до v0.21.0.
+const GLYPH_PT: f32 = 30.0;
+
+/// Иконки капсулы. Порядок совпадает с `glyph` в `app.slint`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Glyph {
+    Home,
+    Rolls,
+    Tasks,
+    More,
+}
+
+impl Glyph {
+    pub fn from_index(index: i32) -> Self {
+        match index {
+            0 => Self::Home,
+            1 => Self::Rolls,
+            2 => Self::Tasks,
+            _ => Self::More,
+        }
+    }
+}
+
+/// Плитка: размер в пунктах, плотность экрана, глиф, цвет глифа и активность вкладки.
+#[derive(Clone, Copy, Debug)]
+pub struct Tile {
+    pub size_pt: f32,
+    /// Пикселей на пункт: 2.0, 2.625, 3.0, 3.5 — как у экрана.
+    pub scale: f32,
+    pub glyph: Glyph,
+    pub tint: [u8; 3],
+    pub active: bool,
+}
+
+impl Tile {
+    pub fn size_px(&self) -> u32 {
+        (self.size_pt * self.scale).round().clamp(8.0, 4096.0) as u32
+    }
+}
+
+/// Суперэллипс в квадрате `size`: 4·48 отрезков дают ошибку хорды меньше 0.02 pt,
+/// то есть на любой плотности край рисуется без «граней».
+pub(crate) fn squircle(size: f32, inset: f32) -> Path {
+    let a = (size / 2.0 - inset).max(0.5);
+    let c = size / 2.0;
+    let exp = 2.0 / MASK_N;
+    let steps = 192;
+    let mut builder = PathBuilder::new();
+    for i in 0..steps {
+        let t = i as f32 / steps as f32 * std::f32::consts::TAU;
+        let (sin, cos) = t.sin_cos();
+        let x = c + a * cos.signum() * cos.abs().powf(exp);
+        let y = c + a * sin.signum() * sin.abs().powf(exp);
+        if i == 0 {
+            builder.move_to(Point::new(x, y));
+        } else {
+            builder.line_to(Point::new(x, y));
+        }
+    }
+    builder.close();
+    builder.detach()
+}
+
+pub(crate) fn vertical(colors: &[Color4f], from: f32, to: f32) -> Option<skia_safe::Shader> {
+    let grad = gradient::Gradient::new(
+        gradient::Colors::new(colors, None, TileMode::Clamp, None),
+        gradient::Interpolation::default(),
+    );
+    shaders::linear_gradient((Point::new(0.0, from), Point::new(0.0, to)), &grad, None)
+}
+
+pub(crate) fn argb(alpha: f32, rgb: [u8; 3]) -> Color {
+    Color::from_argb((alpha.clamp(0.0, 1.0) * 255.0) as u8, rgb[0], rgb[1], rgb[2])
+}
+
+pub(crate) fn white(alpha: f32) -> Color {
+    argb(alpha, [255, 255, 255])
+}
+
+/// Плитка целиком: сквиркл-маска, стеклянная заливка, блик, кромка и глиф.
+pub fn dock_tile(tile: Tile) -> (u32, u32, Vec<u8>) {
+    let size_px = tile.size_px();
+    let n = size_px as i32;
+    let mut out = vec![0u8; (n * n * 4) as usize];
+    let Some(mut surface) = surfaces::raster_n32_premul((n, n)) else {
+        return (size_px, size_px, out);
+    };
+    let canvas = surface.canvas();
+    canvas.clear(Color::TRANSPARENT);
+
+    let size = size_px as f32;
+    let shape = squircle(size, 0.0);
+    canvas.save();
+    canvas.clip_path(&shape, skia_safe::ClipOp::Intersect, true);
+
+    // Заливка плитки: тот же тёмный градиент, что был в Slint (#212121 → #0F0F0F).
+    let mut fill = Paint::default();
+    let base = if tile.active {
+        [0x2B, 0x2B, 0x2E]
+    } else {
+        [0x1E, 0x1E, 0x1E]
+    };
+    let low = if tile.active {
+        [0x1A, 0x1A, 0x1C]
+    } else {
+        [0x10, 0x10, 0x10]
+    };
+    let mid = if tile.active {
+        [0x23, 0x23, 0x26]
+    } else {
+        [0x16, 0x16, 0x17]
+    };
+    fill.set_shader(vertical(
+        &[
+            Color4f::from(argb(1.0, base)),
+            Color4f::from(argb(1.0, mid)),
+            Color4f::from(argb(1.0, low)),
+        ],
+        0.0,
+        size,
+    ));
+    canvas.draw_rect(Rect::from_wh(size, size), &fill);
+
+    // Верхний блик: 42% высоты, как было в Slint, но по маске сквиркла.
+    let mut sheen = Paint::default();
+    sheen.set_shader(vertical(
+        &[Color4f::from(white(0.10)), Color4f::from(white(0.0))],
+        0.0,
+        size * 0.42,
+    ));
+    canvas.draw_rect(Rect::from_wh(size, size), &sheen);
+
+    draw_glyph(&canvas, tile, size);
+    canvas.restore();
+
+    tile_edge(canvas, tile, size);
+
+    let info = ImageInfo::new((n, n), ColorType::RGBA8888, AlphaType::Premul, None);
+    if !surface.read_pixels(&info, &mut out, (n * 4) as usize, (0, 0)) {
+        out.fill(0);
+    }
+    (size_px, size_px, out)
+}
+
+/// Кромка плитки по замеру эталонного дока (home-dark-1.jpg):
+/// - сверху волосяной блик ~0.6 pt ярче фона на 60 единиц и спад к 18% высоты;
+/// - по бокам и снизу блика нет, наоборот край темнее тела на 10 единиц;
+/// - внутрь от края тело темнеет на 20 единиц за ~2.5 pt.
+/// Поэтому светлого кольца по всему контуру не рисуем: на 3x оно читается наклейкой.
+fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
+    // Внутренняя тень: тело темнее у края.
+    let blur_pt = 2.4;
+    let mut shade = Paint::default();
+    shade.set_style(PaintStyle::Stroke);
+    shade.set_anti_alias(true);
+    shade.set_stroke_width(blur_pt * tile.scale * 2.0);
+    shade.set_color(Color::from_argb(70, 0, 0, 0));
+    shade.set_mask_filter(skia_safe::MaskFilter::blur(
+        skia_safe::BlurStyle::Normal,
+        blur_pt * tile.scale * 0.6,
+        None,
+    ));
+    canvas.save();
+    canvas.clip_path(&squircle(size, 0.0), skia_safe::ClipOp::Intersect, true);
+    canvas.draw_path(&squircle(size, -blur_pt * tile.scale * 0.5), &shade);
+    canvas.restore();
+
+    // Тёмный контур: граница видна и на светлом стекле, и на светлых обоях.
+    let rim_w = (0.4 * tile.scale).max(1.0);
+    let mut contour = Paint::default();
+    contour.set_style(PaintStyle::Stroke);
+    contour.set_stroke_width(rim_w);
+    contour.set_anti_alias(true);
+    contour.set_color(Color::from_argb(60, 0, 0, 0));
+    canvas.draw_path(&squircle(size, rim_w / 2.0), &contour);
+
+    // Верхний блик: узкая полоса по контуру сверху, гаснет к 18% высоты.
+    let sheen_top = if tile.active { 0.40 } else { 0.32 };
+    let mut spec = Paint::default();
+    spec.set_style(PaintStyle::Stroke);
+    spec.set_stroke_width(rim_w * 1.6);
+    spec.set_anti_alias(true);
+    spec.set_shader(vertical(
+        &[
+            Color4f::from(white(sheen_top)),
+            Color4f::from(white(sheen_top * 0.35)),
+            Color4f::from(white(0.0)),
+        ],
+        0.0,
+        size * 0.18,
+    ));
+    canvas.save();
+    canvas.clip_rect(Rect::from_wh(size, size * 0.18), skia_safe::ClipOp::Intersect, true);
+    canvas.draw_path(&squircle(size, rim_w / 2.0), &spec);
+    canvas.restore();
+}
+
+/// Глиф в поле 30 pt: масштаб от плитки, единая толщина штриха, круглые концы.
+fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
+    let k = size_px / tile.size_pt;
+    let glyph_px = GLYPH_PT * k;
+    let origin = (size_px - glyph_px) / 2.0;
+    canvas.save();
+    canvas.translate((origin, origin));
+    canvas.scale((glyph_px / GLYPH_PT, glyph_px / GLYPH_PT));
+
+    let ink = argb(1.0, tile.tint);
+    let mut paint = Paint::default();
+    paint.set_anti_alias(true);
+    paint.set_color(ink);
+    paint.set_stroke_cap(skia_safe::paint::Cap::Round);
+    paint.set_stroke_join(skia_safe::paint::Join::Round);
+
+    match tile.glyph {
+        Glyph::Home => {
+            let mut b = PathBuilder::new();
+            b.move_to(Point::new(15.0, 3.2));
+            b.line_to(Point::new(26.2, 12.6));
+            b.line_to(Point::new(23.8, 14.6));
+            b.line_to(Point::new(23.8, 25.6));
+            b.line_to(Point::new(17.2, 25.6));
+            b.line_to(Point::new(17.2, 18.4));
+            b.line_to(Point::new(12.8, 18.4));
+            b.line_to(Point::new(12.8, 25.6));
+            b.line_to(Point::new(6.2, 25.6));
+            b.line_to(Point::new(6.2, 14.6));
+            b.line_to(Point::new(3.8, 12.6));
+            b.close();
+            let path = b.detach();
+            {
+                // Заливка + обводка тем же цветом: углы скруглены на 0.6 pt,
+                // как у `house.fill` в SF Symbols.
+                canvas.draw_path(&path, &paint);
+                let mut stroke = paint.clone();
+                stroke.set_style(PaintStyle::Stroke);
+                stroke.set_stroke_width(1.8);
+                canvas.draw_path(&path, &stroke);
+            }
+        }
+        Glyph::Rolls => {
+            for y in [4.2f32, 16.7] {
+                let mut b = PathBuilder::new();
+                b.set_fill_type(skia_safe::PathFillType::EvenOdd);
+                let dir = skia_safe::PathDirection::CW;
+                b.add_rrect(
+                    RRect::new_rect_xy(Rect::from_xywh(3.6, y, 22.8, 9.1), 4.55, 4.55),
+                    dir,
+                    None,
+                );
+                b.add_circle(Point::new(15.0, y + 4.55), 2.6, dir);
+                canvas.draw_path(&b.detach(), &paint);
+            }
+        }
+        Glyph::Tasks => {
+            for y in [2.4f32, 11.7, 21.0] {
+                let box_ = RRect::new_rect_xy(Rect::from_xywh(2.6, y, 7.2, 6.6), 1.5, 1.5);
+                let mut ring = paint.clone();
+                ring.set_style(PaintStyle::Stroke);
+                ring.set_stroke_width(1.4);
+                canvas.draw_rrect(box_, &ring);
+                let bar = RRect::new_rect_xy(Rect::from_xywh(12.4, y + 2.2, 15.0, 2.2), 1.1, 1.1);
+                canvas.draw_rrect(bar, &paint);
+            }
+        }
+        Glyph::More => {
+            for x in [3.0f32, 12.3, 21.6] {
+                canvas.draw_circle(Point::new(x + 2.7, 15.7), 2.7, &paint);
+            }
+        }
+    }
+    canvas.restore();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn px(rgba: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * w + x) * 4) as usize;
+        [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+    }
+
+    fn tile(scale: f32, active: bool) -> (u32, u32, Vec<u8>) {
+        dock_tile(Tile {
+            size_pt: 60.06,
+            scale,
+            glyph: Glyph::Home,
+            tint: [0xF2, 0xC1, 0x4E],
+            active,
+        })
+    }
+
+    #[test]
+    fn плитка_в_пикселях_экрана() {
+        for (scale, want) in [(2.0f32, 120u32), (2.625, 158), (3.0, 180), (3.5, 210)] {
+            let (w, h, rgba) = tile(scale, false);
+            assert_eq!((w, h), (want, want), "плотность {scale}");
+            assert_eq!(rgba.len(), (want * want * 4) as usize);
+        }
+    }
+
+    #[test]
+    fn угол_сквиркла_прозрачен_а_центр_плотный() {
+        let (w, _, rgba) = tile(3.0, false);
+        let corner = px(&rgba, w, 1, 1);
+        assert_eq!(corner[3], 0, "угол маски должен быть прозрачным: {corner:?}");
+        let center = px(&rgba, w, w / 2, w / 2);
+        assert_eq!(center[3], 255, "центр плитки плотный");
+        // Кромка на середине верхней грани: полупрозрачный переход, но не дырка.
+        let top = px(&rgba, w, w / 2, 0);
+        assert!(top[3] > 200, "верхняя грань должна быть почти плотной: {top:?}");
+    }
+
+    /// Маска — суперэллипс n = 4.38 (§11.2), а не круговая дуга: вдоль диагонали
+    /// граница маски лежит там, где её предсказывает модель, — на 13 px от угла
+    /// для плитки 180 px. Круг радиуса 22.5% дал бы совсем другой врез.
+    #[test]
+    fn маска_суперэллипс_а_не_круг() {
+        let (w, _, rgba) = tile(3.0, false);
+        let a = w as f32 / 2.0;
+        let model = a * (1.0 - 0.5f32.powf(1.0 / MASK_N));
+        let mut first = None;
+        for t in 0..w / 2 {
+            if px(&rgba, w, t, t)[3] > 128 {
+                first = Some(t as f32);
+                break;
+            }
+        }
+        let first = first.expect("маска вообще не найдена");
+        assert!(
+            (first - model).abs() < 2.0,
+            "граница по диагонали {first} px, модель {model} px"
+        );
+        // Круг радиуса 22.5% стороны дал бы врез 0.5·(1−1/√2)·w ≈ 26 px — разница видна.
+        let circle = a * (1.0 - 0.5f32.sqrt());
+        assert!((first - circle).abs() > 8.0, "маска слишком похожа на круг");
+    }
+
+    #[test]
+    fn кромка_сверху_ярче_чем_снизу() {
+        let (w, _, rgba) = tile(3.0, false);
+        let top = px(&rgba, w, w / 2, 1);
+        let bottom = px(&rgba, w, w / 2, w - 2);
+        assert!(top[3] > 0 && bottom[3] > 0, "кромка есть с обеих сторон");
+        assert!(
+            top[0] as i32 + top[1] as i32 + top[2] as i32
+                > bottom[0] as i32 + bottom[1] as i32 + bottom[2] as i32 + 6,
+            "верхняя кромка должна быть светлее: {top:?} против {bottom:?}"
+        );
+    }
+
+    #[test]
+    fn активная_плитка_светлее_обычной() {
+        let (w, _, idle) = tile(3.0, false);
+        let (_, _, active) = tile(3.0, true);
+        // Точка внутри плитки, но вне глифа (глиф занимает центр 30 pt).
+        let a = px(&idle, w, 30, w / 2);
+        let b = px(&active, w, 30, w / 2);
+        assert!(
+            b[0] as i32 > a[0] as i32 && b[1] as i32 > a[1] as i32,
+            "активная вкладка светлее: {b:?} против {a:?}"
+        );
+    }
+
+    #[test]
+    fn глиф_в_цвете_акцента_и_по_центру() {
+        let (w, _, rgba) = tile(3.0, false);
+        // Дом: перекрытие крыши приходится на центр плитки.
+        let center = px(&rgba, w, w / 2, w / 2);
+        assert!(
+            center[0] > 180 && center[1] > 120 && center[2] < 120,
+            "в центре должен быть жёлтый глиф: {center:?}"
+        );
+        // Угол поля глифа пустой: глиф не расползается на всю плитку.
+        let near = px(&rgba, w, w / 6, w / 6);
+        assert!(near[0] < 120, "поле глифа должно оставаться тёмным: {near:?}");
+    }
+
+    #[test]
+    fn все_глифы_рисуются() {
+        for glyph in [Glyph::Home, Glyph::Rolls, Glyph::Tasks, Glyph::More] {
+            let (w, _, rgba) = dock_tile(Tile {
+                size_pt: 54.0,
+                scale: 3.0,
+                glyph,
+                tint: [0x30, 0xD1, 0x58],
+                active: false,
+            });
+            let lit = rgba.chunks(4).filter(|p| p[1] > 140 && p[0] < 140).count();
+            assert!(lit > 200, "глиф {glyph:?} не нарисовался: {lit} пикселей");
+            assert_eq!((w, w), (162, 162));
+        }
+    }
+
+    #[test]
+    fn разная_плотность_даёт_тот_же_рисунок() {
+        // Доля непрозрачных пикселей не зависит от плотности: геометрия в pt.
+        let mut shares = Vec::new();
+        for scale in [2.0f32, 3.0, 3.5] {
+            let (w, _, rgba) = tile(scale, false);
+            let opaque = rgba.chunks(4).filter(|p| p[3] == 255).count() as f32;
+            shares.push(opaque / (w * w) as f32);
+        }
+        let (min, max) = (
+            shares.iter().cloned().fold(f32::MAX, f32::min),
+            shares.iter().cloned().fold(0.0f32, f32::max),
+        );
+        assert!(max - min < 0.03, "доля заливки плывёт с плотностью: {shares:?}");
+    }
+}

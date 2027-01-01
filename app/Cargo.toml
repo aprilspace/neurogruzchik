@@ -1,6 +1,6 @@
 [package]
 name = "neurogruzchik"
-version = "0.20.0"
+version = "0.21.0"
 edition = "2021"
 publish = false
 description = "Нейрогрузчик — пеший сборщик рулонов ткани (Rust + Slint, без Kotlin/Java-кода приложения)"
@@ -36,6 +36,9 @@ serde_json = "1"
 # Google Drive OCR (PLAN §4.1): PKCE требует SHA-256, base64url — из base64.
 sha2 = "0.10"
 base64 = "0.22"
+# Стекло капсулы и плитки-иконки на Skia (docs/UI27_REQUIREMENTS.md, S1–S2).
+# Нужно и на хосте: превью и тесты рисуют ту же плитку, что уходит в APK.
+glass = { path = "../glass" }
 
 # Генератор UI всегда ссылается на загрузчик встроенных картинок, он включается
 # фичей `image-decoders` у внутреннего крейта. На хосте (тесты) добавляем её явно,
@@ -47,8 +50,6 @@ i-slint-core = { version = "1.19.1", default-features = false, features = ["std"
 slint = { version = "1.19.1", features = ["backend-android-activity-06"] }
 camera-rs = { version = "0.5.1", default-features = false, features = ["backend-camera2", "runtime-tokio", "blocking", "convert-rgb"] }
 jni = "0.21"
-# Стеклянный материал (Liquid Glass) на Skia — только в APK: docs/UI27_REQUIREMENTS.md, S1.
-glass = { path = "../glass" }
 
 
 [build-dependencies]

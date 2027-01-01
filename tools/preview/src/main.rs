@@ -26,6 +26,12 @@ fn main() {
     let out = args.get(3).cloned().unwrap_or_else(|| "ios27-home.png".into());
 
     let window = MinimalSoftwareWindow::new(Default::default());
+    // Плотность экрана: окно задаётся в физических пикселях, поэтому SCALE=3 —
+    // это рендер как на телефоне 3x (края иконок и волосяные линии видно настоящими).
+    let scale: f32 = std::env::var("SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
+    if scale != 1.0 {
+        window.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: scale });
+    }
     slint::platform::set_platform(Box::new(PreviewPlatform { window: window.clone() })).unwrap();
 
     let ui = MainWindow::new().unwrap();
@@ -42,6 +48,27 @@ fn main() {
 
     let size = PhysicalSize::new(w, h);
     window.set_size(size);
+
+    // Плитки-иконки капсулы: та же функция, что в APK (glass::dock_tile), поэтому
+    // превью показывает настоящий растр и настоящие края.
+    let tile_pt = ui.get_dock_tile_pt();
+    let active = ui.get_dock_active();
+    let make = |glyph: glass::Glyph, tint: [u8; 3], index: i32| {
+        let (tw, th, rgba) = glass::dock_tile(glass::Tile {
+            size_pt: tile_pt,
+            scale,
+            glyph,
+            tint,
+            active: index == active,
+        });
+        let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, tw, th);
+        slint::Image::from_rgba8_premultiplied(buffer)
+    };
+    ui.set_dock_tile0(make(glass::Glyph::Home, [0xF2, 0xC1, 0x4E], 0));
+    ui.set_dock_tile1(make(glass::Glyph::Rolls, [0x30, 0xD1, 0x58], 1));
+    ui.set_dock_tile2(make(glass::Glyph::Tasks, [0x0A, 0x84, 0xFF], 2));
+    ui.set_dock_tile3(make(glass::Glyph::More, [0xBF, 0x5A, 0xF2], 3));
+    println!("плитки: {tile_pt:.2} pt, плотность {scale}");
     let mut buf = vec![Rgb8Pixel::default(); (w * h) as usize];
     let mut drawn = false;
     window.draw_if_needed(|renderer| {
@@ -60,12 +87,14 @@ fn main() {
             renderer.render(&mut buf, w as usize);
         });
         let frame: Vec<u8> = buf.iter().flat_map(|p| [p.r, p.g, p.b, 255]).collect();
-        let region = glass::Region {
-            x: ui.get_dock_left(),
-            y: ui.get_dock_top(),
-            width: ui.get_dock_w(),
-            height: ui.get_dock_h(),
-        };
+        // Как в APK: геометрия из Slint — в pt, кадр — в физических пикселях.
+        let geom = (
+            ui.get_dock_left(),
+            ui.get_dock_top(),
+            ui.get_dock_w(),
+            ui.get_dock_h(),
+        );
+        let region = glass::region_px(geom, scale, (w, h), (w, h));
         if let Some((gw, gh, rgba)) = glass::dock_panel_from_screen(&frame, w, h, region) {
             let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, gw, gh);
             ui.set_glass_nav(slint::Image::from_rgba8_premultiplied(buffer));

@@ -43,6 +43,7 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 
 [ -f "$NOTES" ] || die "нет ченжлога $NOTES (релиз без ченжлога — дефект, AGENTS.md §0.2)"
+NOTES=$(bash scripts/release_notes_build.sh "$TAG" "$NOTES") || die "ченжлог не прошёл проверку"
 [ -f "$APK" ] || die "нет APK $APK"
 
 local_sha=$(git rev-parse HEAD)
