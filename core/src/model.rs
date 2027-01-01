@@ -267,7 +267,9 @@ pub struct Settings {
 }
 
 fn default_nav_labels() -> bool {
-    true
+    // «Выкл» — как у эталона: в доке iOS подписей нет, и только без них плитка
+    // получает полные 0.666 высоты капсулы. Настройка «Ещё» включает подписи.
+    false
 }
 
 fn default_autotrain() -> bool {

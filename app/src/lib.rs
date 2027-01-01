@@ -5771,15 +5771,19 @@ mod tests {
     fn ui_dock_scales_with_width() {
         let ui = include_str!("../ui/app.slint");
         assert!(
-            ui.contains("property <float> s: root.width / 341px;"),
+            ui.contains("property <float> s: root.width / 376.7px;"),
             "капсула должна считать масштаб от ширины"
         );
         assert!(
-            ui.contains("property <length> tile: (root.with_labels ? 54px : 60.06px) * root.s;"),
-            "плитка должна быть пропорциональна капсуле (60.06 pt — эталон без подписей)"
+            ui.contains("property <length> tile: root.width * 0.1732;"),
+            "плитка — 0.1732 ширины капсулы (замер эталона: 208 из 1201 px)"
         );
-        assert!(ui.contains("property <length> pad: 17px * root.s;"), "поле 17 pt тоже масштабируется");
-        assert!(ui.contains("property <length> gap: 22.25px * root.s;"), "зазор 22.25 pt тоже");
+        assert!(ui.contains("property <length> pad: root.width * 0.0487;"), "поле 0.0487 ширины");
+        assert!(ui.contains("property <length> gap: root.width * 0.0699;"), "зазор 0.0699 ширины");
+        assert!(
+            ui.contains("out property <float> dock_tile_pt: (root.dock_h / 1px) * 0.660;"),
+            "растр плитки — 0.66 высоты капсулы, как у эталона"
+        );
     }
 
     /// Кадр может быть другого размера, чем окно: область капсулы пересчитывается

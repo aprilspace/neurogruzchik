@@ -16,6 +16,10 @@ use skia_safe::{
 
 /// Показатель суперэллипса маски иконок: замер §11.2 (остаточная ошибка 0.9 px RMS).
 pub const MASK_N: f32 = 4.38;
+/// Радиус угла маски значка в долях стороны: 0.2237 — маска Apple и замер эталонного
+/// дока (`home-dark-1.jpg`: 46.5 px на 208 px плитке). Прежняя маска «суперэллипс
+/// с полустороной» давала угол почти вдвое круглее, и плитки выглядели «мылом».
+pub const TILE_RADIUS_RATIO: f32 = 0.2237;
 /// Глифы нарисованы в поле 30 pt — так же, как рисовались в Slint до v0.21.0.
 const GLYPH_PT: f32 = 30.0;
 
@@ -56,27 +60,12 @@ impl Tile {
     }
 }
 
-/// Суперэллипс в квадрате `size`: 4·48 отрезков дают ошибку хорды меньше 0.02 pt,
-/// то есть на любой плотности край рисуется без «граней».
+/// Маска значка в квадрате `size`: скруглённый прямоугольник с углом `TILE_RADIUS_RATIO`
+/// стороны. `inset` сжимает маску внутрь — так рисуются кромка и внутренняя тень.
 pub(crate) fn squircle(size: f32, inset: f32) -> Path {
-    let a = (size / 2.0 - inset).max(0.5);
-    let c = size / 2.0;
-    let exp = 2.0 / MASK_N;
-    let steps = 192;
-    let mut builder = PathBuilder::new();
-    for i in 0..steps {
-        let t = i as f32 / steps as f32 * std::f32::consts::TAU;
-        let (sin, cos) = t.sin_cos();
-        let x = c + a * cos.signum() * cos.abs().powf(exp);
-        let y = c + a * sin.signum() * sin.abs().powf(exp);
-        if i == 0 {
-            builder.move_to(Point::new(x, y));
-        } else {
-            builder.line_to(Point::new(x, y));
-        }
-    }
-    builder.close();
-    builder.detach()
+    let side = (size - 2.0 * inset).max(1.0);
+    crate::shape_path(side, side, side * TILE_RADIUS_RATIO, 2.0)
+        .with_offset(skia_safe::Vector::new(inset, inset))
 }
 
 pub(crate) fn vertical(colors: &[Color4f], from: f32, to: f32) -> Option<skia_safe::Shader> {
@@ -139,12 +128,14 @@ pub fn dock_tile(tile: Tile) -> (u32, u32, Vec<u8>) {
     ));
     canvas.draw_rect(Rect::from_wh(size, size), &fill);
 
-    // Верхний блик: 42% высоты, как было в Slint, но по маске сквиркла.
+    // Верхний блик: замер эталона — тело 31 сверху против 16 снизу, почти весь
+    // перепад даёт сама заливка. Прежние 10% белого на 42% высоты делали верх
+    // плитки вдвое светлее эталона (47 против 31).
     let mut sheen = Paint::default();
     sheen.set_shader(vertical(
-        &[Color4f::from(white(0.10)), Color4f::from(white(0.0))],
+        &[Color4f::from(white(0.03)), Color4f::from(white(0.0))],
         0.0,
-        size * 0.42,
+        size * 0.30,
     ));
     canvas.draw_rect(Rect::from_wh(size, size), &sheen);
 
@@ -216,7 +207,8 @@ fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
 /// Глиф в поле 30 pt: масштаб от плитки, единая толщина штриха, круглые концы.
 fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
     let k = size_px / tile.size_pt;
-    let glyph_px = GLYPH_PT * k;
+    // Глиф занимает 0.58 плитки: у эталонных значков рисунок крупнее половины.
+    let glyph_px = tile.size_pt * 0.58 * k;
     let origin = (size_px - glyph_px) / 2.0;
     canvas.save();
     canvas.translate((origin, origin));
@@ -333,10 +325,10 @@ mod tests {
     /// граница маски лежит там, где её предсказывает модель, — на 13 px от угла
     /// для плитки 180 px. Круг радиуса 22.5% дал бы совсем другой врез.
     #[test]
-    fn маска_суперэллипс_а_не_круг() {
+    fn маска_это_скруглённый_прямоугольник_а_не_эллипс() {
         let (w, _, rgba) = tile(3.0, false);
-        let a = w as f32 / 2.0;
-        let model = a * (1.0 - 0.5f32.powf(1.0 / MASK_N));
+        let side = w as f32;
+        let model = side * TILE_RADIUS_RATIO * (1.0 - 0.5f32.sqrt());
         let mut first = None;
         for t in 0..w / 2 {
             if px(&rgba, w, t, t)[3] > 128 {
@@ -349,9 +341,11 @@ mod tests {
             (first - model).abs() < 2.0,
             "граница по диагонали {first} px, модель {model} px"
         );
-        // Круг радиуса 22.5% стороны дал бы врез 0.5·(1−1/√2)·w ≈ 26 px — разница видна.
-        let circle = a * (1.0 - 0.5f32.sqrt());
-        assert!((first - circle).abs() > 8.0, "маска слишком похожа на круг");
+        // Прежняя маска (суперэллипс на всю сторону) держала угол залитым: точка
+        // 6% от угла была плотной. У эталона здесь уже прозрачность — угол срезан.
+        let q = (side * 0.06) as u32;
+        let corner = px(&rgba, w, q, q);
+        assert!(corner[3] < 40, "угол должен быть срезан: {corner:?}");
     }
 
     #[test]

@@ -475,17 +475,17 @@ component DockItem inherits Rectangle {
     in property <bool> with_label: true;
     callback clicked();
 
-    // Масштаб капсулы: 1.0 — эталонные 341 pt. Все размеры плитки умножены на него,
+    // Масштаб капсулы: 1.0 — эталонные 376.7 pt. Все размеры плитки умножены на него,
     // поэтому на узком экране иконки сжимаются вместе с капсулой, а не вылезают.
     in property <float> s: 1.0;
-    in property <length> tile: 60.06px;
+    in property <length> tile: 65.9px;
     // Плитка, нарисованная Skia (glass::dock_tile): сквиркл n=4.38 §11.2, стекло,
     // кромка и глиф в пикселях экрана. Пусто — рисуем запасной вид средствами Slint.
     in property <image> tile_img;
     // Плитка эталонного дока: 60.06 pt, скругление 22.5% (squircle §10.1),
     // градиент #1F1F1F -> #0F0F0F со светлой верхней кромкой (§10.2, §10.3).
     width: root.tile;
-    height: 92px - 4px * root.s;
+    height: 100%;
     // Плитка с подписью стоит выше центра, без подписи — по центру капсулы.
     property <length> label_h: 12px * root.s;
     property <length> top: (root.height - (root.tile + (root.with_label ? 2px * root.s + root.label_h : 0px))) / 2;
@@ -495,7 +495,7 @@ component DockItem inherits Rectangle {
         y: root.top;
         width: root.tile;
         height: root.tile;
-        border-radius: 13.5px * root.s;
+        border-radius: root.tile * 0.2237;
         background: transparent;
         clip: true;
         if root.tile_img.width > 0 : Image {
@@ -510,7 +510,7 @@ component DockItem inherits Rectangle {
                 y: root.top + 0.9px * root.s;
                 width: root.tile - 1.8px * root.s;
                 height: root.tile - 1.8px * root.s;
-                border-radius: 13.1px * root.s;
+                border-radius: root.tile * 0.2137;
             }
         ]
         animate width, height, x, y, border-radius { duration: 120ms; easing: ease-out; }
@@ -519,13 +519,13 @@ component DockItem inherits Rectangle {
         if root.tile_img.width == 0 : Rectangle {
             x: 1px * root.s; y: 0.6px * root.s;
             width: parent.width - 2px * root.s; height: parent.height * 0.42;
-            border-radius: 13px * root.s;
+            border-radius: root.tile * 0.21;
             background: @linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.00) 100%);
         }
         // светлая кромка по контуру
         if root.tile_img.width == 0 : Rectangle {
             width: 100%; height: 100%;
-            border-radius: 13.5px * root.s;
+            border-radius: root.tile * 0.2237;
             border-width: 0.7px;
             border-color: rgba(255, 255, 255, 0.14);
             background: transparent;
@@ -539,7 +539,7 @@ component DockItem inherits Rectangle {
         // активная вкладка: стеклянная подсветка поверх плитки (у растра — внутри)
         if root.active && root.tile_img.width == 0 : Rectangle {
             width: 100%; height: 100%;
-            border-radius: 13.5px * root.s;
+            border-radius: root.tile * 0.2237;
             background: @linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.06) 100%);
             border-width: 1px;
             border-color: rgba(255, 255, 255, 0.26);
@@ -581,7 +581,7 @@ component GlassDock inherits Rectangle {
     Rectangle {
         width: 100%;
         height: 100%;
-        border-radius: self.height / 2;
+        border-radius: self.height * 0.353;
         clip: true;
         if (root.material.width > 0) : Image {
             width: 100%;
@@ -598,18 +598,19 @@ component GlassDock inherits Rectangle {
     if (root.material.width == 0) : Rectangle {
         width: 100%;
         height: 100%;
-        border-radius: self.height / 2;
+        border-radius: self.height * 0.353;
         border-width: 1px;
         border-color: rgba(255, 255, 255, 0.16);
         background: transparent;
     }
 
-    // Всё внутри капсулы — от её ширины: на 341 pt масштаб ровно 1, дальше
-    // зазор 22.25 и плитка 60.06 сжимаются вместе, поэтому переполнения нет.
-    property <float> s: root.width / 341px;
-    property <length> pad: 17px * root.s;
-    property <length> gap: 22.25px * root.s;
-    property <length> tile: (root.with_labels ? 54px : 60.06px) * root.s;
+    // Всё внутри капсулы — от её ширины. Доли сняты с эталона (§19.1): плитка
+    // 0.1732 ширины (208 из 1201 px), зазор 0.0699, поле 0.0487. Сумма
+    // 4·0.1732 + 3·0.0699 + 2·0.0487 = 1.0, поэтому ряд всегда влезает точно.
+    property <float> s: root.width / 376.7px;
+    property <length> pad: root.width * 0.0487;
+    property <length> gap: root.width * 0.0699;
+    property <length> tile: root.width * 0.1732;
 
     HorizontalLayout {
         padding-left: root.pad;
@@ -638,20 +639,24 @@ export component MainWindow inherits Window {
     in-out property <image> dock_tile3;
     // Размер плитки в пунктах: Rust рисует растр ровно в этих пикселях, поэтому
     // иконка не зависит от плотности и от ширины экрана.
-    out property <float> dock_tile_pt: (root.nav_labels ? 54.0 : 60.06) * (root.dock_w / 341px);
+    out property <float> dock_tile_pt: (root.dock_h / 1px) * 0.660;
     // Активная вкладка капсулы: её плитка рисуется светлее.
     out property <int> dock_active: root.screen == 1 ? 1 : (root.screen == 3 || root.screen == 4 ? 2 : (root.screen == 7 ? 3 : 0));
     // Подписи под иконками капсулы; значение хранит Rust (настройка «Ещё»).
-    in-out property <bool> nav_labels: true;
+    // По умолчанию выключены: эталонный док iOS подписей не имеет.
+    in-out property <bool> nav_labels: false;
     // Пока Rust снимает кадр для стекла, капсула не рисуется: иначе в снимке
     // под стеклом оказалась бы она сама. На экране это не видно — снимок идёт
     // в отдельный растр, а не в окно.
     in-out property <bool> glass_probe: false;
     // Место капсулы: по этим числам Rust вырезает область из снимка экрана (S2).
-    in-out property <length> dock_w: min(341px, root.width - root.safe-area-insets.left - root.safe-area-insets.right - 34px);
-    in-out property <length> dock_h: 92px;
+    // Пропорции капсулы сняты с эталона (`docs/screens/ios27/home-dark-1.jpg`,
+    // замер в §19.1): ширина 0.937 экрана, высота 0.2626 ширины, плитка 0.666
+    // высоты, зазор 0.426 плитки, поле 0.245 плитки, низ 13.3 pt.
+    in-out property <length> dock_w: min(376.7px, root.width - root.safe-area-insets.left - root.safe-area-insets.right - 26.6px);
+    in-out property <length> dock_h: self.dock_w * 0.2626;
     in-out property <length> dock_left: root.safe-area-insets.left + (root.width - root.safe-area-insets.left - root.safe-area-insets.right - self.dock_w) / 2;
-    in-out property <length> dock_top: root.height - root.safe-area-insets.bottom - 11.7px - self.dock_h;
+    in-out property <length> dock_top: root.height - root.safe-area-insets.bottom - 13.3px - self.dock_h;
 
     // Поворот, смена плотности или размера окна — геометрия капсулы другая,
     // значит и снимок для стекла надо пересобрать.

@@ -11,7 +11,7 @@
 use skia_safe::{
     image_filters, images, surfaces, AlphaType, BlendMode, BlurStyle,
     ClipOp, Color, Color4f, ColorType, Data, Image, ImageInfo, MaskFilter, Paint,
-    PaintStyle, PathBuilder, PathFillType, Point, RRect, Rect, TileMode, Vector,
+    PaintStyle, Path, PathBuilder, PathFillType, Point, Rect, TileMode, Vector,
 };
 
 pub mod icon;
@@ -44,6 +44,46 @@ pub struct Region {
     pub height: f32,
 }
 
+/// Радиус скругления капсулы дока в долях высоты: 0.353 (замер эталона
+/// `docs/screens/ios27/home-dark-1.jpg`: 36.7 pt при высоте 104 pt). Половина
+/// высоты даёт «таблетку» с полукруглыми концами — у эталона концы скруглены
+/// меньше, и прямая часть боковой кромки видна глазом.
+pub const DOCK_RADIUS_RATIO: f32 = 0.353;
+
+/// Скруглённый прямоугольник с углом-суперэллипсом `|x/r|ⁿ + |y/r|ⁿ = 1`:
+/// `n = 2` — круговая четверть, больше — угол «квадратнее» (непрерывная кривизна).
+/// Показатель задаёт вызывающий: у капсулы он один, у значков другой (§11.2).
+pub fn shape_path(width: f32, height: f32, radius: f32, n: f32) -> Path {
+    let exp = 2.0 / n.max(1.0);
+    let r = radius.clamp(0.0, width.min(height) / 2.0);
+    let steps = 48;
+    let mut b = PathBuilder::new();
+    // `swap` меняет местами sin/cos: у правых углов дуга идёт от горизонтали,
+    // у левых — от вертикали, иначе угол рисуется хордой через всю капсулу.
+    let corner = |b: &mut PathBuilder, cx: f32, cy: f32, sx: f32, sy: f32, swap: bool| {
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32 * std::f32::consts::FRAC_PI_2;
+            // cos(π/2) приходит как -4e-8, а отрицательное в дробной степени — NaN,
+            // и Skia молча выбрасывает весь путь. Поэтому основание поджимается к нулю.
+            let (sin, cos) = t.sin_cos();
+            let (u, v) = if swap { (cos, sin) } else { (sin, cos) };
+            let pow = |v: f32| v.max(0.0).powf(exp);
+            b.line_to(Point::new(cx + sx * r * pow(u), cy + sy * r * pow(v)));
+        }
+    };
+    b.move_to(Point::new(r, 0.0));
+    b.line_to(Point::new(width - r, 0.0));
+    corner(&mut b, width - r, r, 1.0, -1.0, false);
+    b.line_to(Point::new(width, height - r));
+    corner(&mut b, width - r, height - r, 1.0, 1.0, true);
+    b.line_to(Point::new(r, height));
+    corner(&mut b, r, height - r, -1.0, 1.0, false);
+    b.line_to(Point::new(0.0, r));
+    corner(&mut b, r, r, -1.0, -1.0, true);
+    b.close();
+    b.detach()
+}
+
 impl Glass {
     /// Ширина капсулы кита (402-класс, §19.1) — от неё считаются пиксели рецепта.
     const KIT_WIDTH_PT: f32 = 368.0;
@@ -62,7 +102,7 @@ impl Glass {
         Self {
             width,
             height,
-            radius: height as f32 / 2.0,
+            radius: height as f32 * DOCK_RADIUS_RATIO,
             blur: Self::BLUR_KIT_PT * (width as f32 / Self::KIT_WIDTH_PT),
             tone: 0.20,
             alpha: 0.58,
@@ -180,20 +220,17 @@ fn backdrop_from_frame(
 fn inner_shadow(
     canvas: &skia_safe::Canvas,
     bounds: Rect,
-    rrect: &RRect,
+    shape: &Path,
     dx: f32,
     dy: f32,
     blur_radius: f32,
-    spread: f32,
     strength: f32,
 ) {
-    let mut shifted = *rrect;
-    shifted.inset(Vector::new(spread, spread));
-    shifted.offset(Vector::new(dx, dy));
+    let shifted = shape.with_offset(Vector::new(dx, dy));
 
     let mut builder = PathBuilder::new_with_fill_type(PathFillType::EvenOdd);
     builder.add_rect(bounds, None, None);
-    builder.add_rrect(shifted, None, None);
+    builder.add_path(&shifted, None);
     let path = builder.detach();
 
     let mut paint = Paint::default();
@@ -206,7 +243,7 @@ fn inner_shadow(
     }
 
     canvas.save();
-    canvas.clip_rrect(*rrect, ClipOp::Intersect, true);
+    canvas.clip_path(shape, ClipOp::Intersect, true);
     canvas.draw_path(&path, &paint);
     canvas.restore();
 }
@@ -225,9 +262,9 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
     canvas.clear(Color::TRANSPARENT);
 
     let rect = Rect::from_wh(w as f32, h as f32);
-    let rrect = RRect::new_rect_xy(rect, glass.radius, glass.radius);
+    let shape = shape_path(w as f32, h as f32, glass.radius, tile::MASK_N);
     canvas.save();
-    canvas.clip_rrect(rrect, ClipOp::Intersect, true);
+    canvas.clip_path(&shape, ClipOp::Intersect, true);
 
     let luma = luma.unwrap_or(0.16).clamp(0.0, 1.0);
     // Плотность: на светлой подложке стекло матовее, иначе белый текст проваливается.
@@ -294,8 +331,8 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
     let s = glass.kit_scale();
     let hair_offset = 1.25 * s;
     let hair_blur = 0.25 * s;
-    inner_shadow(&canvas, rect, &rrect, 0.0, hair_offset, hair_blur, 0.0, 1.0);
-    inner_shadow(&canvas, rect, &rrect, 0.0, -hair_offset, hair_blur, 0.0, 1.0);
+    inner_shadow(&canvas, rect, &shape, 0.0, hair_offset, hair_blur, 1.0);
+    inner_shadow(&canvas, rect, &shape, 0.0, -hair_offset, hair_blur, 1.0);
 
     // 4. Верхний блик и свет снизу — материалу нужен объём.
     let sheen_h = (h as f32 * 0.10).max(2.0);
@@ -332,21 +369,40 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
     canvas.draw_rect(rect, &under);
 
     // 5. Волосяная кромка: без неё стекло сливается с фоном.
+    // Замер эталона: кромка 1.5 px при 3x с быстрым спадом внутрь (138 → 121 → 98 → 77),
+    // то есть волосяная линия и мягкое «дыхание» вокруг, а не широкая рамка:
+    // обводка 2.8·rim_w давала плато в 4 px и читалась кантом.
     let rim_w = Glass::RIM_KIT_PT * s;
     let mut rim = Paint::default();
     rim.set_style(PaintStyle::Stroke);
-    rim.set_stroke_width(rim_w * 2.8);
+    rim.set_stroke_width(rim_w * 1.4);
     rim.set_anti_alias(true);
-    rim.set_color(Color::from_argb((glass.edge * 255.0) as u8, 255, 255, 255));
-    let inset = rim_w;
-    canvas.draw_rrect(
-        RRect::new_rect_xy(
-            Rect::from_ltrb(inset, inset, w as f32 - inset, h as f32 - inset),
-            glass.radius - inset,
-            glass.radius - inset,
-        ),
-        &rim,
+    // У эталона кромка ярче сверху и снизу (138 и 117) и почти гаснет у торцов
+    // капсулы (меньше 60 уже в 150 px от угла): свет направленный, а не рамка.
+    let edge_a = glass.edge;
+    let rim_colors = [
+        Color4f::from(Color::from_argb((edge_a * 0.35 * 255.0) as u8, 255, 255, 255)),
+        Color4f::from(Color::from_argb((edge_a * 255.0) as u8, 255, 255, 255)),
+        Color4f::from(Color::from_argb((edge_a * 255.0) as u8, 255, 255, 255)),
+        Color4f::from(Color::from_argb((edge_a * 0.35 * 255.0) as u8, 255, 255, 255)),
+    ];
+    let rim_grad = skia_safe::gradient::Gradient::new(
+        skia_safe::gradient::Colors::new(&rim_colors, Some(&[0.0, 0.11, 0.89, 1.0]), TileMode::Clamp, None),
+        skia_safe::gradient::Interpolation::default(),
     );
+    rim.set_shader(skia_safe::gradient::shaders::linear_gradient(
+        (Point::new(0.0, 0.0), Point::new(w as f32, 0.0)),
+        &rim_grad,
+        None,
+    ));
+    let inset = rim_w;
+    let rim_shape = shape_path(
+        (w as f32 - 2.0 * inset).max(1.0),
+        (h as f32 - 2.0 * inset).max(1.0),
+        (glass.radius - inset).max(0.0),
+        tile::MASK_N,
+    );
+    canvas.draw_path(&rim_shape.with_offset(Vector::new(inset, inset)), &rim);
 
     canvas.restore();
 

@@ -9,7 +9,7 @@
 //! значков Android 13+.
 
 use skia_safe::{
-    surfaces, Color, Color4f, ColorType, ImageInfo, Paint, PaintStyle, PathBuilder, Point,
+    surfaces, Color, Color4f, ColorType, ImageInfo, Paint, PaintStyle, Point,
     RRect, Rect, TileMode,
 };
 
@@ -25,7 +25,7 @@ pub fn app_icon(size_px: u32) -> (u32, u32, Vec<u8>) {
     render(size_px, |canvas, size| {
         base(canvas, size, true);
         glow(canvas, size, 0.55);
-        glyph(canvas, size / 2.0, size / 2.0, size * 0.68, false);
+        glyph(canvas, size / 2.0, size / 2.0, size * 0.72, false);
         edges(canvas, size);
     })
 }
@@ -41,14 +41,14 @@ pub fn app_icon_background(size_px: u32) -> (u32, u32, Vec<u8>) {
 /// Передний план адаптивного значка: прозрачный фон, глиф в безопасной зоне.
 pub fn app_icon_foreground(size_px: u32) -> (u32, u32, Vec<u8>) {
     render(size_px, |canvas, size| {
-        glyph(canvas, size / 2.0, size / 2.0, size * 0.56, false);
+        glyph(canvas, size / 2.0, size / 2.0, size * 0.62, false);
     })
 }
 
 /// Монохромный слой (Android 13+): белый глиф на прозрачном.
 pub fn app_icon_monochrome(size_px: u32) -> (u32, u32, Vec<u8>) {
     render(size_px, |canvas, size| {
-        glyph(canvas, size / 2.0, size / 2.0, size * 0.56, true);
+        glyph(canvas, size / 2.0, size / 2.0, size * 0.62, true);
     })
 }
 
@@ -161,116 +161,81 @@ fn edges(canvas: &skia_safe::Canvas, size: f32) {
     canvas.restore();
 }
 
-/// Глиф: рулон ткани в профиль — цилиндр с видимым торцом и отверстием гильзы.
-/// Читается и в 48 px: силуэт «рулон», а не абстрактное кольцо.
+/// Глиф значка: два ящика на поддоне — «грузчик» читается и в 48 px.
+/// Раньше здесь был рулон в профиль: цилиндр с эллипсом торца на тёмном фоне
+/// читается как «червяк», а не как рулон, поэтому силуэт заменён на груз.
 fn glyph(canvas: &skia_safe::Canvas, cx: f32, cy: f32, box_px: f32, mono: bool) {
     let s = box_px;
-    let h = s * 0.48;
-    let w = s * 0.66;
-    let x0 = cx - w * 0.5;
-    let y0 = cy - h * 0.5;
-    let radius = h * 0.5;
+    let pallet_y = cy + s * 0.30;
+    let pallet_h = s * 0.09;
+    let box_w = s * 0.30;
+    let box_h = s * 0.36;
+    let gap = s * 0.06;
+    let box_y = pallet_y - s * 0.05 - box_h;
 
-    let body = {
-        let mut b = PathBuilder::new();
-        b.add_rrect(
-            RRect::new_rect_xy(Rect::from_xywh(x0, y0, w, h), radius, radius),
-            skia_safe::PathDirection::CW,
-            None,
-        );
-        b.detach()
-    };
     let mut paint = Paint::default();
     paint.set_anti_alias(true);
-    if mono {
-        paint.set_color(white(1.0));
-    } else {
-        paint.set_shader(vertical(
-            &[
-                Color4f::from(argb(1.0, ACCENT_HI)),
-                Color4f::from(argb(1.0, ACCENT)),
-                Color4f::from(argb(1.0, ACCENT_LO)),
-            ],
-            y0,
-            y0 + h,
-        ));
+    let fill = |paint: &mut Paint, rect: &Rect, top: [u8; 3], low: [u8; 3]| {
+        if mono {
+            paint.set_color(white(1.0));
+        } else {
+            paint.set_shader(vertical(
+                &[Color4f::from(argb(1.0, top)), Color4f::from(argb(1.0, low))],
+                rect.top(),
+                rect.bottom(),
+            ));
+        }
+    };
+
+    // Поддон под ящиками.
+    let pallet = Rect::from_xywh(cx - s * 0.37, pallet_y, s * 0.74, pallet_h);
+    fill(&mut paint, &pallet, ACCENT, ACCENT_LO);
+    canvas.draw_rrect(
+        RRect::new_rect_xy(pallet, pallet_h * 0.45, pallet_h * 0.45),
+        &paint,
+    );
+
+    // Два одинаковых ящика: пара читается грузом, одиночный блок — «плиткой».
+    for i in 0..2 {
+        let x = cx + (i as f32 * (box_w + gap)) - (box_w + gap / 2.0);
+        let rect = Rect::from_xywh(x, box_y, box_w, box_h);
+        let r = box_h * 0.20;
+        let shape = RRect::new_rect_xy(rect, r, r);
+        fill(&mut paint, &rect, ACCENT_HI, ACCENT);
+        canvas.draw_rrect(shape, &paint);
+        if mono {
+            continue;
+        }
+        // Крышка: светлая полоса в верхней четверти — ящик, а не брусок.
+        let mut lid = Paint::default();
+        lid.set_anti_alias(true);
+        lid.set_color(white(0.22));
+        canvas.save();
+        canvas.clip_rrect(shape, skia_safe::ClipOp::Intersect, true);
+        canvas.draw_rect(
+            Rect::from_xywh(rect.left(), rect.top(), rect.width(), rect.height() * 0.26),
+            &lid,
+        );
+        canvas.restore();
     }
-    canvas.draw_path(&body, &paint);
 
     if mono {
-        // Монохромный слой: гильза вырезается в прозрачность.
-        let mut hole = PathBuilder::new();
-        hole.add_circle(Point::new(x0 + s * 0.12, cy), s * 0.095, skia_safe::PathDirection::CW);
-        let mut clear = Paint::default();
-        clear.set_anti_alias(true);
-        clear.set_blend_mode(skia_safe::BlendMode::Clear);
-        canvas.draw_path(&hole.detach(), &clear);
         return;
     }
 
-    // Торед: эллипс торца темнее тела, внутри — отверстие гильзы.
-    canvas.save();
-    canvas.clip_path(&body, skia_safe::ClipOp::Intersect, true);
-    let face_c = Point::new(x0 + s * 0.12, cy);
-    let face = Rect::from_xywh(
-        face_c.x - s * 0.10,
-        y0 + h * 0.06,
-        s * 0.30,
-        h * 0.88,
-    );
-    let mut face_paint = Paint::default();
-    face_paint.set_anti_alias(true);
-    face_paint.set_shader(vertical(
-        &[
-            Color4f::from(argb(1.0, ACCENT)),
-            Color4f::from(argb(1.0, [0xC9, 0x77, 0x11])),
-        ],
-        face.top(),
-        face.bottom(),
-    ));
-    canvas.draw_oval(face, &face_paint);
-
-    let mut hole = PathBuilder::new();
-    hole.add_circle(face_c, s * 0.095, skia_safe::PathDirection::CW);
-    let mut hole_paint = Paint::default();
-    hole_paint.set_anti_alias(true);
-    hole_paint.set_color(argb(0.92, [0x2A, 0x1A, 0x04]));
-    canvas.draw_path(&hole.detach(), &hole_paint);
-
-    // Свет сверху: полоса по верхней трети тела.
-    let mut spec = Paint::default();
-    spec.set_style(PaintStyle::Stroke);
-    spec.set_anti_alias(true);
-    spec.set_stroke_width(h * 0.20);
-    spec.set_color(white(0.22));
-    spec.set_mask_filter(skia_safe::MaskFilter::blur(
+    // Тень под ящиками: груз стоит на поддоне, а не парит.
+    let mut shadow = Paint::default();
+    shadow.set_anti_alias(true);
+    shadow.set_color(argb(0.40, [0x6A, 0x3A, 0x04]));
+    shadow.set_mask_filter(skia_safe::MaskFilter::blur(
         skia_safe::BlurStyle::Normal,
-        h * 0.10,
+        s * 0.018,
         None,
     ));
-    canvas.draw_line(
-        Point::new(x0 + radius * 0.7, y0 + h * 0.22),
-        Point::new(x0 + w - radius * 0.7, y0 + h * 0.22),
-        &spec,
+    canvas.draw_rect(
+        Rect::from_xywh(cx - s * 0.31, pallet_y - s * 0.028, s * 0.62, s * 0.05),
+        &shadow,
     );
-
-    // Тень снизу: тело перестаёт быть плоской заливкой.
-    let mut shade = Paint::default();
-    shade.set_style(PaintStyle::Stroke);
-    shade.set_anti_alias(true);
-    shade.set_stroke_width(h * 0.22);
-    shade.set_color(argb(0.30, [0x8A, 0x4C, 0x06]));
-    shade.set_mask_filter(skia_safe::MaskFilter::blur(
-        skia_safe::BlurStyle::Normal,
-        h * 0.10,
-        None,
-    ));
-    canvas.draw_line(
-        Point::new(x0 + radius * 0.7, y0 + h * 0.94),
-        Point::new(x0 + w - radius * 0.7, y0 + h * 0.94),
-        &shade,
-    );
-    canvas.restore();
 }
 
 #[cfg(test)]
@@ -338,13 +303,13 @@ mod tests {
     }
 
     #[test]
-    fn монохромный_слой_белый_с_вырезанной_гильзой() {
+    fn монохромный_слой_белый_с_просветом_между_ящиками() {
         let raster = app_icon_monochrome(216);
-        let body = at(&raster, 130, 108);
+        let body = at(&raster, 84, 117);
         assert_eq!(body, [255, 255, 255, 255], "тело монохрома белое");
         assert_eq!(alpha(&at(&raster, 4, 4)), 0, "фон прозрачный");
-        let hole = at(&raster, 78, 108);
-        assert!(hole[3] < 40, "гильза вырезана, а не залита: {hole:?}");
+        let gap = at(&raster, 108, 117);
+        assert!(gap[3] < 40, "просвет между ящиками прозрачный: {gap:?}");
     }
 
     #[test]
