@@ -329,6 +329,9 @@ impl ScannerHub {
         let cam_state = self.cam.clone();
         let photo_mode = self.photo_mode.clone();
         let cloud_once = self.cloud_once.clone();
+        let ui_code = self.ui.clone();
+        // Один и тот же код этикетки висит в кадре секундами: показываем его один раз.
+        let last_code = std::sync::Arc::new(crate::barcode_scan::LastCode::default());
         let ui_cloud = self.ui.clone();
         let ui_auto = self.ui.clone();
         let cloud_best_auto = self.cloud_best.clone();
@@ -352,6 +355,20 @@ impl ScannerHub {
                 });
             }),
             on_ocr_frame: Box::new(move |rgb, w, h| {
+                // Штрихкод с этикетки читается до облака и локального OCR: найденный
+                // ролик показывается, не дожидаясь распознавания текста.
+                if let Some(code) = crate::barcode_scan::read_code(&rgb, w, h) {
+                    if last_code.accept(&code) {
+                        let weak = ui_code.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak.upgrade() {
+                                if ui.get_screen() == SCREEN_SCAN {
+                                    ui.invoke_barcode_found(code.into());
+                                }
+                            }
+                        });
+                    }
+                }
                 if cloud_once.swap(false, Ordering::SeqCst) {
                     let weak = ui_cloud.clone();
                     let frame = rgb.clone();

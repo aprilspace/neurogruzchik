@@ -8,6 +8,7 @@
 slint::include_modules!();
 
 mod android_glue;
+mod barcode_scan;
 #[cfg(target_os = "android")]
 mod camera;
 mod cloud_ocr;
@@ -723,6 +724,8 @@ struct Controller {
     search_timer: RefCell<Option<slint::Timer>>,
     /// Что уже построено и по каким данным (этап A: A20, A23, A4).
     built: RefCell<BuiltSigs>,
+    /// Ролик, найденный по штрихкоду с этикетки: кнопка «Открыть ячейку» ведёт к нему.
+    scan_code_roll: Option<String>,
 }
 
 /// Отпечатки построенных моделей: совпадение отпечатка значит, что перестраивать
@@ -758,6 +761,7 @@ impl Controller {
             dist_cache: RefCell::new(None),
             search_timer: RefCell::new(None),
             built: RefCell::new(BuiltSigs::default()),
+            scan_code_roll: None,
         }));
         Controller::wire(&c);
         c.borrow().refresh_startup();
@@ -2465,6 +2469,63 @@ impl Controller {
         true
     }
 
+    /// Штрихкод с этикетки: найти ролик по партии или идентификатору и показать место.
+    fn show_barcode(&mut self, code: String) {
+        let found = neurocore::barcode::lookup(&self.state.board, &code);
+        self.ui.set_scan_code(code.clone().into());
+        match found.len() {
+            1 => {
+                let r = found[0];
+                let hint = format!("ролик {} — {}", r.name, r.location.code());
+                self.scan_code_roll = Some(r.id.clone());
+                self.ui.set_scan_code_found(true);
+                self.ui.set_scan_code_hint(hint.into());
+            }
+            0 => {
+                self.scan_code_roll = None;
+                self.ui.set_scan_code_found(false);
+                self.ui.set_scan_code_hint("ролик с таким кодом не найден".into());
+            }
+            n => {
+                self.scan_code_roll = None;
+                self.ui.set_scan_code_found(false);
+                self.ui
+                    .set_scan_code_hint(format!("такой код у {n} роликов — уточните партию").into());
+            }
+        }
+    }
+
+    /// Перейти к ячейке ролика, найденного по штрихкоду.
+    fn open_barcode_cell(&mut self) {
+        let Some(id) = self.scan_code_roll.clone() else {
+            return;
+        };
+        let Some(roll) = self.state.board.roll(&id) else {
+            self.toast("Ролик не найден");
+            return;
+        };
+        let (container, section, level) = (
+            roll.location.container.clone(),
+            roll.location.section,
+            roll.location.level,
+        );
+        if !self.open_container_view(&container, 12) {
+            return;
+        }
+        let has_racks = self
+            .state
+            .board
+            .territory
+            .container(&container)
+            .map(|c| c.kind.has_racks())
+            .unwrap_or(false);
+        if has_racks {
+            self.state.browse_section = section;
+            self.state.browse_level = level;
+            self.refresh_container_view();
+        }
+    }
+
     /// Один тап «Забрал» / отмена «Забрал».
     fn take_toggle(&mut self, roll_id: &str) {
         let now = neurocore::now_ts();
@@ -3817,6 +3878,18 @@ impl Controller {
             ui.on_scan_freeze(move || {
                 let s = cc.borrow();
                 s.scanner.freeze();
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_barcode_found(move |code| {
+                cc.borrow_mut().show_barcode(code.to_string());
+            });
+        }
+        {
+            let cc = c.clone();
+            ui.on_scan_code_open(move || {
+                cc.borrow_mut().open_barcode_cell();
             });
         }
 
@@ -5194,6 +5267,70 @@ mod tests {
         assert!(
             cell_rolls(&b, &pile_at).len() >= count as usize,
             "в списке не меньше роликов, чем берёт «Забрать всё»"
+        );
+    }
+
+    /// Штрихкод с этикетки: код читается кадром камеры до облака и локального OCR,
+    /// ролик ищется ядром, кнопка ведёт в его ячейку.
+    #[test]
+    fn barcode_is_read_before_cloud_and_ocr() {
+        use crate::test_util::body_of;
+        let src = include_str!("scanner.rs");
+        let frame = body_of(src, "on_ocr_frame: Box::new(move |rgb, w, h| {");
+        let code = frame
+            .find("barcode_scan::read_code")
+            .expect("штрихкод не читается в обработчике кадра");
+        let cloud = frame
+            .find("cloud_ocr::begin_auto()")
+            .expect("авто-облако в обработчике кадра");
+        let local = frame.find("ocr_prev.submit_camera").expect("локальный OCR");
+        assert!(
+            code < cloud && code < local,
+            "штрихкод должен читаться до облака и OCR: он не ждёт распознавания текста"
+        );
+
+        let lib = include_str!("lib.rs");
+        let show = body_of(lib, "fn show_barcode(&mut self, code: String) {");
+        assert!(
+            show.contains("neurocore::barcode::lookup"),
+            "ролик ищется ядром, а не копией фильтра в приложении"
+        );
+        assert!(
+            show.contains("set_scan_code_found(true)") && show.contains("set_scan_code_found(false)"),
+            "оба исхода поиска должны быть видны на экране"
+        );
+        let open = body_of(lib, "fn open_barcode_cell(&mut self) {");
+        assert!(
+            open.contains("open_container_view(&container, 12)"),
+            "кнопка ведёт в схему контейнера и помнит, что пришли со сканера"
+        );
+        assert!(
+            open.contains("browse_section = section") && open.contains("browse_level = level"),
+            "ячейка ролика должна открыться выбранной"
+        );
+        let wire = body_of(lib, "fn wire(c: &Rc<RefCell<Controller>>) {");
+        assert!(wire.contains("ui.on_barcode_found("), "колбэк камеры не подключён");
+        assert!(wire.contains("ui.on_scan_code_open("), "кнопка «Открыть ячейку» не подключена");
+    }
+
+    /// Блок штрихкода: код, подсказка и кнопка перехода — только когда ролик найден.
+    #[test]
+    fn barcode_block_shows_code_and_open_button() {
+        let src = include_str!("../ui/app.slint");
+        assert!(src.contains("callback barcode_found(string);"), "нет колбэка от камеры");
+        assert!(src.contains("callback scan_code_open();"), "нет колбэка кнопки");
+        let block = src
+            .find("if (root.scan_code != \"\") : Rectangle {")
+            .expect("нет блока штрихкода на экране сканера");
+        let tail = &src[block..];
+        let text = tail.find("\"Штрихкод \" + root.scan_code").expect("код не показан");
+        let button = tail
+            .find("if (root.scan_code_found) : BigBtn {")
+            .expect("кнопка не привязана к найденному ролику");
+        assert!(text < button, "сначала код и подсказка, потом кнопка");
+        assert!(
+            tail[button..].contains("root.scan_code_open();"),
+            "кнопка не зовёт переход к ячейке"
         );
     }
 

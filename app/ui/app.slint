@@ -542,6 +542,10 @@ export component MainWindow inherits Window {
     in-out property <bool> scan_has_result: false;
     in-out property <bool> scan_frozen: false;
     in-out property <string> scan_support: "";
+    // Штрихкод с этикетки: код читает камера, ролик ищет поток UI.
+    in-out property <string> scan_code: "";
+    in-out property <string> scan_code_hint: "";
+    in-out property <bool> scan_code_found: false;
     in-out property <[TextRow]> photo_rows;
     in-out property <string> photos_info: "";
 
@@ -570,6 +574,8 @@ export component MainWindow inherits Window {
     callback dist_step(string, int);
     callback stairs_edit(string);
     callback scan_freeze();
+    callback barcode_found(string);
+    callback scan_code_open();
     callback territory_reset();
     callback set_mode(bool);
     callback search_changed(string);
@@ -1782,6 +1788,30 @@ export component MainWindow inherits Window {
                 clicked => { root.scan_cloud(); }
             }
             Text { text: root.scan_status; color: #A9C0D8; font-size: 12px; wrap: word-wrap; }
+            // Штрихкод с этикетки: пока кадр видит код, ролик находится сам.
+            if (root.scan_code != "") : Rectangle {
+                background: #16202C;
+                border-color: #2C3E50;
+                border-width: 1px;
+                border-radius: 8px;
+                VerticalLayout {
+                    padding: 6px;
+                    spacing: 4px;
+                    Text {
+                        text: "Штрихкод " + root.scan_code + ": " + root.scan_code_hint;
+                        color: root.scan_code_found ? #7ED07E : #E0B060;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if (root.scan_code_found) : BigBtn {
+                        label: "Открыть ячейку ролика";
+                        sub: "показать контейнер и ячейку, где лежит ролик";
+                        kind: 2;
+                        bh: 44px;
+                        clicked => { root.scan_code_open(); }
+                    }
+                }
+            }
             ScrollView {
                 vertical-stretch: 1;
                 VerticalLayout {

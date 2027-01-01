@@ -35,6 +35,28 @@ MUTATIONS = [
      "        ids.iter().filter_map(|id| self.take_roll(id, now)).collect()",
      "        ids.first().into_iter().filter_map(|id| self.take_roll(id, now)).collect()"),
 
+    # 0.14.0 — чтение штрихкода с этикетки
+    ("штрихкод не проверяет контрольную сумму", 'core/src/barcode.rs',
+     "    if checksum_ok(&digits) {", "    if true {"),
+    ("модули EAN-8 считаются со сдвигом", 'core/src/barcode.rs',
+     "match_digit(&bits[36 + d * 7..36 + (d + 1) * 7], false)",
+     "match_digit(&bits[35 + d * 7..35 + (d + 1) * 7], false)"),
+    ("допуск на шум убран: один пиксель ломает цифру", 'core/src/barcode.rs',
+     "            if dist <= 1 && best.is_none_or(|(_, _, d)| dist < d) {",
+     "            if dist == 0 && best.is_none_or(|(_, _, d)| dist < d) {"),
+    ("перевёрнутая этикетка не читается", 'core/src/barcode.rs',
+     "    if let Some(b) = decode_row_forward(row) {\n        return Some(b);\n    }",
+     "    if let Some(b) = decode_row_forward(row) {\n        return Some(b);\n    }\n    if true { return None; }"),
+    ("партия с пробелами не находится по коду", 'core/src/barcode.rs',
+     "        .filter(|r| norm(&r.batch) == want || norm(&r.id) == want)",
+     "        .filter(|r| r.batch == want || r.id == want)"),
+    ("серый считается по одному каналу", 'app/src/barcode_scan.rs',
+     "        .map(|p| ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000) as u8)",
+     "        .map(|p| p[0])"),
+    ("один код показывается каждый кадр", 'app/src/barcode_scan.rs',
+     "                if last.as_deref() == Some(code) {\n                    return false;\n                }",
+     "                if false {\n                    return false;\n                }"),
+
     # 0.12.2 — срочные правки по жалобам владельца
     ("страница браузеру не отдаётся", 'app/src/google_ocr.rs',
      "    let _ = stream.write_all(resp.as_bytes());", "    let _ = resp.len();"),

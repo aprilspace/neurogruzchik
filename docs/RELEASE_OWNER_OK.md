@@ -57,3 +57,5 @@ owner_approved: v0.8.5
 - `docs/qa/*` агент по-прежнему не пишет: это работа отдельной сессии.
 
 owner_approved: v0.11.0
+owner_approved: v0.13.0
+owner_approved: v0.14.0
