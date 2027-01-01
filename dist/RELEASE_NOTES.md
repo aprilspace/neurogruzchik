@@ -110,3 +110,12 @@
   SHA-256 `d07cb5e5c4f389c48299f84dd1ff317eb840dd233bf47923701e1ef10ccbac27`.
 - SHA-256 APK: `14a4a74cf2cc7cc049f1b3d1d2e0e7c0b76cadf50d0cf66eebfacc0615132e32`.
 - Релиз: https://github.com/aprilspace/neurogruzchik/releases/tag/v0.12.0
+
+## Выпуск
+
+- Тег `v0.12.1` на коммите `062775b`, APK собран локально `scripts/local_apk.sh`
+  (arm64-v8a, `versionName 0.12.1`, `versionCode 16780289`, `targetSdk 35`), 40 682 437 байт.
+- Подпись: `CN=NeuroGruzchik Release, OU=Dev, O=NeuroGruzchik, C=RU`.
+- SHA-256 APK: `3fd5ca24769ae6ed88734741707332a554a34eb17d98c08d5a63857c593222ae`.
+- Релиз: https://github.com/aprilspace/neurogruzchik/releases/tag/v0.12.1
+- Проверки: ядро 93, приложение 191, три раунда независимого QA (р1 NOT READY → р2/р3 READY).
