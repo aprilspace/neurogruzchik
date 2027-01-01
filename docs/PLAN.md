@@ -1833,6 +1833,19 @@ APK 40 661 957 Б, sha256 `23af0ac1…`.
       `photo_drops_cloud_result_of_previous_camera`. **m4** SHA в `docs/PROGRESS.md`
       поправлен. **n1** в `RELEASE_NOTES` оговорено, что без ключей браузер не спасёт.
 
+- [x] QA 0.12.2 раунд 2 (NOT READY, `docs/qa/v0.12.2-qa-2.md`): **M1** фото после
+      автофиксации камеры молча не применялось — `start_photo` не снимал `scan_frozen`;
+      теперь снимает, тест `photo_start_clears_cloud_result` (+ `enter`). **m1** ответ
+      облака «в полёте» снова заселял `cloud_best`: номер скана `cloud_gen` и проверка
+      `cloud_result_is_current` перед записью и применением, тест
+      `cloud_result_of_previous_scan_is_dropped`. **m2** гейт `try_recognize` не был
+      покрыт: вынесен в `recognize_if(img, ready)`, тест `recognize_if_skips_when_not_ready`
+      плюс проверка тела `try_recognize`; мутация «без гейта» теперь ловится. **m3** SHA
+      строки раунда 1 в `PROGRESS` исправлен на коммит с работой. **m4** браузерный вход
+      без ключей `GOOGLE_*` сразу возвращает причину (`browser_login_needs_baked_keys`).
+      **m5** отчёты `docs/qa/v0.12.2-qa-1.md` и `-2.md` в репозитории. **n1** комментарий
+      в `ocr.rs` про кадры камеры исправлен.
+
 Остаток QA 0.12.1 (перенесён в 0.13.0, если не успеем здесь):
 
 - **m5** (пробел покрытия) — мутация «кнопка кучи внутри ветки стеллажа экрана 10» не

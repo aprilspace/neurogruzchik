@@ -628,11 +628,14 @@ fn run_cloud(cfg: &CloudConfig, img: &image::DynamicImage) -> Result<LabelParse,
 
 /// Облачный фолбэк для одного кадра: `None` — облако не помогло (или нельзя).
 pub fn try_recognize(img: &image::DynamicImage) -> Option<LabelParse> {
+    recognize_if(img, auto_ready_now())
+}
+
+/// Отправка при известной готовности: гейт вынесен значением, поэтому «не
+/// готов» проверяется тестом без сети.
+fn recognize_if(img: &image::DynamicImage, ready: bool) -> Option<LabelParse> {
     let cfg = config();
-    if !cfg.enabled {
-        return None;
-    }
-    if !auto_ready_now() {
+    if !cfg.enabled || !ready {
         return None;
     }
     let now = now_ms();
@@ -858,6 +861,22 @@ mod tests {
         assert!(
             !AUTO_BUSY.load(Ordering::SeqCst),
             "занятость авто-запроса осталась после паники"
+        );
+    }
+
+    /// Гейт стоит в самом пути отправки: «не готов» — запроса нет вовсе.
+    #[test]
+    fn recognize_if_skips_when_not_ready() {
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::new(8, 8));
+        assert!(recognize_if(&img, false).is_none(), "отправили без готовности");
+        let src = include_str!("cloud_ocr.rs");
+        let body = crate::test_util::body_of(
+            src,
+            "pub fn try_recognize(img: &image::DynamicImage) -> Option<LabelParse> {",
+        );
+        assert!(
+            body.contains("auto_ready_now()"),
+            "try_recognize обходит гейт готовности"
         );
     }
 

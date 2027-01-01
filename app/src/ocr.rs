@@ -777,7 +777,8 @@ fn read_label_for(
     let from_camera = matches!(source, ScanSource::Camera);
     let local = read_label_inner(engine, img, remembers_rotation(&source), from_camera);
     // Облачный фолбэк (PLAN §4): только когда локально разобрано мало полей.
-    // Снимок — один кадр, один запрос; поток кадров камеры в облако не уходит.
+    // Для камеры облако здесь не зовётся: авто-облако кадров камеры живёт в
+    // `ScannerHub::on_ocr_frame`, чтобы локальный OCR не ждал ответа сети.
     let local_score = local.as_ref().map(parse_score).unwrap_or(0);
     if local_score >= FULL_SCORE || from_camera {
         crate::cloud_ocr::mark_cloud(false);

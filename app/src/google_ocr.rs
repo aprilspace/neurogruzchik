@@ -776,6 +776,14 @@ fn login_phase1(cfg: &GoogleConfig) -> Result<Option<LoginOk>, String> {
         Ok(None) => {}
         Err(e) => return Err(e),
     }
+    // Браузер — последнее средство, и без вшитых ключей он бесполезен: честно
+    // говорим об этом, а не открываем пустую страницу и не ждём три минуты.
+    if !cfg.has_client() {
+        return Err(
+            "браузерный вход не собран: нужны ключи GOOGLE_CLIENT_ID и GOOGLE_CLIENT_SECRET"
+                .to_string(),
+        );
+    }
     let listener = TcpListener::bind("127.0.0.1:0")
         .map_err(|e| format!("нет локального порта для возврата из браузера: {e}"))?;
     let port = listener
@@ -1088,6 +1096,19 @@ mod tests {
         let (ask, _) = consent_outcomes(usize::MAX);
         let err = phone_login(ask, || false).expect_err("окно не закрылось");
         assert!(err.contains("окно согласия"), "ошибка: {err}");
+    }
+
+    /// Сборка без ключей `GOOGLE_*`: браузер не открываем, а говорим причину.
+    #[test]
+    fn browser_login_needs_baked_keys() {
+        // Клиент Android есть (вход разрешён), а браузерных ключей нет.
+        let cfg = GoogleConfig {
+            android_client_id: "783979878834-l60mt8f92.apps.googleusercontent.com".into(),
+            ..GoogleConfig::default()
+        };
+        let err = login_phase1(&cfg).expect_err("браузер без ключей");
+        assert!(err.contains("нужны ключи"), "нет причины: {err}");
+        assert!(err.contains("GOOGLE_CLIENT_ID"), "нет имени ключа: {err}");
     }
 
     #[test]

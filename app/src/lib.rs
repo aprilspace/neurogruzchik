@@ -21,6 +21,32 @@ mod photo;
 mod refresh_sig;
 mod scanner;
 
+/// Помощники тестов, общие для модулей: проверка проводки по телу функции.
+#[cfg(test)]
+pub(crate) mod test_util {
+    /// Тело блока по заголовку: до парной закрывающей скобки.
+    pub fn body_of<'a>(src: &'a str, header: &str) -> &'a str {
+        let start = src
+            .find(header)
+            .unwrap_or_else(|| panic!("нет блока: {header}"))
+            + header.len();
+        let mut depth = 1usize;
+        for (i, ch) in src[start..].char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &src[start..start + i];
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("блок не закрыт: {header}")
+    }
+}
+
 use neurocore::model::*;
 use neurocore::route::{self, Route};
 use neurocore::{validate_location, Board, CollectedUndo, Storage, TakeUndo, UndoStack};

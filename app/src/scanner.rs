@@ -1,7 +1,7 @@
 //! Координатор сканера этикеток: камера + OCR-поток + обновление UI.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -43,6 +43,14 @@ pub struct ScannerHub {
     /// Последний разбор из облака: он важнее локального, даже если локальный
     /// кадр позже и «увереннее» — облако читает ту же этикетку точнее.
     cloud_best: Arc<Mutex<Option<LabelParse>>>,
+    /// Номер скана: ответ облака на кадр прошлого скана не должен попасть в новый
+    /// (иначе разбор камеры подмешивается к фото или к следующему заходу).
+    cloud_gen: Arc<AtomicU64>,
+}
+
+/// Ответ облака относится к текущему скану, а не к прошлому.
+fn cloud_result_is_current(sent: u64, current: u64) -> bool {
+    sent == current
 }
 
 fn rgba_image(frame: RgbaFrame) -> Image {
@@ -74,6 +82,7 @@ impl ScannerHub {
         let last_crop = Arc::new(Mutex::new(None));
         let cloud_once = Arc::new(AtomicBool::new(false));
         let cloud_best = Arc::new(Mutex::new(None));
+        let cloud_gen = Arc::new(AtomicU64::new(0));
         let acc_for_ocr = acc.clone();
         let crop_for_ocr = last_crop.clone();
         let cloud_for_ocr = cloud_best.clone();
@@ -95,6 +104,7 @@ impl ScannerHub {
             ui,
             ocr,
             acc,
+            cloud_gen,
             cam: Arc::new(Mutex::new(CamState {
                 stop: None,
                 running: None,
@@ -138,6 +148,7 @@ impl ScannerHub {
     /// Войти на экран сканера: сбросить поля и запустить камеру.
     pub fn enter(&self) {
         self.photo_mode.store(false, Ordering::SeqCst);
+        self.cloud_gen.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut a) = self.acc.lock() {
             a.reset();
         }
@@ -321,6 +332,7 @@ impl ScannerHub {
         let ui_cloud = self.ui.clone();
         let ui_auto = self.ui.clone();
         let cloud_best_auto = self.cloud_best.clone();
+        let gen_auto = self.cloud_gen.clone();
         let running_for_fail = running.clone();
         let stop_for_fail = stop.clone();
 
@@ -395,12 +407,17 @@ impl ScannerHub {
                     let frame = rgb.clone();
                     let weak = ui_auto.clone();
                     let slot = cloud_best_auto.clone();
+                    let gen_now = gen_auto.clone();
+                    let sent = gen_now.load(Ordering::SeqCst);
                     std::thread::spawn(move || {
                         let _slot = crate::cloud_ocr::AutoGuard;
                         let parsed = image::RgbImage::from_raw(w, h, frame)
                             .map(|i| crate::cloud_ocr::try_recognize(&image::DynamicImage::ImageRgb8(i)))
                             .flatten();
                         let Some(p) = parsed else { return };
+                        if !cloud_result_is_current(sent, gen_now.load(Ordering::SeqCst)) {
+                            return;
+                        }
                         if let Ok(mut s) = slot.lock() {
                             *s = Some(p.clone());
                         }
@@ -508,10 +525,14 @@ impl ScannerHub {
     fn start_photo(&self) {
         self.stop_camera();
         self.photo_mode.store(true, Ordering::SeqCst);
+        self.cloud_gen.fetch_add(1, Ordering::SeqCst);
         clear_cloud_best(&self.cloud_best);
         if let Some(ui) = self.ui.upgrade() {
             ui.set_scan_user_edited(false);
             ui.set_scan_has_result(false);
+            // Фиксация относилась к кадру камеры: новое фото её снимает, иначе
+            // поля молча не обновятся, а статус останется «Обрабатываю фото...».
+            ui.set_scan_frozen(false);
             ui.set_scan_status("Обрабатываю фото...".into());
         }
     }
@@ -839,27 +860,9 @@ mod tests {
     }
 
     /// Разбор из облака важнее локального: `apply_update` обязан его подмешивать.
-    /// Тело функции по заголовку: проверка проводки не зависит от отступов.
-    fn body_of<'a>(src: &'a str, header: &str) -> &'a str {
-        let start = src.find(header).unwrap_or_else(|| panic!("нет функции: {header}")) + header.len();
-        let mut depth = 1usize;
-        for (i, ch) in src[start..].char_indices() {
-            match ch {
-                '{' => depth += 1,
-                '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return &src[start..start + i];
-                    }
-                }
-                _ => {}
-            }
-        }
-        panic!("тело не закрыто: {header}")
-    }
-
     #[test]
     fn photo_start_clears_cloud_result() {
+        use crate::test_util::body_of;
         let src = include_str!("scanner.rs");
         let start = body_of(src, "fn start_photo(&self) {");
         assert!(
@@ -870,10 +873,40 @@ mod tests {
             start.contains("photo_mode.store(true"),
             "режим фото не включается"
         );
+        assert!(
+            start.contains("set_scan_frozen(false)"),
+            "фото после фиксации камеры молча не применяется"
+        );
+        assert!(
+            start.contains("cloud_gen.fetch_add(1"),
+            "ответ облака прошлого скана попадёт в фото"
+        );
+        let enter = body_of(src, "pub fn enter(&self) {");
+        assert!(
+            enter.contains("set_scan_frozen(false)"),
+            "вход на сканер оставляет фиксацию прошлого скана"
+        );
+        assert!(
+            enter.contains("cloud_gen.fetch_add(1"),
+            "вход на сканер не отсекает ответы прошлого скана"
+        );
         let photo = body_of(src, "pub fn process_photo(&self, path: PathBuf) {");
         assert!(
             photo.contains("self.start_photo()"),
             "process_photo обходит начало фото-скана"
+        );
+    }
+
+    #[test]
+    fn cloud_result_of_previous_scan_is_dropped() {
+        use crate::test_util::body_of;
+        assert!(cloud_result_is_current(3, 3), "ответ текущего скана применяем");
+        assert!(!cloud_result_is_current(3, 4), "ответ прошлого скана отбрасываем");
+        let src = include_str!("scanner.rs");
+        let thread = body_of(src, "if crate::cloud_ocr::begin_auto() {");
+        assert!(
+            thread.contains("cloud_result_is_current("),
+            "поток облака пишет в чужой скан"
         );
     }
 
