@@ -1109,6 +1109,8 @@ impl Controller {
                 ui.set_rack_cols(1);
                 ui.set_rack_cells(ModelRc::new(VecModel::from(Vec::<RackCell>::new())));
                 ui.set_cell_title("".into());
+                ui.set_cell_open_count(0);
+                ui.set_pile_open_count(0);
                 ui.set_cell_rolls(ModelRc::new(VecModel::from(Vec::<RollRow>::new())));
                 ui.set_pile_rolls(ModelRc::new(VecModel::from(Vec::<RollRow>::new())));
                 ui.set_out_of_range_title("".into());
@@ -1161,6 +1163,9 @@ impl Controller {
                 })
                 .map(|r| self.cell_roll_row(r))
                 .collect();
+            let cell_at = cell_location_for(&c.id, true, sel_sec, sel_lvl);
+            ui.set_cell_open_count(board.rolls_in_cell(&cell_at).len() as i32);
+            ui.set_pile_open_count(0);
             ui.set_cell_rolls(ModelRc::new(VecModel::from(rows)));
             ui.set_pile_rolls(ModelRc::new(VecModel::from(Vec::<RollRow>::new())));
             self.refresh_out_of_range(&c.id);
@@ -1168,6 +1173,9 @@ impl Controller {
             ui.set_rack_cols(1);
             ui.set_rack_cells(ModelRc::new(VecModel::from(Vec::<RackCell>::new())));
             ui.set_cell_title(format!("{} - общая куча", c.name).into());
+            let pile_at = cell_location_for(&c.id, false, 0, 0);
+            ui.set_cell_open_count(0);
+            ui.set_pile_open_count(board.rolls_in_cell(&pile_at).len() as i32);
             ui.set_cell_rolls(ModelRc::new(VecModel::from(Vec::<RollRow>::new())));
             let rows: Vec<RollRow> = board
                 .rolls
@@ -4958,7 +4966,40 @@ mod tests {
         assert!(body.contains("cell_location()"), "место берётся из открытой ячейки");
         let ui = include_str!("../ui/app.slint");
         assert!(ui.contains("callback cell_take_all();"), "кнопка есть в разметке");
-        assert_eq!(ui.matches("Забрать всё").count(), 2, "стеллаж и куча");
+        let label = join(&["label: \"Забрать", " всё\""]);
+        let screen9 = ui.find("if (root.screen == 9)").expect("экран мастера");
+        let screen10 = ui.find("if (root.screen == 10)").expect("экран контейнера");
+        let screen11 = ui.find("if (root.screen == 11)").expect("экран выбора роликов");
+        let buttons: Vec<usize> = ui.match_indices(&label).map(|(pos, _)| pos).collect();
+        assert_eq!(buttons.len(), 2, "стеллаж и куча");
+        for pos in &buttons {
+            assert!(
+                *pos > screen10 && *pos < screen11,
+                "кнопка «Забрать всё» должна стоять на экране контейнера (10), а не на мастере (9)"
+            );
+        }
+        assert!(
+            !ui[screen9..screen10].contains(&label),
+            "на экране мастера кнопки быть не должно: он работает с picker_*, а не с открытой ячейкой"
+        );
+        assert!(
+            ui.contains(&join(&["if (root.cell_open_count > 0) : MiniBtn { ", &label])),
+            "кнопка стеллажа показывается по числу невыданных роликов ячейки"
+        );
+        assert!(
+            ui.contains(&join(&["if (root.pile_open_count > 0) : MiniBtn { ", &label])),
+            "кнопка кучи показывается по числу невыданных роликов контейнера"
+        );
+        let code = code_only(&src);
+        let fill = fn_body(&code, "fn fill_container_ui(");
+        assert!(
+            fill.contains(&join(&["ui.set_cell_open_", "count(board.rolls_in_cell(&cell_at).len() as i32)"])),
+            "счётчик ячейки берётся из ядра, а не считается заново"
+        );
+        assert!(
+            fill.contains(&join(&["ui.set_pile_open_", "count(board.rolls_in_cell(&pile_at).len() as i32)"])),
+            "счётчик кучи берётся из ядра"
+        );
         assert!(src.contains(&join(&["ui.on_cell_", "take_all(move ||"])), "обработчик подключён");
     }
 

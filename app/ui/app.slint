@@ -523,6 +523,10 @@ export component MainWindow inherits Window {
     in-out property <int> rack_cols: 1;
     in-out property <[RackCell]> rack_cells;
     in-out property <string> cell_title: "";
+    // Сколько роликов в открытой ячейке ещё можно забрать: кнопка «Забрать всё»
+    // показывается только тогда, когда забирать есть что.
+    in-out property <int> cell_open_count: 0;
+    in-out property <int> pile_open_count: 0;
     in-out property <[RollRow]> cell_rolls;
     in-out property <[RollRow]> pile_rolls;
     in-out property <string> out_of_range_title: "";
@@ -1437,8 +1441,7 @@ export component MainWindow inherits Window {
                                 }
                                 FieldBox { label: "Где лежит"; placeholder: "У окна, у прохода..."; hint: "Необязательно. Подсказка для себя: как быстро найти эту кучу в контейнере."; ih: 52px; text <=> root.picker_pile_note; }
                                 Text { text: root.picker_place_summary; color: #F2C14E; font-size: 14px; font-weight: 700; }
-                                if (root.pile_rolls.length > 0) : MiniBtn { label: "Забрать всё"; kind: 2; bw: 116px; bh: 44px; fs: 13px; clicked => { root.cell_take_all(); } }
-                            for r in root.pile_rolls : HorizontalLayout {
+                                for r in root.pile_rolls : HorizontalLayout {
                                     spacing: 6px;
                                     height: 56px;
                                     Text { text: r.title; color: r.taken ? #9BE29F : #FFFFFF; font-size: 14px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
@@ -1465,7 +1468,7 @@ export component MainWindow inherits Window {
                             HorizontalLayout {
                                 spacing: 8px;
                                 Text { text: root.cell_title; color: #FFFFFF; font-size: 15px; font-weight: 700; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
-                                if (root.cell_rolls.length > 0) : MiniBtn { label: "Забрать всё"; kind: 2; bw: 116px; bh: 44px; fs: 13px; clicked => { root.cell_take_all(); } }
+                                if (root.cell_open_count > 0) : MiniBtn { label: "Забрать всё"; kind: 2; bw: 116px; bh: 44px; fs: 13px; clicked => { root.cell_take_all(); } }
                             }
                             if (root.cell_rolls.length == 0) : Text { text: "В этой ячейке роликов нет."; color: #8FA6BC; font-size: 13px; }
                             for r in root.cell_rolls : HorizontalLayout {
@@ -1522,6 +1525,7 @@ export component MainWindow inherits Window {
                                     Text { text: "Ролики в маленьком контейнере"; color: #A9C0D8; font-size: 12px; horizontal-alignment: center; }
                                 }
                             }
+                            if (root.pile_open_count > 0) : MiniBtn { label: "Забрать всё"; kind: 2; bw: 116px; bh: 44px; fs: 13px; clicked => { root.cell_take_all(); } }
                             for r in root.pile_rolls : HorizontalLayout {
                                 spacing: 6px;
                                 height: 62px;
