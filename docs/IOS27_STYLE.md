@@ -14,7 +14,7 @@
 |---|---|---|
 | 1 | **Эталонные скриншоты владельца** — `home-dark-1.jpg`, `home-dark-2.jpg` | **высший** |
 | 2 | Замеры по этим скриншотам (§10) | числа, снятые с эталона |
-| 3 | Официальные материалы Apple: кит iOS 27 (§13), шаблоны иконок (§11, §14), Icon Composer, SF Pro | справочно |
+| 3 | Официальные материалы Apple: кит iOS 27 (§13), шаблоны иконок (§11, §14), документация по анимациям (§15), Icon Composer, SF Pro | справочно |
 | 4 | Наши предположения и внешние обзоры | последнее |
 
 **Цель — визуально точь-в-точь как на скриншотах.** Если значение из Figma-кита или
@@ -771,3 +771,106 @@ python3 scripts/measure_icon_mask.py \
 
 Скрипт печатает число сегментов, размеры угла и прямой части, профиль кромки и ошибки
 моделей — все числа выше воспроизводятся одной командой.
+
+## 15. Анимации: официальные значения Apple (23.12.2026)
+
+Скриншоты статичны, кит Figma анимации не отдаёт (прототипные переходы в REST-выгрузку
+не попадают). Поэтому единственный официальный источник — документация Apple (DocC)
+и сессия WWDC23 «Animate with springs» (10158). Все значения ниже сверены с DocC
+напрямую (JSON endpoint `developer.apple.com/tutorials/data/...`), а не по пересказам.
+
+Приоритет §0 сохраняется: если появится запись экрана владельца, её покадровые замеры
+главнее этих чисел.
+
+### 15.1. Пресеты пружин: значения по умолчанию (DocC)
+
+| API | Что говорит документация | duration | bounce | response | dampingFraction | blendDuration |
+|---|---|---|---|---|---|---|
+| `.smooth` / `smooth(duration:extraBounce:)` | «smooth spring … no bounce» | 0.5 | **0** (базовый) | — | — | — |
+| `.snappy` / `snappy(duration:extraBounce:)` | «small amount of bounce» | 0.5 | **0.15** (базовый) | — | — | — |
+| `.bouncy` / `bouncy(duration:extraBounce:)` | «higher amount of bounce» | 0.5 | **0.3** (базовый) | — | — | — |
+| `spring(duration:bounce:blendDuration:)` | persistent spring | 0.5 | 0 | — | — | 0 |
+| `spring(response:dampingFraction:blendDuration:)` | persistent spring | — | — | **0.5** | **0.825** | **0** |
+| `interactiveSpring(response:dampingFraction:blendDuration:)` | «lower response, для интерактивных анимаций» | — | — | **0.15** | **0.86** | **0.25** |
+
+`extraBounce` добавляется к базовому bounce пресета. `withAnimation { }` без аргумента
+с iOS 17 — это `.smooth`.
+
+### 15.2. Как Apple советует выбирать значения (WWDC23 10158)
+
+- bounce **0** — «smooth, gradual change», универсальный вариант по умолчанию;
+- bounce **≈0.15** — «doesn't feel very bouncy yet, but the long tail feels a little
+  more brisk»;
+- bounce **≈0.3** — «you do start to feel some noticeable bounciness»;
+- выше **≈0.4** — «may feel too exaggerated for a UI element»;
+- диапазон bounce: −1.0…1.0; сначала подбираем duration, потом bounce.
+
+### 15.3. Перевод `duration`/`bounce` в физику (слайд WWDC23)
+
+```
+mass    = 1
+stiffness = (2π / duration)²
+критическое демпфирование: c = 4π / duration          (проверка: при bounce = 0)
+при bounce ≥ 0:            c = 4π · (1 − bounce) / duration
+```
+
+Ветку для bounce < 0 в расшифровке читать однозначно нельзя — берём ζ = 1 (критическое).
+
+Числа для наших пресетов (duration 0.5):
+
+| bounce | stiffness | damping c | ζ |
+|---|---|---|---|
+| 0 (smooth) | 631.65 | 25.13 | 1.00 |
+| 0.15 (snappy) | 631.65 | 21.36 | 0.85 |
+| 0.3 (bouncy) | 631.65 | 17.59 | 0.70 |
+
+Для `interactiveSpring` (response 0.15): stiffness = (2π/0.15)² ≈ 1754, c = 4π·0.86/0.15 ≈ 72.
+
+### 15.4. Что применяем у нас
+
+Маппинг ниже — наше решение на основе официальных значений, а не цитата Apple.
+
+| Взаимодействие | Пресет | Значения |
+|---|---|---|
+| Нажатие, тактильный отклик, drag | `interactiveSpring` | 0.15 / 0.86 / 0.25 |
+| Переключение вкладки, сегмента | `.snappy` | 0.5 / 0.15 |
+| Шторка (появление и закрытие), пуш навигации | `.smooth` | 0.5 / 0 |
+| Алерт, контекстное меню | `.snappy` | 0.5 / 0.15 |
+| Морфинг стекла (пилюля → панель) | `.bouncy` | 0.5 / 0.3 |
+| Скролл-эдж эффект | без пружины, только прозрачность | ≈0.2 с |
+| Reduce Motion | кроссфейд без перемещений | ≈0.2 с |
+
+### 15.5. Glass-API, отвечающие за анимацию (проверены в DocC)
+
+| API | Назначение |
+|---|---|
+| `glassEffect(_:in:)` | накладывает Liquid Glass; по умолчанию `.regular` и `DefaultGlassEffectShape` |
+| `GlassEffectContainer(spacing:)` | общий «блоб» стекла, слияние соседних элементов |
+| `glassEffectID(_:in:)` | идентичность стекла в namespace — из неё получается морфинг |
+| `glassEffectTransition(_:)`, `GlassEffectTransition` | что применять при добавлении/удалении стекла |
+| `Animation.systemOverlayDisappearance` | анимация исчезновения системных оверлеев |
+| `Animation.systemOverlayDisappearanceDelay` | сколько оверлей висит до исчезновения |
+
+Последние две — официальные, но **значения не публикуются**: это runtime-константы.
+Достать их можно только замером записи экрана.
+
+### 15.6. Чего в официальной документации нет
+
+- длительности системных оверлеев (`systemOverlayDisappearanceDelay`) — закрыты;
+- константы навигационных переходов UIKit (пуш, модальный показ) — в DocC не опубликованы;
+- кривые конкретных переходов iOS 27 (шторка, зум иконки, таб-бар) — публично не
+  задокументированы.
+
+Всё это закрывается только записью экрана владельца: 240 fps, покадровый разбор,
+как в §10, но по времени. Пока записи нет — работаем по таблице §15.4.
+
+Ссылки:
+
+- `https://developer.apple.com/documentation/swiftui/animation/smooth(duration:extrabounce:)`,
+  `.../snappy(duration:extrabounce:)`, `.../bouncy(duration:extrabounce:)`,
+  `.../spring(duration:bounce:blendduration:)`,
+  `.../spring(response:dampingfraction:blendduration:)`,
+  `.../interactivespring(response:dampingfraction:blendduration:)`
+- `https://developer.apple.com/documentation/swiftui/view/glasseffectid(_:in:)`, `.../glasseffect(_:in:)`
+- `https://developer.apple.com/videos/play/wwdc2023/10158` (Animate with springs)
+- `https://developer.apple.com/design/human-interface-guidelines/motion` (Motion: «make motion optional», «let people cancel motion»)
