@@ -396,3 +396,62 @@ python3 scripts/measure_icon_template.py "<путь>/App Icon Template.psd" --ps
 ```
 
 Нужны `numpy`, `pillow`, для PSD — `psd-tools`. Файлы Apple в репозитории отсутствуют.
+
+## 12. Локальные ресурсы Apple: что скачано и что идёт в APK (23.12.2026)
+
+Каталог **вне репозитория**: `/workspace/apple-resources`. В git не попадает
+(`*.dmg`, `*.psd`, `*.ai` в `.gitignore`), потому что лицензии Apple запрещают
+распространение. Здесь только инвентаризация и числа.
+
+| Файл | Размер | Что внутри |
+|---|---|---|
+| `SF-Pro.dmg` | 220 МБ | `SFProFonts.pkg` → 47 шрифтов, 309 МБ |
+| `SF-Symbols-27.dmg` | 448 МБ | `SFSymbols.pkg` → приложение SF Symbols + метаданные |
+| `iOS-27-Icon-Templates-Photoshop-Illustrator.dmg` | 7.5 МБ | PSD/AI-шаблоны, Icon Composer Demo (см. §11) |
+| `symbols-metadata/*.plist` | 2.7 МБ | только метаданные символов (извлечены) |
+
+### 12.1. SF Pro
+
+- Версия шрифтов: **22.3d1e4**.
+- Вариативные: `SF-Pro.ttf` 20 МБ (оси `wdth` 30–150, `opsz` 17–28, `wght` 1–1000) и
+  `SF-Pro-Italic.ttf` 19 МБ (оси `opsz`, `YAXS`, `wght`).
+- Статические: SF Pro Text — 18 начертаний, SF Pro Display — 18, SF Pro Rounded — 9.
+- Субсет под нашу задачу (латиница + кириллица + пунктуация + цифры, фичи
+  kern/liga/tnum/lnum/case, name IDs 1,2,4,6):
+
+| Начертание | Было | Стало |
+|---|---|---|
+| Text Regular | 6070 КБ | **56 КБ** |
+| Text Medium | 6220 КБ | **61 КБ** |
+| Text Semibold | 6279 КБ | **62 КБ** |
+| Display Regular | 6076 КБ | **56 КБ** |
+| Display Semibold | 6303 КБ | **65 КБ** |
+
+Вывод: держать в APK пять начертаний SF Pro — это ≈300 КБ, а не 309 МБ. Вариативный
+файл на 20 МБ не нужен: Android-friendly статические субсеты дешевле и предсказуемее.
+
+Команда субсета (воспроизводимо):
+
+```bash
+python3 -m fontTools.subset SF-Pro-Text-Regular.otf \
+  --unicodes="U+0020-007E,U+00A0-00FF,U+0400-045F,U+0490-0491,U+2010-2027,U+2030-203A,U+20A0-20BF,U+2116,U+2190-2193,U+2212,U+2264-2265,U+25CF,U+00D7" \
+  --layout-features=kern,liga,tnum,lnum,case --name-IDs=1,2,4,6 --output-file=SF-Pro-Text-Regular.ttf
+```
+
+### 12.2. SF Symbols 27 (только справочник)
+
+- 9723 символа; карта релизов 2019…2026.3 → iOS 13.0…27.3 (значит `2026` = iOS 27.0).
+- Нужные нам имена проверены: `barcode`, `barcode.viewfinder`, `qrcode`, `shippingbox`,
+  `archivebox`, `lock.open`, `gearshape`, `square.grid.2x2`,
+  `shippingbox.and.arrow.backward` — все есть (релизы 2019–2022).
+- Сами глифы SF Symbols в APK **не идут** (лицензия): берём только имена и пропорции,
+  рисуем свои. Метаданные (`symbols-metadata/`) — рабочий справочник при разметке иконок.
+
+### 12.3. Что из этого попадает в продукт
+
+1. SF Pro — вшиваем субсетами (≈300 КБ), включение кнопкой в настройках, по умолчанию
+   выключен (решение владельца от 23.12).
+2. Inter — вшиваем субсетами, не активируем (по решению владельца).
+3. iOS 27 Icon Templates — только числа (§11).
+4. SF Symbols — только имена; глифы свои.
+5. Бюджет размера: текущий APK 40.7 МБ, шрифты добавят ≈0.6 МБ на два семейства.
