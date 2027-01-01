@@ -31,6 +31,7 @@ check apple-icon-templates                     "iOS 27 Icon Templates + расп
 check figma-ios27/ios-ipados-27-community.json "REST-выгрузка кита iOS 27"
 check figma-ios27/app-icon-template-ios27.json   "REST-выгрузка шаблона иконок"
 check fonts-subset                             "субсеты SF Pro для APK"
+check reference-screens                      "эталонные скриншоты (приоритет)"
 check derived                                  "рендеры PSD для замеров"
 check README.md                                "инвентаризация и правила"
 
