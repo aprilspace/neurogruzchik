@@ -484,6 +484,17 @@ fn cell_location_in(c: &Container, section: u32, level: u8) -> Location {
     }
 }
 
+/// Ролики ячейки для списка: тот же признак, что у ядра (`same_cell`), поэтому
+/// список и счётчик кнопки не расходятся.
+fn cell_rolls(board: &Board, at: &Location) -> Vec<Roll> {
+    board
+        .rolls
+        .iter()
+        .filter(|r| neurocore::board::same_cell(&r.location, at))
+        .cloned()
+        .collect()
+}
+
 /// Счётчики «Забрать всё»: у стеллажа — открытые ролики выбранной ячейки, у кучи —
 /// всего контейнера. Считает ядро (`Board::rolls_in_cell`), интерфейс только рисует.
 fn cell_open_counts(board: &Board, at: &Location) -> (i32, i32) {
@@ -1201,18 +1212,9 @@ impl Controller {
             }
             ui.set_rack_cells(ModelRc::new(VecModel::from(cells)));
             ui.set_cell_title(format!("{} - секция {}, уровень {}", c.name, sel_sec, sel_lvl).into());
-            let rows: Vec<RollRow> = board
-                .rolls
-                .iter()
-                .filter(|r| {
-                    r.location.container == c.id
-                        && r.location.storage == StorageKind::Rack
-                        && r.location.section == sel_sec
-                        && r.location.level == sel_lvl
-                })
-                .map(|r| self.cell_roll_row(r))
-                .collect();
             let cell_at = cell_location_in(c, sel_sec, sel_lvl);
+            let rows: Vec<RollRow> =
+                cell_rolls(board, &cell_at).iter().map(|r| self.cell_roll_row(r)).collect();
             let (cell_open, pile_open) = cell_open_counts(board, &cell_at);
             ui.set_cell_open_count(cell_open);
             ui.set_pile_open_count(pile_open);
@@ -1228,14 +1230,8 @@ impl Controller {
             ui.set_cell_open_count(cell_open);
             ui.set_pile_open_count(pile_open);
             ui.set_cell_rolls(ModelRc::new(VecModel::from(Vec::<RollRow>::new())));
-            // Тот же признак ячейки, что у ядра: ролик со стеллажа в контейнере-куче
-            // не показываем как «в куче», иначе список и счётчик расходятся.
-            let rows: Vec<RollRow> = board
-                .rolls
-                .iter()
-                .filter(|r| neurocore::board::same_cell(&r.location, &pile_at))
-                .map(|r| self.pile_roll_row(r))
-                .collect();
+            let rows: Vec<RollRow> =
+                cell_rolls(board, &pile_at).iter().map(|r| self.pile_roll_row(r)).collect();
             ui.set_pile_rolls(ModelRc::new(VecModel::from(rows)));
             self.refresh_out_of_range(&c.id);
         }
@@ -5156,6 +5152,49 @@ mod tests {
         let id = b.rolls_in_cell(&pile_at)[0].clone();
         b.take_roll(&id, 1_700_000_100).expect("ролик выдан");
         assert_eq!(cell_open_counts(&b, &pile_at).1, before - 1, "выданный не считается");
+    }
+
+    /// Список ячейки и счётчик кнопки — из одного признака: ролик со стеллажа в
+    /// контейнере-куче не показывается как «в куче» и не попадает в счётчик.
+    #[test]
+    fn pile_list_matches_pile_count() {
+        let mut b = Board {
+            rolls: neurocore::board::demo_rolls(1_700_000_000),
+            tasks: Vec::new(),
+            history: Vec::new(),
+            territory: neurocore::territory::seed_territory(),
+            next_roll: 100,
+            next_task: 1,
+            next_history: 1,
+        };
+        let pile_at = b
+            .rolls
+            .iter()
+            .map(|r| r.location.clone())
+            .find(|l| l.storage == StorageKind::Pile)
+            .expect("демо-ролик в куче");
+        let listed = cell_rolls(&b, &pile_at).len();
+        assert!(listed > 0, "куча пустая: тест ничего не проверяет");
+        // Чужой ролик кладём в тот же контейнер, но на «стеллаж».
+        let outsider = b
+            .rolls
+            .iter()
+            .position(|r| r.location.container != pile_at.container)
+            .expect("есть ролик в другом контейнере");
+        b.rolls[outsider].location = Location {
+            container: pile_at.container.clone(),
+            storage: StorageKind::Rack,
+            section: 1,
+            level: 1,
+            note: String::new(),
+        };
+        assert_eq!(cell_rolls(&b, &pile_at).len(), listed, "ролик со стеллажа попал в кучу");
+        let count = b.rolls_in_cell(&pile_at).len() as i32;
+        assert_eq!(cell_open_counts(&b, &pile_at).1, count, "счётчик разошёлся с ядром");
+        assert!(
+            cell_rolls(&b, &pile_at).len() >= count as usize,
+            "в списке не меньше роликов, чем берёт «Забрать всё»"
+        );
     }
 
     /// Ограничение отсека и полки — в одном месте: из него берут место и интерфейс,

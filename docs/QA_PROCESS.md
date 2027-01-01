@@ -54,6 +54,29 @@
    `task_tracker`. Секреты не печатаются и не хранятся в скрипте.
    Результат — `id` разговора, путь worktree и ссылка на UI.
 
+### Тулчейн в worktree QA (экономит раунд)
+
+QA-разговор поднимается в отдельном worktree (`worktree=true`), где нет ни `target/`,
+ни готового окружения. Чтобы не ставить Rust заново и не упереться в маленький диск,
+в worktree делается так:
+
+```sh
+. scripts/dev_env.sh          # RUSTUP_HOME/CARGO_HOME = <repo>/.toolchain, если он есть,
+                              # иначе $PERSIST_ROOT/rustup и /cargo; CARGO_TARGET_DIR
+                              # на постоянном томе; PATH уже содержит cargo
+bash scripts/dev_test.sh      # ядро + приложение
+bash scripts/test_stamp.sh    # отметка прогона: без неё push отклоняется
+```
+
+- `scripts/dev_env.sh` — единственная точка настройки: тулчейн, `CARGO_TARGET_DIR`,
+  локальный `pkg-config`-shim через `scripts/dev_host_deps.sh` (без root) и проверка
+  места `scripts/disk_guard.sh`.
+- Каталог `.toolchain/` лежит в рабочей копии и в worktree виден, поэтому
+  `cargo`/`rustup` берутся из него; если его нет — из постоянного тома.
+- Сборку APK в QA не запускать: QA проверяет код и тесты, APK собирает разработчик.
+- `CARGO_TARGET_DIR` вне worktree — нормально: кэш общий, повторный прогон идёт
+  секунды, а не минуты.
+
 ### Разные окружения (запуск переносим)
 
 Скрипт работает и на машине владельца (Agent Canvas), и в сандбоксе, поэтому
