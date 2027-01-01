@@ -1898,9 +1898,10 @@ versionName 0.11.1, minSdk 26, targetSdk 35, подпись CN=NeuroGruzchik Rel
 стеллажа: забрано ровно два ролика, соседняя полка не тронута),
 `take_cell_issues_every_roll_and_undo_returns_one_by_one`,
 `same_cell_pile_matches_whole_container`, `cell_location_follows_container_kind`,
-`cell_take_all_is_wired_to_the_cell_screen`. Мутации 8/8: полка, отсек, выданные, куча
-по заметке, «только первый ролик», куча как стеллаж, пропавший `record_take`, убранная
-кнопка.
+`cell_take_all_is_wired_to_the_cell_screen` (размещение кнопок по номерам экранов).
+Мутации 12/12: полка, отсек, выданные, куча по заметке, «только первый ролик», куча как
+стеллаж, пропавший `record_take`, кнопка кучи на мастере, показ по длине списка для кучи
+и для стеллажа, оба счётчика невыданных.
 
 ### 0.32.10. QA 0.12.1, раунд 1 — NOT READY: кнопка кучи попала на экран мастера
 
