@@ -1311,6 +1311,16 @@ mod tests {
     fn take_cell_issues_every_roll_and_undo_returns_one_by_one() {
         let mut b = fresh_board();
         let at = demo_rack_cell(&b);
+        // Ячейка из двух роликов: на одном не видно ни «по одному», ни обратного порядка.
+        if b.rolls_in_cell(&at).len() < 2 {
+            let donor = b
+                .rolls
+                .iter()
+                .position(|r| !same_cell(&r.location, &at))
+                .expect("есть ролик вне этой ячейки");
+            b.rolls[donor].location = at.clone();
+        }
+        assert!(b.rolls_in_cell(&at).len() >= 2, "нужно минимум два ролика в ячейке");
         let ids = b.rolls_in_cell(&at);
         let undos = b.take_cell(&at, 1_700_000_100);
         assert_eq!(undos.len(), ids.len(), "шаг отмены на каждый ролик");
@@ -1318,9 +1328,17 @@ mod tests {
             assert_eq!(b.roll(id).unwrap().status, RollStatus::Issued, "{id} выдан");
         }
         assert!(b.rolls_in_cell(&at).is_empty(), "второй раз забирать нечего");
-        for u in undos.iter().rev() {
+        // Отмена идёт по одному: после каждого шага в ячейке на один ролик больше.
+        for (step, u) in undos.iter().rev().enumerate() {
             assert!(b.undo_take_roll(u, 1_700_000_200), "отмена {}", u.roll_id);
             assert_ne!(b.roll(&u.roll_id).unwrap().status, RollStatus::Issued);
+            assert_eq!(
+                b.rolls_in_cell(&at).len(),
+                step + 1,
+                "после отмены {} в ячейке {} роликов",
+                u.roll_id,
+                step + 1
+            );
         }
         assert_eq!(b.rolls_in_cell(&at).len(), ids.len(), "все вернулись в ячейку");
     }

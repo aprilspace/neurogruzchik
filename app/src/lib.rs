@@ -472,6 +472,29 @@ enum RouteAfterEdit {
 
 /// Место ячейки по виду контейнера: у стеллажа отсек и полка важны, у кучи — нет,
 /// иначе «Забрать всё» в куче не нашло бы ни одного ролика.
+/// Ячейка контейнера с ограничением по его геометрии: отсек и полка не выходят за
+/// схему, у кучи — нули. Один источник для интерфейса и для действий «Забрать всё».
+fn cell_location_in(c: &Container, section: u32, level: u8) -> Location {
+    if c.kind.has_racks() {
+        let sec = section.clamp(1, c.bays());
+        let lvl = (level as u32).clamp(1, c.shelf_count()) as u8;
+        cell_location_for(&c.id, true, sec, lvl)
+    } else {
+        cell_location_for(&c.id, false, 0, 0)
+    }
+}
+
+/// Счётчики «Забрать всё»: у стеллажа — открытые ролики выбранной ячейки, у кучи —
+/// всего контейнера. Считает ядро (`Board::rolls_in_cell`), интерфейс только рисует.
+fn cell_open_counts(board: &Board, at: &Location) -> (i32, i32) {
+    let open = board.rolls_in_cell(at).len() as i32;
+    if at.storage == StorageKind::Rack {
+        (open, 0)
+    } else {
+        (0, open)
+    }
+}
+
 fn cell_location_for(container: &str, rack: bool, section: u32, level: u8) -> Location {
     if rack {
         Location {
@@ -1189,9 +1212,10 @@ impl Controller {
                 })
                 .map(|r| self.cell_roll_row(r))
                 .collect();
-            let cell_at = cell_location_for(&c.id, true, sel_sec, sel_lvl);
-            ui.set_cell_open_count(board.rolls_in_cell(&cell_at).len() as i32);
-            ui.set_pile_open_count(0);
+            let cell_at = cell_location_in(c, sel_sec, sel_lvl);
+            let (cell_open, pile_open) = cell_open_counts(board, &cell_at);
+            ui.set_cell_open_count(cell_open);
+            ui.set_pile_open_count(pile_open);
             ui.set_cell_rolls(ModelRc::new(VecModel::from(rows)));
             ui.set_pile_rolls(ModelRc::new(VecModel::from(Vec::<RollRow>::new())));
             self.refresh_out_of_range(&c.id);
@@ -1199,14 +1223,17 @@ impl Controller {
             ui.set_rack_cols(1);
             ui.set_rack_cells(ModelRc::new(VecModel::from(Vec::<RackCell>::new())));
             ui.set_cell_title(format!("{} - общая куча", c.name).into());
-            let pile_at = cell_location_for(&c.id, false, 0, 0);
-            ui.set_cell_open_count(0);
-            ui.set_pile_open_count(board.rolls_in_cell(&pile_at).len() as i32);
+            let pile_at = cell_location_in(c, 0, 0);
+            let (cell_open, pile_open) = cell_open_counts(board, &pile_at);
+            ui.set_cell_open_count(cell_open);
+            ui.set_pile_open_count(pile_open);
             ui.set_cell_rolls(ModelRc::new(VecModel::from(Vec::<RollRow>::new())));
+            // Тот же признак ячейки, что у ядра: ролик со стеллажа в контейнере-куче
+            // не показываем как «в куче», иначе список и счётчик расходятся.
             let rows: Vec<RollRow> = board
                 .rolls
                 .iter()
-                .filter(|r| r.location.container == c.id)
+                .filter(|r| neurocore::board::same_cell(&r.location, &pile_at))
                 .map(|r| self.pile_roll_row(r))
                 .collect();
             ui.set_pile_rolls(ModelRc::new(VecModel::from(rows)));
@@ -5069,17 +5096,92 @@ mod tests {
             ui.contains(&join(&["if (root.pile_open_count > 0) : MiniBtn { ", &label])),
             "кнопка кучи показывается по числу невыданных роликов контейнера"
         );
-        let code = code_only(&src);
-        let fill = fn_body(&code, "fn fill_container_ui(");
+        // Кнопки живут каждая в своей ветке: кнопка кучи внутри ветки стеллажа
+        // оставила бы контейнер-кучу без «Забрать всё».
+        let screen = &ui[screen10..screen11];
+        let rack_branch = screen
+            .rfind("if (root.rack_is_rack) : VerticalLayout {")
+            .expect("ветка стеллажа");
+        let pile_branch = screen
+            .rfind("if (!root.rack_is_rack) : VerticalLayout {")
+            .expect("ветка кучи");
+        assert!(rack_branch < pile_branch, "ветки перепутаны местами");
+        let rack_btn = screen
+            .find(&join(&["if (root.cell_open_count > 0) : MiniBtn { ", &label]))
+            .expect("кнопка стеллажа");
+        let pile_btn = screen
+            .find(&join(&["if (root.pile_open_count > 0) : MiniBtn { ", &label]))
+            .expect("кнопка кучи");
         assert!(
-            fill.contains(&join(&["ui.set_cell_open_", "count(board.rolls_in_cell(&cell_at).len() as i32)"])),
-            "счётчик ячейки берётся из ядра, а не считается заново"
+            rack_branch < rack_btn && rack_btn < pile_branch,
+            "кнопка стеллажа уехала из своей ветки"
         );
-        assert!(
-            fill.contains(&join(&["ui.set_pile_open_", "count(board.rolls_in_cell(&pile_at).len() as i32)"])),
-            "счётчик кучи берётся из ядра"
-        );
+        assert!(pile_btn > pile_branch, "кнопка кучи уехала из ветки кучи");
         assert!(src.contains(&join(&["ui.on_cell_", "take_all(move ||"])), "обработчик подключён");
+    }
+
+    /// Счётчики кнопки — поведение, а не текст исходника: стеллаж считает ячейку,
+    /// куча — контейнер, выданные ролики не считаются.
+    #[test]
+    fn open_counts_follow_the_cell_kind() {
+        let mut b = Board {
+            rolls: neurocore::board::demo_rolls(1_700_000_000),
+            tasks: Vec::new(),
+            history: Vec::new(),
+            territory: neurocore::territory::seed_territory(),
+            next_roll: 100,
+            next_task: 1,
+            next_history: 1,
+        };
+        let rack_at = b
+            .rolls
+            .iter()
+            .map(|r| r.location.clone())
+            .find(|l| l.storage == StorageKind::Rack)
+            .expect("демо-ролик на стеллаже");
+        let (cell, pile) = cell_open_counts(&b, &rack_at);
+        assert!(cell > 0, "ячейка стеллажа не посчитана");
+        assert_eq!(pile, 0, "у стеллажа нет счётчика кучи");
+        let pile_at = b
+            .rolls
+            .iter()
+            .map(|r| r.location.clone())
+            .find(|l| l.storage == StorageKind::Pile)
+            .expect("демо-ролик в куче");
+        let (cell, pile) = cell_open_counts(&b, &pile_at);
+        assert_eq!(cell, 0, "у кучи нет счётчика ячейки");
+        assert!(pile > 0, "куча не посчитана");
+        // Выданный ролик из счётчика уходит: «Забрать всё» его уже не возьмёт.
+        let before = pile;
+        let id = b.rolls_in_cell(&pile_at)[0].clone();
+        b.take_roll(&id, 1_700_000_100).expect("ролик выдан");
+        assert_eq!(cell_open_counts(&b, &pile_at).1, before - 1, "выданный не считается");
+    }
+
+    /// Ограничение отсека и полки — в одном месте: из него берут место и интерфейс,
+    /// и действия. Иначе кнопка считает одну ячейку, а «Забрать всё» берёт другую.
+    #[test]
+    fn cell_location_is_clamped_by_container() {
+        let t = neurocore::territory::seed_territory();
+        let rack = t
+            .containers
+            .iter()
+            .find(|c| c.kind.has_racks())
+            .expect("на схеме есть стеллаж");
+        let far = cell_location_in(rack, 99, 99);
+        assert_eq!(far.storage, StorageKind::Rack);
+        assert_eq!(far.section, rack.bays(), "отсек за схемой не принимаем");
+        assert_eq!(far.level as u32, rack.shelf_count(), "полка за схемой не принимаем");
+        let zero = cell_location_in(rack, 0, 0);
+        assert_eq!((zero.section, zero.level), (1, 1), "нули поднимаются до первой ячейки");
+        let pile = t
+            .containers
+            .iter()
+            .find(|c| !c.kind.has_racks())
+            .expect("на схеме есть куча");
+        let at = cell_location_in(pile, 5, 7);
+        assert_eq!(at.storage, StorageKind::Pile);
+        assert_eq!((at.section, at.level), (0, 0), "у кучи отсек и полка нулевые");
     }
 
     #[test]
