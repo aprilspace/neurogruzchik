@@ -37,6 +37,12 @@ component BigBtn inherits Rectangle {
     background: !root.enabled ? #263D52 : root.kind == 0 ? #F2C14E : root.kind == 2 ? #2E7D32 : root.kind == 3 ? #B23A3A : root.kind == 4 ? #16344F : #1F4A6E;
     border-width: root.kind == 0 ? 0px : 1px;
     border-color: root.kind == 2 ? #4CAF50 : root.kind == 3 ? #E57373 : #2E5A80;
+    // Отклик на нажатие: кнопка гаснет и возвращается за 90 мс — без него нажатие
+    // видно только по факту действия, и экран кажется «залипшим».
+    states [
+        pressed when ta.pressed : { opacity: 0.78; }
+    ]
+    animate opacity { duration: 90ms; easing: ease-out; }
     VerticalLayout {
         alignment: center;
         padding-left: 10px;
@@ -63,7 +69,7 @@ component BigBtn inherits Rectangle {
             wrap: word-wrap;
         }
     }
-    TouchArea {
+    ta := TouchArea {
         enabled: root.enabled;
         clicked => { root.clicked(); }
     }
@@ -82,6 +88,10 @@ component MiniBtn inherits Rectangle {
     background: root.kind == 0 ? #F2C14E : root.kind == 2 ? #2E7D32 : root.kind == 3 ? #B23A3A : root.kind == 4 ? #16344F : #1F4A6E;
     border-width: 1px;
     border-color: root.kind == 3 ? #E57373 : root.kind == 2 ? #4CAF50 : #2E5A80;
+    states [
+        pressed when ta.pressed : { opacity: 0.78; }
+    ]
+    animate opacity { duration: 90ms; easing: ease-out; }
     Text {
         font-family: "Inter";
         text: root.label;
@@ -92,7 +102,7 @@ component MiniBtn inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    TouchArea {
+    ta := TouchArea {
         clicked => { root.clicked(); }
     }
 }
@@ -936,6 +946,16 @@ export component MainWindow inherits Window {
     in-out property <string> undo_label: "Отменить";
 
     property <bool> show_nav: root.screen == 0 || root.screen == 1 || root.screen == 3 || root.screen == 7;
+    // Плавная смена экрана. `if`-блок создаётся сразу с конечным значением, поэтому
+    // анимировать появление нечем: сначала ставим 0, через кадр — 1, и Slint ведёт
+    // opacity по уже существующему элементу.
+    property <float> page_anim: 1.0;
+    Timer {
+        interval: 32ms;
+        running: root.page_anim < 0.5;
+        triggered => { root.page_anim = 1.0; }
+    }
+    changed screen => { root.page_anim = 0.0; }
     // Для Rust: капсула на экране, значит снимок для стекла имеет смысл.
     out property <bool> nav_visible: root.show_nav;
 
@@ -1052,6 +1072,8 @@ export component MainWindow inherits Window {
 
                     // ================= ГЛАВНАЯ =================
                     if (root.screen == 0) : VerticalLayout {
+                        opacity: root.page_anim;
+                        animate opacity { duration: 180ms; easing: ease-out; }
                         spacing: 10px;
                         BigBtn {
                             label: "+ Добавить ролик";
@@ -1115,6 +1137,8 @@ export component MainWindow inherits Window {
 
                     // ================= РОЛИКЫ =================
                     if (root.screen == 1) : VerticalLayout {
+                        opacity: root.page_anim;
+                        animate opacity { duration: 180ms; easing: ease-out; }
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 6px;
@@ -1197,6 +1221,8 @@ export component MainWindow inherits Window {
 
                     // ================= КАРТОЧКА РОЛИКА =================
                     if (root.screen == 2) : VerticalLayout {
+                        opacity: root.page_anim;
+                        animate opacity { duration: 180ms; easing: ease-out; }
                         spacing: 10px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -1259,6 +1285,8 @@ export component MainWindow inherits Window {
 
                     // ================= ЗАДАНИЯ =================
                     if (root.screen == 3) : VerticalLayout {
+                        opacity: root.page_anim;
+                        animate opacity { duration: 180ms; easing: ease-out; }
                         spacing: 10px;
                         Text { text: "Задания"; color: #F2C14E; font-size: 20px; font-weight: 700; font-family: "Inter"; letter-spacing: -1.29px; }
                         HorizontalLayout {
@@ -1306,6 +1334,8 @@ export component MainWindow inherits Window {
 
                     // ================= ЗАДАНИЕ (ДЕТАЛЬНО) =================
                     if (root.screen == 4) : VerticalLayout {
+                        opacity: root.page_anim;
+                        animate opacity { duration: 180ms; easing: ease-out; }
                         spacing: 10px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -1379,6 +1409,8 @@ export component MainWindow inherits Window {
 
                     // ================= МАРШРУТ =================
                     if (root.screen == 5) : VerticalLayout {
+                        opacity: root.page_anim;
+                        animate opacity { duration: 180ms; easing: ease-out; }
                         spacing: 10px;
                         Text { text: root.route_title; color: #F2C14E; font-size: 18px; font-weight: 700; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.18px; }
                         Text { text: root.route_summary; color: #DCE7F3; font-size: 14px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.11px; }
@@ -1436,6 +1468,8 @@ export component MainWindow inherits Window {
 
                     // ================= КАРТА =================
                     if (root.screen == 6) : VerticalLayout {
+                        opacity: root.page_anim;
+                        animate opacity { duration: 180ms; easing: ease-out; }
                         spacing: 10px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -1500,6 +1534,8 @@ export component MainWindow inherits Window {
 
                     // ================= ЕЩЁ / НАСТРОЙКИ =================
                     if (root.screen == 7) : VerticalLayout {
+                        opacity: root.page_anim;
+                        animate opacity { duration: 180ms; easing: ease-out; }
                         spacing: 10px;
                         Text { text: "Ещё"; color: #F2C14E; font-size: 20px; font-weight: 700; font-family: "Inter"; letter-spacing: -1.29px; }
                         BigBtn {
@@ -1614,6 +1650,8 @@ export component MainWindow inherits Window {
 
                     // ================= РЕДАКТОР РАССТОЯНИЙ =================
                     if (root.screen == 8) : VerticalLayout {
+                        opacity: root.page_anim;
+                        animate opacity { duration: 180ms; easing: ease-out; }
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -1678,6 +1716,8 @@ export component MainWindow inherits Window {
 
                     // ================= МАСТЕР: НОВЫЙ РОЛИК / НОВОЕ МЕСТО =================
                     if (root.screen == 9) : VerticalLayout {
+                        opacity: root.page_anim;
+                        animate opacity { duration: 180ms; easing: ease-out; }
                         spacing: 10px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -1766,6 +1806,8 @@ export component MainWindow inherits Window {
 
                     // ================= СХЕМА КОНТЕЙНЕРА (ПРОСМОТР С КАРТЫ) =================
                     if (root.screen == 10) : VerticalLayout {
+                        opacity: root.page_anim;
+                        animate opacity { duration: 180ms; easing: ease-out; }
                         spacing: 10px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -1860,6 +1902,8 @@ export component MainWindow inherits Window {
 
                     // ================= ВЫБОР РОЛИКОВ ДЛЯ ЗАДАНИЯ =================
                     if (root.screen == 11) : VerticalLayout {
+                        opacity: root.page_anim;
+                        animate opacity { duration: 180ms; easing: ease-out; }
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -1908,6 +1952,8 @@ export component MainWindow inherits Window {
                     // ================= ВОПРОС ПРО GOOGLE =================
                     // Экран 16, не 14: 14 занят редактором схемы вне ScrollView.
                     if (root.screen == 16) : VerticalLayout {
+                        opacity: root.page_anim;
+                        animate opacity { duration: 180ms; easing: ease-out; }
                         spacing: 14px;
                         Text { text: "Повысить качество распознавания этикеток с помощью Google аккаунта?"; color: #F2C14E; font-size: 18px; font-weight: 700; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.18px; }
                         Text {
@@ -1942,6 +1988,8 @@ export component MainWindow inherits Window {
 
                     // ================= ФОТО ДЛЯ ЭТИКЕТКИ =================
                     if (root.screen == 13) : VerticalLayout {
+                        opacity: root.page_anim;
+                        animate opacity { duration: 180ms; easing: ease-out; }
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -1970,6 +2018,8 @@ export component MainWindow inherits Window {
 
                     // ================= ОТСЕКИ И ПОЛКИ КОНТЕЙНЕРОВ =================
                     if (root.screen == 15) : VerticalLayout {
+                        opacity: root.page_anim;
+                        animate opacity { duration: 180ms; easing: ease-out; }
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -2073,6 +2123,8 @@ export component MainWindow inherits Window {
         // Экран 12 вынесен из общего ScrollView: иначе при прокрутке полей превью
         // уезжает вверх и человек не видит, что именно уйдёт в облако.
         if (root.screen == 12) : VerticalLayout {
+            opacity: root.page_anim;
+            animate opacity { duration: 180ms; easing: ease-out; }
             padding: 12px;
             spacing: 8px;
             HorizontalLayout {
@@ -2192,6 +2244,8 @@ export component MainWindow inherits Window {
         }
 
         if (root.screen == 14) : Rectangle {
+            opacity: root.page_anim;
+            animate opacity { duration: 180ms; easing: ease-out; }
             vertical-stretch: 1;
             background: #0F2A43;
             VerticalLayout {

@@ -4560,6 +4560,42 @@ mod tests {
         assert!(button < fields_scroll, "кнопка облака внутри прокрутки полей");
     }
 
+    /// Смена экрана проявляется плавно: у каждого блока экрана своя opacity-анимация,
+    /// а `page_anim` сбрасывается по `changed screen`. Без этого новый экран
+    /// появляется рывком, и переход читается как «залипание».
+    #[test]
+    fn каждый_экран_проявляется_плавно() {
+        let ui = include_str!("../ui/app.slint");
+        let screens = ui.matches("if (root.screen ==").count();
+        let fades = ui
+            .matches("animate opacity { duration: 180ms; easing: ease-out; }")
+            .count();
+        assert!(screens >= 17, "экранов стало меньше: {screens}");
+        assert_eq!(fades, screens, "не у каждого экрана есть проявление");
+        assert!(ui.contains("property <float> page_anim: 1.0;"), "нет page_anim");
+        assert!(
+            ui.contains("changed screen => { root.page_anim = 0.0; }"),
+            "page_anim не сбрасывается при смене экрана"
+        );
+    }
+
+    /// Кнопки откликаются на нажатие: без анимации нажатие видно только по факту
+    /// действия, и экран кажется «залипшим».
+    #[test]
+    fn кнопки_гаснут_при_нажатии() {
+        let ui = include_str!("../ui/app.slint");
+        assert_eq!(
+            ui.matches("pressed when ta.pressed : { opacity: 0.78; }").count(),
+            2,
+            "отклик на нажатие потерян у одной из кнопок"
+        );
+        assert_eq!(
+            ui.matches("animate opacity { duration: 90ms; easing: ease-out; }").count(),
+            2,
+            "у кнопок нет анимации нажатия"
+        );
+    }
+
     /// Облако читает кадры само: отправка живёт в потоке камеры, а не в
     /// обработчике кнопки, иначе интерфейс ждал бы ответ 2–5 секунд.
     #[test]
