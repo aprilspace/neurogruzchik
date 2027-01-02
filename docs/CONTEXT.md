@@ -396,7 +396,9 @@ Rust + Slint NativeActivity, без Kotlin/Java/Gradle. Переносятся *
   делает чат нерабочим (`500 ... No space left on device`, инцидент 02.01.2027). Сторож
   режет сырые bash-логи агента (`/var/openhands/bash_events`) старше 7 дней всегда и
   старше суток при нехватке места; историю диалога (`/var/openhands/conversations`) не
-  трогает. Поведение проверяется `scripts/test_disk_guard.py`.
+  трогает. Поведение проверяется `scripts/test_disk_guard.py` на подменённых каталогах
+  (`OH_REPO_DIR`, `OH_TMP_SCAN_DIR`, `OH_BASH_EVENTS_DIR`) и отдельно от проверок лока:
+  заполненный том не должен выглядеть как сломанный сторож.
 - `scripts/dev_bootstrap.sh` — ставит тулчейн после перезапуска контейнера.
 - `scripts/dev_test.sh` — тесты ядра и приложения с логами.
 - `scripts/dev_host_deps.sh` — локальный shim `pkg-config` + fontconfig без root.

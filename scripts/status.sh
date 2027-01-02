@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Одна команда для технадзора: пять строк состояния и код выхода.
-#   0 — норма, 4 — нарушение лока, 5 — простой, 2 — ошибка проверки.
+# Одна команда для технадзора: строки состояния и код выхода.
+#   0 — норма, 4 — нарушение лока, 5 — простой, 6 — APK отстаёт, 2 — ошибка проверки.
 # Используется автоматизацией как единственное действие: «запусти и решай по коду».
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
@@ -15,8 +15,7 @@ PY
 )
 
 if python3 scripts/test_stage_lock.py >/tmp/status_lock_tests.log 2>&1 &&
-   python3 scripts/test_qa_sandbox.py >>/tmp/status_lock_tests.log 2>&1 &&
-   python3 scripts/test_disk_guard.py >>/tmp/status_lock_tests.log 2>&1; then
+   python3 scripts/test_qa_sandbox.py >>/tmp/status_lock_tests.log 2>&1; then
   tests_line="все проверки лока прошли"
   tests_ok=1
 else
@@ -51,10 +50,16 @@ fi
 echo "SHA: $sha_line"
 echo "APK: $apk_line"
 # Том рабочей копии общий с состоянием агент-сервера: его переполнение = чат 500.
+# Сломанный сторож — это дефект инструмента, а не нарушение лока: код выхода не меняется.
 free_gb=$(df -Pk "$(git rev-parse --show-toplevel)" 2>/dev/null | awk 'NR==2 {printf "%d", $4/1024/1024}')
 disk_line="${free_gb:-?} ГБ свободно"
 [ "${free_gb:-99}" -lt 8 ] && disk_line="${free_gb} ГБ — МАЛО: bash scripts/disk_guard.sh"
-echo "ДИСК: $disk_line"
+if python3 scripts/test_disk_guard.py >/tmp/status_disk_tests.log 2>&1; then
+  guard_line="сторож проверен"
+else
+  guard_line="сторож СЛОМАН: $(tail -1 /tmp/status_disk_tests.log)"
+fi
+echo "ДИСК: $disk_line, $guard_line"
 echo "ТЕСТЫ ЛОКА: $tests_line"
 echo "АУДИТ: код $audit_code"
 echo "ПРОСТОЙ: $stall"

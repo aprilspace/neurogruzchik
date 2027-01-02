@@ -14,6 +14,8 @@
 #   scripts/disk_guard.sh --check    # только проверка (код 1, если места мало)
 #   MIN_FREE_GB=10 scripts/disk_guard.sh
 #   OH_BASH_EVENTS_DIR=/путь         # где искать сырые логи агента (для тестов)
+#   OH_TMP_SCAN_DIR=/путь            # что считать «временным» томом (для тестов)
+#   OH_REPO_DIR=/путь                # что считать рабочей копией (для тестов)
 set -u
 
 # Порог 8 ГБ: том общий с состоянием агент-сервера, запас нужен на его запись.
@@ -21,7 +23,8 @@ MIN_FREE_GB="${MIN_FREE_GB:-8}"
 CHECK_ONLY=0
 [ "${1:-}" = "--check" ] && CHECK_ONLY=1
 
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
+# OH_REPO_DIR — подмена рабочей копии для проверок на временных каталогах.
+REPO="${OH_REPO_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
 . "$(cd "$(dirname "$0")" && pwd)/persist_env.sh"
 TARGET_DIR="${CARGO_TARGET_DIR:-$PERSIST_ROOT/target}"
 BASH_EVENTS="${OH_BASH_EVENTS_DIR:-/var/openhands/bash_events}"
