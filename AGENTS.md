@@ -578,6 +578,23 @@ bash scripts/progress.sh "выложен APK vX.Y.Z (<sha256 первых 12>)"
 bash scripts/apk_drift.sh
 ```
 
+### Грабли выкладки, найденные на v0.23.0–v0.24.0
+
+- `release_now.sh` проверяет `OpenHandsCloudFreeDeepSeek` и без него отказывает на входе
+  («нет секрета … push и релиз невозможны»). Секрет подставляется в окружение, только если
+  его имя упомянуто в тексте команды, поэтому запускать так:
+  `echo "PAT: ${OpenHandsCloudFreeDeepSeek:+есть}" && export GH_TOKEN="$OpenHandsCloudFreeDeepSeek" && setsid nohup bash scripts/release_now.sh vX.Y.Z > /workspace/.build/logs/rel.log 2>&1 &`
+- Лог выкладки — **не в `/tmp`**: контейнер перезапускается, `/tmp` вычищается вместе с
+  логом и `~/.build/target`. `/workspace/.build/target` при этом тоже теряется (14 ГБ
+  пересборки), поэтому фоновая выкладка идёт через `setsid nohup` с логом в
+  `/workspace/.build/logs/`.
+- В агентской сессии не настроен `user.email`: коммит вручную делать
+  `git -c user.name=openhands -c user.email=openhands@all-hands.dev commit …`
+  (сам `release_now.sh` уже передаёт эти `-c`).
+- Анимации Slint: у `if (...)`-блока появление анимировать нельзя — он создаётся сразу с
+  конечным значением. Приём: свойство-прогресс сбрасывается по `changed`, а `Timer` на
+  32 ms ставит его в 1, тогда `animate` идёт по уже созданному элементу (см. §23.11).
+
 ## Требования к интерфейсу (v0.2+)
 
 - Два режима: **Рабочий** (по умолчанию; минимум кнопок и настроек, крупные элементы) и
