@@ -373,7 +373,7 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
     let sheen_h = (h as f32 * 0.10).max(2.0);
     let mut sheen = Paint::default();
     let sheen_colors = [
-        Color4f::from(Color::from_argb(72, 236, 241, 255)),
+        Color4f::from(Color::from_argb(58, 236, 241, 255)),
         Color4f::from(Color::TRANSPARENT),
     ];
     let gradient = skia_safe::gradient::Gradient::new(

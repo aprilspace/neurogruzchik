@@ -5959,7 +5959,7 @@ mod tests {
         );
         assert!(
             ui.contains("property <length> tile: root.width * 0.1732;"),
-            "плитка — 0.1732 ширины капсулы (замер эталона: 208 из 1201 px)"
+            "плитка — 0.1732 ширины капсулы (шаг глифов эталона 91.5 pt)"
         );
         assert!(ui.contains("property <length> pad: root.width * 0.0487;"), "поле 0.0487 ширины");
         assert!(ui.contains("property <length> gap: root.width * 0.0699;"), "зазор 0.0699 ширины");

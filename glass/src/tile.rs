@@ -128,17 +128,17 @@ pub fn dock_tile(tile: Tile) -> (u32, u32, Vec<u8>) {
     let base = if tile.active {
         [0x2C, 0x2C, 0x2F]
     } else {
-        [0x20, 0x20, 0x20]
+        [0x1B, 0x1B, 0x1C]
     };
     let low = if tile.active {
         [0x18, 0x18, 0x1A]
     } else {
-        [0x0E, 0x0E, 0x0E]
+        [0x0D, 0x0D, 0x0E]
     };
     let mid = if tile.active {
         [0x22, 0x22, 0x25]
     } else {
-        [0x18, 0x18, 0x19]
+        [0x16, 0x16, 0x17]
     };
     fill.set_shader(vertical(
         &[
@@ -156,7 +156,7 @@ pub fn dock_tile(tile: Tile) -> (u32, u32, Vec<u8>) {
     // плитки вдвое светлее эталона (47 против 31).
     let mut sheen = Paint::default();
     sheen.set_shader(vertical(
-        &[Color4f::from(white(0.012)), Color4f::from(white(0.0))],
+        &[Color4f::from(white(0.008)), Color4f::from(white(0.0))],
         0.0,
         size * 0.30,
     ));
@@ -354,19 +354,21 @@ fn glyph_shapes(canvas: &skia_safe::Canvas, glyph: Glyph, paint: &Paint) {
             }
         }
         Glyph::Tasks => {
-            for y in [2.4f32, 11.7, 21.0] {
-                let box_ = RRect::new_rect_xy(Rect::from_xywh(2.6, y, 7.2, 6.6), 1.5, 1.5);
+            // Толщина линии 2.4 из 30 pt поля ≈ 8 % глифа — как у знаков эталона;
+            // прежние 1.4 читались «тонкой сеткой» на фоне плотных иконок дока.
+            for y in [1.9f32, 11.5, 21.1] {
+                let box_ = RRect::new_rect_xy(Rect::from_xywh(2.4, y, 8.0, 7.4), 2.4, 2.4);
                 let mut ring = paint.clone();
                 ring.set_style(PaintStyle::Stroke);
-                ring.set_stroke_width(1.4);
+                ring.set_stroke_width(2.4);
                 canvas.draw_rrect(box_, &ring);
-                let bar = RRect::new_rect_xy(Rect::from_xywh(12.4, y + 2.2, 15.0, 2.2), 1.1, 1.1);
+                let bar = RRect::new_rect_xy(Rect::from_xywh(12.8, y + 2.2, 14.6, 3.0), 1.5, 1.5);
                 canvas.draw_rrect(bar, paint);
             }
         }
         Glyph::More => {
-            for x in [3.0f32, 12.3, 21.6] {
-                canvas.draw_circle(Point::new(x + 2.7, 15.7), 2.7, paint);
+            for x in [2.6f32, 11.9, 21.2] {
+                canvas.draw_circle(Point::new(x + 3.0, 15.5), 3.0, paint);
             }
         }
     }

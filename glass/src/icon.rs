@@ -132,34 +132,37 @@ fn edges(canvas: &skia_safe::Canvas, size: f32) {
     canvas.restore();
 }
 
-/// Глиф значка: мозг с мышцами — «нейро» и «грузчик» в одном силуэте
-/// (требование владельца 02.01.2027). Один элемент по центру: купол мозга с бороздой
-/// и извилинами, под ним две согнутые руки с бицепсами.
+/// Глиф значка: один рулон ткани в профиль, по диагонали. Так он читается предметом,
+/// а не переключателем: горизонтальный «стадион» с торцом-кольцом на 48 px сливался
+/// с тумблером. Диагональ даёт и заполнение квадрата, как у эталонных значков.
 fn glyph(canvas: &skia_safe::Canvas, cx: f32, cy: f32, s: f32, mono: bool) {
     canvas.save();
     canvas.translate((cx, cy));
+    canvas.rotate(-33.0, None);
+
+    // Тело: стадион вдоль оси X. Половина высоты 0.205 s, длина 0.62 s — глиф
+    // занимает ~0.62 диагонали, как широкие значки эталона (0.55…0.72).
+    let h = s * 0.205;
+    let back = -s * 0.310;
+    let face = s * 0.105;
+    let roll = RRect::new_rect_xy(Rect::from_ltrb(back, -h, face + h, h), h, h);
 
     if mono {
         let mut ink = Paint::default();
         ink.set_anti_alias(true);
-        ink.set_stroke_cap(skia_safe::paint::Cap::Round);
-        ink.set_stroke_join(skia_safe::paint::Join::Round);
         ink.set_color(white(1.0));
-        brain(canvas, s, &ink);
-        muscles(canvas, s, &ink);
+        canvas.draw_rrect(roll, &ink);
         let mut cut = Paint::default();
         cut.set_anti_alias(true);
         cut.set_blend_mode(skia_safe::BlendMode::Clear);
-        cut.set_stroke_cap(skia_safe::paint::Cap::Round);
-        brain_lines(canvas, s, &cut);
+        canvas.draw_circle(Point::new(face, 0.0), h * 0.34, &cut);
         canvas.restore();
         return;
     }
 
+    // Тень под рулоном: у эталонных значков глиф лежит на теле с мягкой тенью.
     let mut shadow = Paint::default();
     shadow.set_anti_alias(true);
-    shadow.set_stroke_cap(skia_safe::paint::Cap::Round);
-    shadow.set_stroke_join(skia_safe::paint::Join::Round);
     shadow.set_color(argb(0.40, [0, 0, 0]));
     shadow.set_mask_filter(skia_safe::MaskFilter::blur(
         skia_safe::BlurStyle::Normal,
@@ -167,108 +170,63 @@ fn glyph(canvas: &skia_safe::Canvas, cx: f32, cy: f32, s: f32, mono: bool) {
         None,
     ));
     canvas.save();
-    canvas.translate((0.0, s * 0.030));
-    brain(canvas, s, &shadow);
-    muscles(canvas, s, &shadow);
+    canvas.translate((0.0, s * 0.035));
+    canvas.draw_rrect(roll, &shadow);
     canvas.restore();
 
+    // Тело рулона: градиент поперёк оси (свет сверху-слева).
     let mut body = Paint::default();
     body.set_anti_alias(true);
-    body.set_stroke_cap(skia_safe::paint::Cap::Round);
-    body.set_stroke_join(skia_safe::paint::Join::Round);
     body.set_shader(vertical(
         &[
-            Color4f::from(argb(1.0, CUT_HI)),
+            Color4f::from(argb(1.0, ACCENT_HI)),
             Color4f::from(argb(1.0, ACCENT)),
             Color4f::from(argb(1.0, ACCENT_LO)),
         ],
-        -s * 0.30,
-        s * 0.24,
+        -h,
+        h,
     ));
-    let mut muscle = Paint::default();
-    muscle.set_anti_alias(true);
-    muscle.set_stroke_cap(skia_safe::paint::Cap::Round);
-    muscle.set_stroke_join(skia_safe::paint::Join::Round);
-    muscle.set_shader(vertical(
-        &[
-            Color4f::from(argb(1.0, ACCENT)),
-            Color4f::from(argb(1.0, ACCENT_LO)),
-        ],
-        -s * 0.06,
-        s * 0.20,
-    ));
-    brain(canvas, s, &body);
-    muscles(canvas, s, &muscle);
+    canvas.draw_rrect(roll, &body);
 
-    let mut line = Paint::default();
-    line.set_anti_alias(true);
-    line.set_stroke_cap(skia_safe::paint::Cap::Round);
-    line.set_style(skia_safe::PaintStyle::Stroke);
-    line.set_stroke_width(s * 0.020);
-    line.set_color(argb(0.50, ACCENT_LO));
-    brain_lines(canvas, s, &line);
+    // Светлая полоса вдоль тела — цилиндр без «стеклянных» слоёв.
+    let mut sheen = Paint::default();
+    sheen.set_anti_alias(true);
+    sheen.set_color(white(0.20));
+    canvas.save();
+    canvas.clip_rrect(roll, skia_safe::ClipOp::Intersect, true);
+    canvas.draw_rect(
+        Rect::from_ltrb(back + h * 0.35, -h * 0.66, face + h * 0.2, -h * 0.30),
+        &sheen,
+    );
+    canvas.restore();
+
+    // Торец: светлый круг ткани с кольцом намотки и тёмной втулкой.
+    let end = Point::new(face, 0.0);
+    let mut cut = Paint::default();
+    cut.set_anti_alias(true);
+    cut.set_shader(vertical(
+        &[
+            Color4f::from(argb(1.0, CUT_HI)),
+            Color4f::from(argb(1.0, CUT_LO)),
+        ],
+        -h,
+        h,
+    ));
+    canvas.draw_circle(end, h, &cut);
+
+    let mut layers = Paint::default();
+    layers.set_anti_alias(true);
+    layers.set_style(skia_safe::PaintStyle::Stroke);
+    layers.set_stroke_width(s * 0.020);
+    layers.set_color(argb(0.30, ACCENT_LO));
+    canvas.draw_circle(end, h * 0.62, &layers);
+
+    let mut core = Paint::default();
+    core.set_anti_alias(true);
+    core.set_color(argb(1.0, CORE));
+    canvas.draw_circle(end, h * 0.32, &core);
 
     canvas.restore();
-}
-
-/// Мозг: небольшая голова-орех вверху — две доли, борозда и извилины.
-fn brain(canvas: &skia_safe::Canvas, s: f32, paint: &Paint) {
-    for (x, y, r) in [
-        (-0.098f32, -0.134f32, 0.112f32),
-        (0.098, -0.134, 0.112),
-        (0.000, -0.198, 0.100),
-    ] {
-        canvas.draw_circle(Point::new(x * s, y * s), r * s, paint);
-    }
-    let base = RRect::new_rect_xy(
-        Rect::from_ltrb(-0.202 * s, -0.150 * s, 0.202 * s, -0.020 * s),
-        0.108 * s,
-        0.108 * s,
-    );
-    canvas.draw_rrect(base, paint);
-}
-
-/// Две руки в позе «двойной бицепс»: мозг поднят на согнутых руках, кулаки по бокам
-/// на уровне висков, бугры бицепсов у висков. Пропорции крупные — читается на 48 px.
-fn muscles(canvas: &skia_safe::Canvas, s: f32, paint: &Paint) {
-    let mut arm = paint.clone();
-    arm.set_style(skia_safe::PaintStyle::Stroke);
-    arm.set_stroke_width(s * 0.080);
-    for dir in [-1.0f32, 1.0] {
-        let mut b = skia_safe::PathBuilder::new();
-        b.move_to(Point::new(dir * 0.060 * s, 0.206 * s));
-        b.line_to(Point::new(dir * 0.242 * s, 0.128 * s));
-        b.line_to(Point::new(dir * 0.312 * s, -0.086 * s));
-        canvas.draw_path(&b.detach(), &arm);
-        canvas.draw_circle(Point::new(dir * 0.212 * s, 0.020 * s), s * 0.082, paint);
-        canvas.draw_circle(Point::new(dir * 0.316 * s, -0.112 * s), s * 0.050, paint);
-    }
-}
-
-/// Борозда между полушариями и извилины: короткие дуги по куполу.
-fn brain_lines(canvas: &skia_safe::Canvas, s: f32, paint: &Paint) {
-    let mut b = skia_safe::PathBuilder::new();
-    b.move_to(Point::new(0.0, -0.276 * s));
-    b.line_to(Point::new(0.0, -0.090 * s));
-    canvas.draw_path(&b.detach(), paint);
-
-    for dir in [-1.0f32, 1.0] {
-        for (r, cy, a0, sweep) in [
-            (0.046f32, -0.086f32, 116.0f32, 76.0f32),
-            (0.088, -0.084, 124.0, 54.0),
-            (0.124, -0.070, 132.0, 36.0),
-        ] {
-            let mut pb = skia_safe::PathBuilder::new();
-            let oval = Rect::from_ltrb(-r * s, (cy - r) * s, r * s, (cy + r) * s);
-            let (start, sw) = if dir < 0.0 {
-                (a0, sweep)
-            } else {
-                (180.0 - a0 - sweep, sweep)
-            };
-            pb.add_arc(oval, start, sw);
-            canvas.draw_path(&pb.detach(), paint);
-        }
-    }
 }
 
 #[cfg(test)]
