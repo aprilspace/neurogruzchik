@@ -516,19 +516,19 @@ component DockItem inherits Rectangle {
         y: root.top + 2px * root.s;
         width: root.tile - 4px * root.s;
         height: root.tile - 4px * root.s;
-        border-radius: (root.tile - 4px * root.s) * 0.2237;
+        border-radius: (root.tile - 4px * root.s) * 0.295;
         background: #000000;
-        drop-shadow-color: #000000D2;
-        drop-shadow-blur: 5px * root.s;
-        drop-shadow-offset-x: 2px * root.s;
-        drop-shadow-offset-y: 2px * root.s;
+        drop-shadow-color: #000000D8;
+        drop-shadow-blur: 3px * root.s;
+        drop-shadow-offset-x: 0px;
+        drop-shadow-offset-y: 1px * root.s;
     }
     Rectangle {
         x: 0;
         y: root.top;
         width: root.tile;
         height: root.tile;
-        border-radius: root.tile * 0.2237;
+        border-radius: root.tile * 0.295;
         background: transparent;
         clip: true;
         if root.tile_img.width > 0 : Image {
@@ -551,7 +551,7 @@ component DockItem inherits Rectangle {
                 y: root.top + 0.9px * root.s;
                 width: root.tile - 1.8px * root.s;
                 height: root.tile - 1.8px * root.s;
-                border-radius: root.tile * 0.2137;
+                border-radius: root.tile * 0.284;
             }
         ]
         animate width, height, x, y, border-radius { duration: root.press_ms; easing: ease-out; }
@@ -566,7 +566,7 @@ component DockItem inherits Rectangle {
         // светлая кромка по контуру
         if root.tile_img.width == 0 : Rectangle {
             width: 100%; height: 100%;
-            border-radius: root.tile * 0.2237;
+            border-radius: root.tile * 0.295;
             border-width: 0.7px;
             border-color: rgba(255, 255, 255, 0.14);
             background: transparent;
@@ -580,7 +580,7 @@ component DockItem inherits Rectangle {
         // активная вкладка: стеклянная подсветка поверх плитки (у растра — внутри)
         if root.active && root.tile_img.width == 0 : Rectangle {
             width: 100%; height: 100%;
-            border-radius: root.tile * 0.2237;
+            border-radius: root.tile * 0.295;
             background: @linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.06) 100%);
             border-width: 1px;
             border-color: rgba(255, 255, 255, 0.26);
@@ -651,13 +651,15 @@ component GlassDock inherits Rectangle {
         background: transparent;
     }
 
-    // Доли сняты с эталона по краям плиток (`home-dark-1.jpg`, капсула 1201.5 px):
-    // плитка 190.5 px (0.1586), зазор 105.3 px (0.0876), поле 61.8 px (0.0514).
-    // Сумма 4·0.1586 + 3·0.0876 + 2·0.0514 = 1.0 — ряд влезает точно.
+    // Доли сняты с эталона по телу плиток на строке без глифов (y=2550):
+    // плитка 978…1187 = 210 px (0.1748), зазор 84.5 px (0.0703), поле 54 px (0.0449).
+    // Сумма 4·0.1748 + 3·0.0703 + 2·0.0449 = 1.0 — ряд влезает точно.
+    // Прежние доли (190.5/105.3/61.8) читались по краю кромки и давали плитку на
+    // 20 px уже эталонной: отсюда сдвиг краёв и «ступенька» вместо мягкого края.
     property <float> s: root.width / 376.7px;
-    property <length> pad: root.width * 0.0514;
-    property <length> gap: root.width * 0.0876;
-    property <length> tile: root.width * 0.1586;
+    property <length> pad: root.width * 0.0425;
+    property <length> gap: root.width * 0.0706;
+    property <length> tile: root.width * 0.1748;
 
     HorizontalLayout {
         padding-left: root.pad;
@@ -761,7 +763,7 @@ export component MainWindow inherits Window {
     property <duration> tile_fade_ms: 200ms * root.anim;
     // Размер плитки в пунктах: Rust рисует растр ровно в этих пикселях, поэтому
     // иконка не зависит от плотности и от ширины экрана.
-    out property <float> dock_tile_pt: (root.dock_w / 1px) * 0.1586;
+    out property <float> dock_tile_pt: (root.dock_w / 1px) * 0.1748;
     // Активная вкладка капсулы: её плитка рисуется светлее.
     out property <int> dock_active: root.screen == 1 ? 1 : (root.screen == 3 || root.screen == 4 ? 2 : (root.screen == 7 ? 3 : 0));
     // Подписи под иконками капсулы; значение хранит Rust (настройка «Ещё»).

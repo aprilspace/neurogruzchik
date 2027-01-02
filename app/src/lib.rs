@@ -5967,15 +5967,17 @@ mod tests {
             ui.contains("property <float> s: root.width / 376.7px;"),
             "капсула должна считать масштаб от ширины"
         );
+        // Доли сняты по телу плиток на строке без глифов (y=2550): плитка
+        // 978…1187 = 210 px, поле 54 px, зазор 84.5 px при капсуле 1201.5 px.
         assert!(
-            ui.contains("property <length> tile: root.width * 0.1586;"),
-            "плитка — 0.1586 ширины капсулы (190.5 px эталона при капсуле 1201.5 px)"
+            ui.contains("property <length> tile: root.width * 0.1748;"),
+            "плитка — 0.1748 ширины капсулы (210 px эталона при капсуле 1201.5 px)"
         );
-        assert!(ui.contains("property <length> pad: root.width * 0.0514;"), "поле 0.0514 ширины");
-        assert!(ui.contains("property <length> gap: root.width * 0.0876;"), "зазор 0.0876 ширины");
+        assert!(ui.contains("property <length> pad: root.width * 0.0425;"), "поле 0.0425 ширины");
+        assert!(ui.contains("property <length> gap: root.width * 0.0706;"), "зазор 0.0706 ширины");
         assert!(
-            ui.contains("out property <float> dock_tile_pt: (root.dock_w / 1px) * 0.1586;"),
-            "растр плитки — 0.66 высоты капсулы, как у эталона"
+            ui.contains("out property <float> dock_tile_pt: (root.dock_w / 1px) * 0.1748;"),
+            "растр плитки — 0.1748 ширины капсулы, как у эталона"
         );
     }
 

@@ -172,66 +172,114 @@ def calibrate(img):
 
 
 
-# Тело капсулы эталона в зазорах между плитками (y=2594, максимум зазора):
-# у эталона стекло прозрачное, поэтому это и есть фон под капсулой.
+# Тело капсулы эталона: двумерная цель. Раньше бралась одна строка (y=2594) на
+# столбец и подгонка умела только осветлять — из-за этого стекло на x=640 было 47
+# при эталонных 32 сверху и 44 снизу: у эталона тело имеет вертикальную структуру
+# (край лепестка идёт по диагонали), одной строкой её не описать.
 DOCK_BAND = (0.873, 0.985)
-DOCK_POINTS = [(70, 20), (344, 30), (640, 47), (935, 60), (1211, 80)]
+REF_CAP_X0, REF_CAP_X1 = 39.5, 1241.0
+REF_PAD, REF_TILE_W, REF_GAP = 54.0, 210.0, 84.5
+# Прямоугольники плиток с запасом на кромку и тень: их значения — не тело капсулы.
+REF_TILE_Y = (2487.0, 2697.0)
+REF_TILE_R = 62.0
 
 
-def dock_targets(width):
-    ref_w = 1280.0
+def _tile_boxes():
+    return [(REF_CAP_X0 + REF_PAD + i * (REF_TILE_W + REF_GAP), REF_TILE_W) for i in range(4)]
+
+
+
+def _in_tile(x, y, x0, w, r=None):
+    """Точка внутри плитки эталона: скруглённый прямоугольник с радиусом r."""
+    r = REF_TILE_R if r is None else r
+    y0, y1 = REF_TILE_Y
+    if not (x0 - 2 <= x <= x0 + w + 2 and y0 - 2 <= y <= y1 + 2):
+        return False
+    cx = min(max(x, x0 + r), x0 + w - r)
+    cy = min(max(y, y0 + r), y1 - r)
+    return (x - cx) ** 2 + (y - cy) ** 2 <= (r + 2) ** 2
+
+def ref_body_rows(width, height, y0, y1):
+    """Яркость тела капсулы эталона по строкам; плитки вырезаны, дырки закрыты
+    горизонтальной интерполяцией между зазорами той же строки."""
+    ref = Image.open(REF).convert("RGB")
+    rw, rh = ref.size
+    px = ref.load()
+    boxes = _tile_boxes()
     out = []
-    for x in range(width):
-        xr = x * ref_w / width
-        if xr <= DOCK_POINTS[0][0]:
-            out.append(float(DOCK_POINTS[0][1]))
+    for y in range(y0, y1):
+        yr = min(rh - 1, int(y * rh / height))
+        row = [None] * width
+        for x in range(width):
+            xr = x * rw / width
+            if not (REF_CAP_X0 <= xr <= REF_CAP_X1):
+                continue
+            if any(_in_tile(xr, yr, tx, REF_TILE_W) for tx, _w in boxes):
+                continue
+            p = px[min(rw - 1, int(xr)), yr]
+            row[x] = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
+        known = [x for x, v in enumerate(row) if v is not None]
+        if not known:
+            out.append(None)
             continue
-        if xr >= DOCK_POINTS[-1][0]:
-            out.append(float(DOCK_POINTS[-1][1]))
+        if len(known) == 1:
+            out.append([row[known[0]]] * width)
             continue
-        for (xa, va), (xb, vb) in zip(DOCK_POINTS, DOCK_POINTS[1:]):
-            if xa <= xr <= xb:
-                t = (xr - xa) / max(1e-6, xb - xa)
-                out.append(va + (vb - va) * t)
-                break
+        filled = []
+        k = 0
+        for x in range(width):
+            while k + 1 < len(known) and known[k + 1] < x:
+                k += 1
+            a, b = known[k], known[min(k + 1, len(known) - 1)]
+            if a == b:
+                filled.append(row[a])
+            else:
+                t = (x - a) / (b - a)
+                t = max(0.0, min(1.0, t))
+                filled.append(row[a] + (row[b] - row[a]) * t)
+        out.append(filled)
     return out
 
 
 def calibrate_dock(img):
-    """Низ под капсулой только поднимаем: тени плиток эталона в фон не запекаем."""
-    tgt = dock_targets(W)
+    """Низ под капсулой подгоняем к телу эталона по двум осям. Плитки эталона
+    исключены из цели, поэтому их тени в фон не запекаются."""
     ip = img.load()
     y0, y1 = int(H * DOCK_BAND[0]), int(H * DOCK_BAND[1])
-    gains = []
-    for x in range(W):
-        acc = 0.0
-        n = 0
-        for y in range(y0, y1, 3):
+    rows = ref_body_rows(W, H, y0, y1)
+    gain = Image.new("L", (W, y1 - y0))
+    gp = gain.load()
+    for j, target in enumerate(rows):
+        if target is None:
+            continue
+        y = y0 + j
+        for x in range(W):
             p = ip[x, y]
-            acc += 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
-            n += 1
-        cur = acc / n
-        gains.append(min(1.40, max(1.0, (tgt[x] + 2.0) / (cur + 2.0))))
-    smooth = []
-    k = 30
-    for x in range(W):
-        acc = 0.0
-        m = 0
-        for xx in range(max(0, x - k), min(W, x + k), 3):
-            acc += gains[xx]
-            m += 1
-        smooth.append(acc / m)
+            cur = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
+            g = (target[x] + 2.0) / (cur + 2.0)
+            gp[x, j] = int(max(0.55, min(1.60, g)) * 128)
+    gain = gain.filter(ImageFilter.BoxBlur(12))
+    # Стекло размывает обои ещё раз, поэтому подъём предварительно подостряем:
+    # иначе яркое пятно тела (эталон 75 на x=1000) размывается до 57.
+    soft = gain.filter(ImageFilter.BoxBlur(10))
+    gp, sp = gain.load(), soft.load()
+    for j in range(y1 - y0):
+        for x in range(W):
+            v = gp[x, j] + 0.9 * (gp[x, j] - sp[x, j])
+            gp[x, j] = max(0, min(255, int(v)))
+    gp = gain.load()
     fade0, fade1 = int(H * 0.860), int(H * 0.880)
     for y in range(fade0, H):
         t = min(1.0, (y - fade0) / (fade1 - fade0))
         t = t * t * (3 - 2 * t)
         for x in range(W):
+            j = min(max(0, y - y0), y1 - y0 - 1)
+            g = 1.0 + (gp[x, j] / 128.0 - 1.0) * t
             p = ip[x, y]
-            g = 1 + (smooth[x] - 1) * t
             ip[x, y] = (
-                min(255, int(p[0] * g)),
-                min(255, int(p[1] * g)),
-                min(255, int(p[2] * g)),
+                max(0, min(255, int(p[0] * g))),
+                max(0, min(255, int(p[1] * g))),
+                max(0, min(255, int(p[2] * g))),
             )
     return img
 
