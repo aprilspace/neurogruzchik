@@ -15,7 +15,8 @@ PY
 )
 
 if python3 scripts/test_stage_lock.py >/tmp/status_lock_tests.log 2>&1 &&
-   python3 scripts/test_qa_sandbox.py >>/tmp/status_lock_tests.log 2>&1; then
+   python3 scripts/test_qa_sandbox.py >>/tmp/status_lock_tests.log 2>&1 &&
+   python3 scripts/test_disk_guard.py >>/tmp/status_lock_tests.log 2>&1; then
   tests_line="все проверки лока прошли"
   tests_ok=1
 else
@@ -49,6 +50,11 @@ fi
 
 echo "SHA: $sha_line"
 echo "APK: $apk_line"
+# Том рабочей копии общий с состоянием агент-сервера: его переполнение = чат 500.
+free_gb=$(df -Pk "$(git rev-parse --show-toplevel)" 2>/dev/null | awk 'NR==2 {printf "%d", $4/1024/1024}')
+disk_line="${free_gb:-?} ГБ свободно"
+[ "${free_gb:-99}" -lt 8 ] && disk_line="${free_gb} ГБ — МАЛО: bash scripts/disk_guard.sh"
+echo "ДИСК: $disk_line"
 echo "ТЕСТЫ ЛОКА: $tests_line"
 echo "АУДИТ: код $audit_code"
 echo "ПРОСТОЙ: $stall"

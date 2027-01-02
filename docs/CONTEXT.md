@@ -392,6 +392,11 @@ Rust + Slint NativeActivity, без Kotlin/Java/Gradle. Переносятся *
   `profile.dev` без отладочных символов (десятки гигабайт экономии).
 - `scripts/disk_guard.sh` — проверка места, автоочистка восстановимого (кэш `.crate`,
   старые логи, инкрементальные каталоги), предупреждение о `target/` в рабочей копии.
+  Порог — 8 ГБ: том `/workspace` общий с состоянием агент-сервера, и его переполнение
+  делает чат нерабочим (`500 ... No space left on device`, инцидент 02.01.2027). Сторож
+  режет сырые bash-логи агента (`/var/openhands/bash_events`) старше 7 дней всегда и
+  старше суток при нехватке места; историю диалога (`/var/openhands/conversations`) не
+  трогает. Поведение проверяется `scripts/test_disk_guard.py`.
 - `scripts/dev_bootstrap.sh` — ставит тулчейн после перезапуска контейнера.
 - `scripts/dev_test.sh` — тесты ядра и приложения с логами.
 - `scripts/dev_host_deps.sh` — локальный shim `pkg-config` + fontconfig без root.
