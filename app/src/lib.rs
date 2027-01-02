@@ -1643,6 +1643,7 @@ impl Controller {
 
         // Подписи капсулы навигации — настройка «Ещё».
         ui.set_nav_labels(b.territory.settings.nav_labels);
+        ui.set_smooth(b.territory.settings.smooth);
 
         // Настройки (эксперт).
         let s = &b.territory.settings;
@@ -4081,8 +4082,15 @@ impl Controller {
             });
         }
 
-        // Подписи под иконками капсулы: настройка живёт в модели склада.
+        // Подписи под иконками капсулы и плавность анимаций в модели склада.
         {
+            let cc = c.clone();
+            ui.on_smooth_set(move |on| {
+                let mut s = cc.borrow_mut();
+                s.state.board.territory.settings.smooth = on;
+                let _ = s.state.persist();
+                s.ui.set_smooth(on);
+            });
             let cc = c.clone();
             ui.on_nav_labels_set(move |on| {
                 let mut s = cc.borrow_mut();
@@ -4568,14 +4576,78 @@ mod tests {
         let ui = include_str!("../ui/app.slint");
         let screens = ui.matches("if (root.screen ==").count();
         let fades = ui
-            .matches("animate opacity { duration: 180ms; easing: ease-out; }")
+            .matches("animate opacity { duration: root.page_ms; easing: ease-out; }")
             .count();
         assert!(screens >= 17, "экранов стало меньше: {screens}");
         assert_eq!(fades, screens, "не у каждого экрана есть проявление");
+        assert!(
+            ui.contains("property <duration> page_ms: root.smooth ? 260ms : 1ms;"),
+            "длительность перехода не связана с настройкой плавности"
+        );
         assert!(ui.contains("property <float> page_anim: 1.0;"), "нет page_anim");
         assert!(
             ui.contains("changed screen => { root.page_anim = 0.0; }"),
             "page_anim не сбрасывается при смене экрана"
+        );
+    }
+
+    /// Плавность анимаций — настройка: выключенная, она гасит все длительности,
+    /// и интерфейс переключается без задержек (§23.7).
+    #[test]
+    fn плавность_анимаций_отключается_настройкой() {
+        let ui = include_str!("../ui/app.slint");
+        for name in ["page_ms", "dock_ms", "press_ms", "tile_fade_ms"] {
+            assert!(
+                ui.contains(&format!("property <duration> {name}: root.smooth ?")),
+                "длительность {name} не зависит от настройки"
+            );
+            assert!(
+                ui.contains(name) && ui.contains(": 1ms;"),
+                "у {name} нет мгновенного значения"
+            );
+        }
+        assert!(ui.contains("callback smooth_set(bool);"), "нет callback настройки");
+        assert!(
+            ui.contains("root.smooth ? \"Плавные анимации: вкл\" : \"Плавные анимации: выкл\""),
+            "в «Ещё» нет переключателя плавности"
+        );
+        assert!(ui.contains("in-out property <bool> smooth: true;"), "нет настройки smooth");
+    }
+
+    /// Смена вкладки в капсуле — кросс-фейд: активная плитка лежит поверх обычной
+    /// и проявляется по прозрачности, а не подменяет картинку.
+    #[test]
+    fn вкладка_капсулы_меняется_кросс_фейдом() {
+        let ui = include_str!("../ui/app.slint");
+        for i in 0..4 {
+            assert!(
+                ui.contains(&format!("in-out property <image> dock_tile{i}_on;")),
+                "нет активного растра плитки {i}"
+            );
+        }
+        assert!(
+            ui.contains("opacity: root.active ? 1.0 : 0.0;")
+                && ui.contains("animate opacity { duration: root.fade_ms; easing: ease-out; }"),
+            "активная плитка не проявляется кросс-фейдом"
+        );
+    }
+
+    /// Капсула появляется и уходит плавно: она создаётся всегда, а видимость ведёт
+    /// `dock_fade`. Снимок для стекла гасит её мгновенно, иначе она попадёт в кадр.
+    #[test]
+    fn капсула_появляется_плавно() {
+        let ui = include_str!("../ui/app.slint");
+        assert!(
+            ui.contains("property <float> dock_fade: root.show_nav && !root.glass_probe ? 1.0 : 0.0;"),
+            "нет плавного появления капсулы"
+        );
+        assert!(
+            ui.contains("animate opacity, y { duration: root.dock_ms; easing: ease-out; }"),
+            "капсула не анимируется"
+        );
+        assert!(
+            !ui.contains("if (root.show_nav && !root.glass_probe) : GlassDock {"),
+            "капсула всё ещё создаётся по условию: исчезновение будет мгновенным"
         );
     }
 
@@ -5915,22 +5987,27 @@ fn refresh_dock_tiles(ui: &MainWindow) {
     if !(8.0..=200.0).contains(&size_pt) {
         return;
     }
-    let active = ui.get_dock_active();
-    let make = |glyph: glass::Glyph, tint: [u8; 3], index: i32| {
+    // Обе стороны кросс-фейда: обычная плитка и активная. Slint проявляет активную
+    // по прозрачности, поэтому смена вкладки идёт плавно, без подмены картинки.
+    let make = |glyph: glass::Glyph, tint: [u8; 3], active: bool| {
         let (w, h, rgba) = glass::dock_tile(glass::Tile {
             size_pt,
             scale,
             glyph,
             tint,
-            active: index == active,
+            active,
         });
         let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, w, h);
         slint::Image::from_rgba8_premultiplied(buffer)
     };
-    ui.set_dock_tile0(make(glass::Glyph::Home, [0xF2, 0xC1, 0x4E], 0));
-    ui.set_dock_tile1(make(glass::Glyph::Rolls, [0x30, 0xD1, 0x58], 1));
-    ui.set_dock_tile2(make(glass::Glyph::Tasks, [0x0A, 0x84, 0xFF], 2));
-    ui.set_dock_tile3(make(glass::Glyph::More, [0xBF, 0x5A, 0xF2], 3));
+    ui.set_dock_tile0(make(glass::Glyph::Home, [0xF2, 0xC1, 0x4E], false));
+    ui.set_dock_tile1(make(glass::Glyph::Rolls, [0x30, 0xD1, 0x58], false));
+    ui.set_dock_tile2(make(glass::Glyph::Tasks, [0x0A, 0x84, 0xFF], false));
+    ui.set_dock_tile3(make(glass::Glyph::More, [0xBF, 0x5A, 0xF2], false));
+    ui.set_dock_tile0_on(make(glass::Glyph::Home, [0xF2, 0xC1, 0x4E], true));
+    ui.set_dock_tile1_on(make(glass::Glyph::Rolls, [0x30, 0xD1, 0x58], true));
+    ui.set_dock_tile2_on(make(glass::Glyph::Tasks, [0x0A, 0x84, 0xFF], true));
+    ui.set_dock_tile3_on(make(glass::Glyph::More, [0xBF, 0x5A, 0xF2], true));
 }
 
 /// Материал капсулы по живому кадру экрана: Skia размывает то, что реально лежит

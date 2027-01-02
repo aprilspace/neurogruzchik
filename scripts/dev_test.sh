@@ -15,4 +15,5 @@ run() { # $1 — каталог, $2 — имя лога
 
 run core core-tests
 run app app-tests
+run glass glass-tests
 echo "все тесты прошли"

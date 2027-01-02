@@ -72,6 +72,20 @@ MUTATIONS = [
     ("экран сканера снова в общей прокрутке", 'app/ui/app.slint',
      "if (root.screen != 12 && root.screen != 14) : ScrollView {",
      "if (root.screen != 14) : ScrollView {"),
+    ("значок снова мелкий: глиф не заполняет сквиркл", 'glass/src/icon.rs',
+     'glyph(canvas, size / 2.0, size / 2.0, size * 0.86, false);',
+     'glyph(canvas, size / 2.0, size / 2.0, size * 0.40, false);'),
+    ("у роликов пропала втулка: торец стал сплошным", 'glass/src/tile.rs',
+     'canvas.draw_circle(Point::new(cx, cy), 1.9, &void);',
+     'canvas.draw_circle(Point::new(cx, cy), 0.0, &void);'),
+    ("стекло снова синеет на тёмном фоне", 'glass/src/lib.rs',
+     'let sat = 0.45 + 0.55 * luma;', 'let sat = 1.0;'),
+    ("плавные анимации выключены по умолчанию", 'core/src/model.rs',
+     'fn default_smooth() -> bool {\n    // Включено: без анимаций смена экрана выглядит рывком (§23.11).\n    true\n}',
+     'fn default_smooth() -> bool {\n    false\n}'),
+    ("капсула снова уходит без анимации", 'app/ui/app.slint',
+     'animate opacity, y { duration: root.dock_ms; easing: ease-out; }',
+     'animate opacity, y { duration: 1ms; easing: ease-out; }'),
 ]
 
 

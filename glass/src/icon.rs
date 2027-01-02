@@ -1,32 +1,42 @@
-//! Значок приложения в стиле значков эталонных скриншотов iOS (§23.8).
+//! Значок приложения в стиле эталонных значков iOS (§23.8).
 //!
-//! Эталонные значки (док `home-dark-1.jpg`): почти чёрный сквиркл, один яркий глиф
-//! с вертикальным градиентом, волосяной блик сверху, тело темнеет к краю. Никаких
-//! светлых колец по контуру и никаких «наклеек» с рамкой.
+//! Замер по значкам `docs/screens/ios27/home-dark-1.jpg` (плитка 208 px):
+//! - тело сквиркла — почти нейтральный тёмный градиент, 29 сверху → 17 снизу,
+//!   светлой обводки по контуру нет: кромка читается только мягким бликом сверху
+//!   и затемнением внутрь на 2–3 pt;
+//! - глиф — **один** элемент по центру, 0.55…0.62 стороны, плотная заливка своим
+//!   цветом с вертикальным градиентом, без «стеклянных» слоёв и пятен-бликов.
+//!
+//! Прежний значок складывал два элемента (ящик + искра) и светился тёплым пятном:
+//! на 48 px это читалось «сундуком с кляксой», а кольцевая рамка — наклейкой.
+//! Сейчас один силуэт: рулон ткани в профиль — тело и светлый торец с сердечником.
 //!
 //! Модуль отдаёт готовые растры для Android: обычный значок, слои адаптивного значка
 //! (фон и передний план в безопасной зоне 66%) и монохромный слой для тематических
 //! значков Android 13+.
 
 use skia_safe::{
-    surfaces, Color, Color4f, ColorType, ImageInfo, Paint, PaintStyle, Point,
-    RRect, Rect, TileMode,
+    surfaces, Color, Color4f, ColorType, ImageInfo, Paint, Point, RRect, Rect,
 };
 
 use crate::tile::{argb, squircle, vertical, white};
 
 /// Акцент «Нейрогрузчика»: тот же жёлтый, что у активной вкладки капсулы.
-const ACCENT_HI: [u8; 3] = [0xFF, 0xDA, 0x7C];
+const ACCENT_HI: [u8; 3] = [0xFF, 0xE2, 0x96];
 const ACCENT: [u8; 3] = [0xF7, 0xB7, 0x3E];
-const ACCENT_LO: [u8; 3] = [0xDE, 0x89, 0x1C];
+const ACCENT_LO: [u8; 3] = [0xDA, 0x86, 0x1B];
+/// Срез рулона светлее тела — как ткань на торце.
+const CUT_HI: [u8; 3] = [0xFF, 0xE8, 0xBC];
+const CUT_LO: [u8; 3] = [0xF6, 0xBC, 0x58];
+/// Сердечник (втулка) — цвет тела сквиркла: рулон полый.
+const CORE: [u8; 3] = [0x15, 0x15, 0x17];
 
 /// Значок целиком: сквиркл с фоном и глифом. Вне сквиркла — прозрачность.
 pub fn app_icon(size_px: u32) -> (u32, u32, Vec<u8>) {
     render(size_px, |canvas, size| {
         base(canvas, size, true);
-        glow(canvas, size, 0.55);
-        glyph(canvas, size / 2.0, size / 2.0, size * 0.72, false);
         edges(canvas, size);
+        glyph(canvas, size / 2.0, size / 2.0, size * 0.86, false);
     })
 }
 
@@ -34,21 +44,21 @@ pub fn app_icon(size_px: u32) -> (u32, u32, Vec<u8>) {
 pub fn app_icon_background(size_px: u32) -> (u32, u32, Vec<u8>) {
     render(size_px, |canvas, size| {
         base(canvas, size, false);
-        glow(canvas, size, 0.60);
+        edges(canvas, size);
     })
 }
 
 /// Передний план адаптивного значка: прозрачный фон, глиф в безопасной зоне.
 pub fn app_icon_foreground(size_px: u32) -> (u32, u32, Vec<u8>) {
     render(size_px, |canvas, size| {
-        glyph(canvas, size / 2.0, size / 2.0, size * 0.62, false);
+        glyph(canvas, size / 2.0, size / 2.0, size * 0.72, false);
     })
 }
 
 /// Монохромный слой (Android 13+): белый глиф на прозрачном.
 pub fn app_icon_monochrome(size_px: u32) -> (u32, u32, Vec<u8>) {
     render(size_px, |canvas, size| {
-        glyph(canvas, size / 2.0, size / 2.0, size * 0.62, true);
+        glyph(canvas, size / 2.0, size / 2.0, size * 0.72, true);
     })
 }
 
@@ -70,15 +80,15 @@ fn render(size_px: u32, draw: impl FnOnce(&skia_safe::Canvas, f32)) -> (u32, u32
     (size, size, out)
 }
 
-/// Фон: вертикальный градиент от `#2A2B2F` к `#0B0B0D` — как тело эталонных значков.
+/// Тело сквиркла: вертикальный градиент 29 → 23 → 17 по замеру эталонных значков.
 fn base(canvas: &skia_safe::Canvas, size: f32, masked: bool) {
     let mut paint = Paint::default();
     paint.set_anti_alias(true);
     paint.set_shader(vertical(
         &[
-            Color4f::from(argb(1.0, [0x2A, 0x2B, 0x2F])),
-            Color4f::from(argb(1.0, [0x17, 0x18, 0x1B])),
-            Color4f::from(argb(1.0, [0x0B, 0x0B, 0x0D])),
+            Color4f::from(argb(1.0, [0x1E, 0x1F, 0x21])),
+            Color4f::from(argb(1.0, [0x14, 0x15, 0x17])),
+            Color4f::from(argb(1.0, [0x0F, 0x0F, 0x11])),
         ],
         0.0,
         size,
@@ -90,212 +100,133 @@ fn base(canvas: &skia_safe::Canvas, size: f32, masked: bool) {
     }
 }
 
-/// Тёплое свечение за глифом: значки эталона подсвечены цветом глифа изнутри.
-fn glow(canvas: &skia_safe::Canvas, size: f32, strength: f32) {
-    let center = Point::new(size * 0.5, size * 0.44);
-    let mut paint = Paint::default();
-    paint.set_anti_alias(true);
-    let colors = [
-        Color4f::from(argb(0.30 * strength, ACCENT)),
-        Color4f::from(argb(0.0, ACCENT)),
-    ];
-    paint.set_shader(skia_safe::gradient::shaders::radial_gradient(
-        (center, size * 0.62),
-        &skia_safe::gradient::Gradient::new(
-            skia_safe::gradient::Colors::new(&colors, Some(&[0.0, 1.0]), TileMode::Clamp, None),
-            skia_safe::gradient::Interpolation::default(),
-        ),
-        None,
+/// Кромка значка по эталону: мягкий блик сверху (пик +22 единицы, гаснет к 30%
+/// высоты) и затемнение внутрь. Кольцевой светлой обводки нет — у эталонных значков
+/// её тоже нет, а на 48 px она читалась наклейкой.
+fn edges(canvas: &skia_safe::Canvas, size: f32) {
+    let px = size / 200.0;
+
+    let mut sheen = Paint::default();
+    sheen.set_shader(vertical(
+        &[Color4f::from(white(0.105)), Color4f::from(white(0.0))],
+        0.0,
+        size * 0.30,
     ));
     canvas.save();
     canvas.clip_path(&squircle(size, 0.0), skia_safe::ClipOp::Intersect, true);
-    canvas.draw_rect(Rect::from_wh(size, size), &paint);
-    canvas.restore();
-}
+    canvas.draw_rect(Rect::from_wh(size, size), &sheen);
 
-/// Кромка значка: стеклянная рамка по контуру. По эталонным значкам (`home-dark-1.jpg`)
-/// светлая линия вписана на ~1.2% внутрь, ярче сверху и гаснет к низу; у самого края
-/// лежит мягкая внутренняя тень. Резких обводок нет: на 48 px они читаются «наклейкой».
-fn edges(canvas: &skia_safe::Canvas, size: f32) {
-    let rim = (size / 200.0).max(1.0);
-
-    // Внутренняя тень: тело темнеет к краю, значок «вставлен» в стекло.
+    // Тело темнеет к краю на 20 единиц за ~2.5 pt: знак «вставлен» в стекло.
+    // Обводка, а не заливка: заливка гасила весь значок.
     let mut shade = Paint::default();
-    shade.set_style(PaintStyle::Stroke);
     shade.set_anti_alias(true);
-    shade.set_stroke_width(size * 0.075);
+    shade.set_style(skia_safe::PaintStyle::Stroke);
+    shade.set_stroke_width(4.0 * px);
     shade.set_color(argb(0.55, [0, 0, 0]));
     shade.set_mask_filter(skia_safe::MaskFilter::blur(
         skia_safe::BlurStyle::Normal,
-        size * 0.020,
+        2.6 * px,
         None,
     ));
-    canvas.save();
-    canvas.clip_path(&squircle(size, 0.0), skia_safe::ClipOp::Intersect, true);
-    canvas.draw_path(&squircle(size, -size * 0.020), &shade);
+    canvas.draw_path(&squircle(size, 2.4 * px), &shade);
     canvas.restore();
-
-    // Стеклянная рамка: светлая линия, вписанная внутрь, с размытием.
-    let inset = size * 0.012;
-    let mut glass = Paint::default();
-    glass.set_style(PaintStyle::Stroke);
-    glass.set_stroke_width(rim * 1.7);
-    glass.set_anti_alias(true);
-    glass.set_shader(vertical(
-        &[
-            Color4f::from(white(0.26)),
-            Color4f::from(white(0.08)),
-            Color4f::from(white(0.16)),
-        ],
-        0.0,
-        size,
-    ));
-    glass.set_mask_filter(skia_safe::MaskFilter::blur(
-        skia_safe::BlurStyle::Normal,
-        rim * 1.1,
-        None,
-    ));
-    canvas.save();
-    canvas.clip_path(&squircle(size, 0.0), skia_safe::ClipOp::Intersect, true);
-    canvas.draw_path(&squircle(size, inset), &glass);
-    canvas.restore();
-
-    // Тонкая тёмная граница: отделяет значок от любого фона.
-    let mut contour = Paint::default();
-    contour.set_style(PaintStyle::Stroke);
-    contour.set_stroke_width(rim);
-    contour.set_anti_alias(true);
-    contour.set_color(argb(0.40, [0, 0, 0]));
-    contour.set_mask_filter(skia_safe::MaskFilter::blur(
-        skia_safe::BlurStyle::Normal,
-        rim * 0.5,
-        None,
-    ));
-    canvas.draw_path(&squircle(size, rim / 2.0), &contour);
 }
 
-/// Глиф значка: ящик с «нейро»-искрой. Погрузчик в профиль на 48 px сливался в
-/// кашу (колёса и кабина не читались), ящики на поддоне читались «складом», рулон —
-/// «червяком». Ящик с искрой держит смысл «груз + нейро» двумя крупными формами.
+/// Глиф значка: один рулон ткани в профиль, по диагонали. Так он читается предметом,
+/// а не переключателем: горизонтальный «стадион» с торцом-кольцом на 48 px сливался
+/// с тумблером. Диагональ даёт и заполнение квадрата, как у эталонных значков.
 fn glyph(canvas: &skia_safe::Canvas, cx: f32, cy: f32, s: f32, mono: bool) {
-    let mut paint = Paint::default();
-    paint.set_anti_alias(true);
+    canvas.save();
+    canvas.translate((cx, cy));
+    canvas.rotate(-33.0, None);
+
+    // Тело: стадион вдоль оси X. Половина высоты 0.205 s, длина 0.62 s — глиф
+    // занимает ~0.62 диагонали, как широкие значки эталона (0.55…0.72).
+    let h = s * 0.205;
+    let back = -s * 0.310;
+    let face = s * 0.105;
+    let roll = RRect::new_rect_xy(Rect::from_ltrb(back, -h, face + h, h), h, h);
+
     if mono {
-        paint.set_color(white(1.0));
-    }
-
-    // Свечение: у эталонных значков глиф подсвечен своим цветом изнутри.
-    if !mono {
-        let mut halo = paint.clone();
-        halo.set_color(argb(0.45, ACCENT));
-        halo.set_mask_filter(skia_safe::MaskFilter::blur(
-            skia_safe::BlurStyle::Normal,
-            s * 0.055,
-            None,
-        ));
-        shapes(canvas, cx, cy, s, &halo, mono);
-    }
-    shapes(canvas, cx, cy, s, &paint, mono);
-}
-
-/// Геометрия глифа: одна и та же для свечения и для самого рисунка.
-fn shapes(canvas: &skia_safe::Canvas, cx: f32, cy: f32, s: f32, paint: &Paint, mono: bool) {
-    let mut body = paint.clone();
-    let mut spark = paint.clone();
-    if !mono {
-        body.set_shader(vertical(
-            &[
-                Color4f::from(argb(1.0, ACCENT)),
-                Color4f::from(argb(1.0, ACCENT_LO)),
-            ],
-            cy - s * 0.14,
-            cy + s * 0.34,
-        ));
-        spark.set_shader(vertical(
-            &[
-                Color4f::from(argb(1.0, [0xFF, 0xEC, 0xB8])),
-                Color4f::from(argb(1.0, ACCENT_HI)),
-            ],
-            cy - s * 0.42,
-            cy - s * 0.02,
-        ));
-    }
-
-    // Ящик: чуть шире, чем выше, — так он читается коробкой, а не плиткой.
-    let box_ = Rect::from_ltrb(
-        cx - s * 0.38,
-        cy - s * 0.16,
-        cx + s * 0.16,
-        cy + s * 0.34,
-    );
-    let radius = s * 0.055;
-    let shape = RRect::new_rect_xy(box_, radius, radius);
-    canvas.draw_rrect(shape, &body);
-
-    // Крышка светлее тела, шов — сквозная щель: силуэт цел и в монохроме.
-    if !mono {
-        let mut lid = Paint::default();
-        lid.set_anti_alias(true);
-        lid.set_color(white(0.10));
-        canvas.save();
-        canvas.clip_rrect(shape, skia_safe::ClipOp::Intersect, true);
-        canvas.draw_rect(
-            Rect::from_ltrb(
-                box_.left(),
-                box_.top(),
-                box_.right(),
-                box_.top() + box_.height() * 0.26,
-            ),
-            &lid,
-        );
+        let mut ink = Paint::default();
+        ink.set_anti_alias(true);
+        ink.set_color(white(1.0));
+        canvas.draw_rrect(roll, &ink);
+        let mut cut = Paint::default();
+        cut.set_anti_alias(true);
+        cut.set_blend_mode(skia_safe::BlendMode::Clear);
+        canvas.draw_circle(Point::new(face, 0.0), h * 0.34, &cut);
         canvas.restore();
+        return;
     }
-    let seam = Rect::from_ltrb(
-        box_.left() + s * 0.02,
-        box_.top() + box_.height() * 0.26,
-        box_.right() - s * 0.02,
-        box_.top() + box_.height() * 0.26 + s * 0.022,
+
+    // Тень под рулоном: у эталонных значков глиф лежит на теле с мягкой тенью.
+    let mut shadow = Paint::default();
+    shadow.set_anti_alias(true);
+    shadow.set_color(argb(0.40, [0, 0, 0]));
+    shadow.set_mask_filter(skia_safe::MaskFilter::blur(
+        skia_safe::BlurStyle::Normal,
+        s * 0.045,
+        None,
+    ));
+    canvas.save();
+    canvas.translate((0.0, s * 0.035));
+    canvas.draw_rrect(roll, &shadow);
+    canvas.restore();
+
+    // Тело рулона: градиент поперёк оси (свет сверху-слева).
+    let mut body = Paint::default();
+    body.set_anti_alias(true);
+    body.set_shader(vertical(
+        &[
+            Color4f::from(argb(1.0, ACCENT_HI)),
+            Color4f::from(argb(1.0, ACCENT)),
+            Color4f::from(argb(1.0, ACCENT_LO)),
+        ],
+        -h,
+        h,
+    ));
+    canvas.draw_rrect(roll, &body);
+
+    // Светлая полоса вдоль тела — цилиндр без «стеклянных» слоёв.
+    let mut sheen = Paint::default();
+    sheen.set_anti_alias(true);
+    sheen.set_color(white(0.20));
+    canvas.save();
+    canvas.clip_rrect(roll, skia_safe::ClipOp::Intersect, true);
+    canvas.draw_rect(
+        Rect::from_ltrb(back + h * 0.35, -h * 0.66, face + h * 0.2, -h * 0.30),
+        &sheen,
     );
+    canvas.restore();
+
+    // Торец: светлый круг ткани с кольцом намотки и тёмной втулкой.
+    let end = Point::new(face, 0.0);
     let mut cut = Paint::default();
     cut.set_anti_alias(true);
-    cut.set_blend_mode(skia_safe::BlendMode::Clear);
-    canvas.draw_rect(seam, &cut);
+    cut.set_shader(vertical(
+        &[
+            Color4f::from(argb(1.0, CUT_HI)),
+            Color4f::from(argb(1.0, CUT_LO)),
+        ],
+        -h,
+        h,
+    ));
+    canvas.draw_circle(end, h, &cut);
 
-    // Искра «нейро» в правом верхнем углу: четыре луча с вогнутыми боками.
-    canvas.draw_path(&spark_path(cx + s * 0.34, cy - s * 0.30, s * 0.19), &spark);
-}
+    let mut layers = Paint::default();
+    layers.set_anti_alias(true);
+    layers.set_style(skia_safe::PaintStyle::Stroke);
+    layers.set_stroke_width(s * 0.020);
+    layers.set_color(argb(0.30, ACCENT_LO));
+    canvas.draw_circle(end, h * 0.62, &layers);
 
-/// Четырёхлучевая искра: внешний радиус `r`, лучи с вогнутыми боками.
-fn spark_path(cx: f32, cy: f32, r: f32) -> skia_safe::Path {
-    let inner = r * 0.20;
-    let mut b = skia_safe::PathBuilder::new();
-    let dirs = [
-        (0.0f32, -1.0f32),
-        (1.0, 0.0),
-        (0.0, 1.0),
-        (-1.0, 0.0),
-    ];
-    for (i, (dx, dy)) in dirs.iter().enumerate() {
-        let tip = Point::new(cx + dx * r, cy + dy * r);
-        let (nx, ny) = dirs[(i + 1) % 4];
-        let next = Point::new(cx + nx * r, cy + ny * r);
-        let ctrl = Point::new(
-            cx + (dx + nx) * inner,
-            cy + (dy + ny) * inner,
-        );
-        if i == 0 {
-            b.move_to(tip);
-        } else {
-            b.quad_to(ctrl, tip);
-        }
-        let _ = next;
-    }
-    b.quad_to(
-        Point::new(cx + (dirs[0].0 - 1.0) * inner, cy + (dirs[0].1) * inner),
-        Point::new(cx, cy - r),
-    );
-    b.close();
-    b.detach()
+    let mut core = Paint::default();
+    core.set_anti_alias(true);
+    core.set_color(argb(1.0, CORE));
+    canvas.draw_circle(end, h * 0.32, &core);
+
+    canvas.restore();
 }
 
 #[cfg(test)]
@@ -325,25 +256,95 @@ mod tests {
     fn угол_значка_прозрачен_а_центр_плотный() {
         let raster = app_icon(192);
         assert_eq!(alpha(&at(&raster, 1, 1)), 0, "угол вне сквиркла");
-        assert_eq!(
-            alpha(&at(&raster, 96, 8)),
-            255,
-            "верх по центру — тело сквиркла"
-        );
+        assert_eq!(alpha(&at(&raster, 96, 8)), 255, "верх по центру — тело сквиркла");
     }
 
+    /// Пиксели глифа: плотный янтарный или светлый торец.
+    fn is_glyph(p: [u8; 4]) -> bool {
+        p[3] > 200 && p[0] > 170 && p[1] > 100 && p[2] < 190
+    }
+
+    fn is_dark(p: [u8; 4]) -> bool {
+        p[3] > 200 && p[0] < 80 && p[1] < 80 && p[2] < 80
+    }
+
+    fn glyph_mask(raster: &(u32, u32, Vec<u8>)) -> (u32, u32, u32, u32, usize) {
+        let (w, h, _) = *raster;
+        let (mut x0, mut y0, mut x1, mut y1, mut n) = (w, h, 0u32, 0u32, 0usize);
+        for y in 0..h {
+            for x in 0..w {
+                if is_glyph(at(raster, x, y)) {
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x);
+                    y1 = y1.max(y);
+                    n += 1;
+                }
+            }
+        }
+        (x0, y0, x1, y1, n)
+    }
+
+    /// Один элемент по центру: глиф один (одна связная область янтаря), стоит
+    /// по центру сквиркла и занимает 0.55…0.70 его стороны. Второго элемента нет.
     #[test]
-    fn глиф_жёлтый_и_в_центре() {
+    fn глиф_один_и_по_центру() {
         let raster = app_icon(256);
-        // Тело ящика ниже шва крышки — акцентный жёлтый.
-        let px = at(&raster, 100, 150);
-        assert!(px[0] > 200 && px[1] > 120 && px[2] < 140, "цвет {px:?}");
-        // Фон в четверти значка — тёмный.
-        let bg = at(&raster, 40, 40);
-        assert!(bg[0] < 70 && bg[1] < 70 && bg[2] < 70, "фон {bg:?}");
-        // Искра в правом верхнем углу светлее тела ящика.
-        let spark = at(&raster, 190, 90);
-        assert!(spark[0] > 240 && spark[1] > 210, "искра {spark:?}");
+        let (x0, y0, x1, y1, n) = glyph_mask(&raster);
+        assert!(n > 2000, "глиф должен быть плотным: {n} пикселей");
+        let (cx, cy) = ((x0 + x1) as f32 / 2.0, (y0 + y1) as f32 / 2.0);
+        assert!(
+            (cx - 128.0).abs() < 8.0 && (cy - 128.0).abs() < 8.0,
+            "центр глифа ({cx},{cy}) должен совпадать с центром значка"
+        );
+        let side = ((x1 - x0).max(y1 - y0)) as f32;
+        let share = side / 256.0;
+        assert!(
+            (0.50..=0.72).contains(&share),
+            "глиф занимает {share:.2} стороны — как у эталонных значков (0.55…0.70)"
+        );
+        // Углы сквиркла — фон: второго элемента (искры) там нет.
+        for (x, y) in [(64u32, 64u32), (192, 64), (64, 192), (192, 192)] {
+            let bg = at(&raster, x, y);
+            assert!(
+                bg[0] < 70 && bg[1] < 70 && bg[2] < 70,
+                "в ({x},{y}) должен быть фон, а не второй элемент: {bg:?}"
+            );
+        }
+        // Выше и ниже глифа — фон, а не «клякса» свечения.
+        let above = at(&raster, 128, (y0 - 12).max(0));
+        assert!(above[0] < 70 && above[1] < 70, "над глифом фон {above:?}");
+    }
+
+    /// Сердечник в торце — тёмная втулка, окружённая светлой тканью со всех сторон.
+    /// Фон тоже тёмный, поэтому проверяем именно окружение: у фона соседей нет.
+    #[test]
+    fn торец_с_сердечником() {
+        let raster = app_icon(256);
+        let mut hole = None;
+        for y in 16..240u32 {
+            for x in 16..240u32 {
+                if !is_dark(at(&raster, x, y)) {
+                    continue;
+                }
+                let side = [(-16i32, 0i32), (16, 0), (0, -16), (0, 16)];
+                let lit = side
+                    .iter()
+                    .filter(|(dx, dy)| {
+                        let p = at(&raster, (x as i32 + dx) as u32, (y as i32 + dy) as u32);
+                        p[3] > 200 && p[0] > 200
+                    })
+                    .count();
+                if lit == 4 {
+                    hole = Some((x, y));
+                    break;
+                }
+            }
+            if hole.is_some() {
+                break;
+            }
+        }
+        assert!(hole.is_some(), "втулка должна быть тёмной дыркой внутри торца");
     }
 
     #[test]
@@ -366,16 +367,33 @@ mod tests {
     }
 
     #[test]
-    fn монохромный_слой_белый_со_швом_крышки() {
+    fn монохромный_слой_белый_с_полым_сердечником() {
         let raster = app_icon_monochrome(216);
-        assert_eq!(
-            at(&raster, 70, 140),
-            [255, 255, 255, 255],
-            "тело монохрома белое"
-        );
         assert_eq!(alpha(&at(&raster, 4, 4)), 0, "фон прозрачный");
-        let seam = at(&raster, 70, 105);
-        assert!(seam[3] < 40, "шов крышки прозрачный: {seam:?}");
+        let light = (20..196u32)
+            .flat_map(|y| (20..196u32).map(move |x| (x, y)))
+            .filter(|(x, y)| at(&raster, *x, *y) == [255, 255, 255, 255])
+            .count();
+        assert!(light > 4000, "белый силуэт должен быть плотным: {light} пикселей");
+        // Полость втулки: прозрачная точка, вокруг которой со всех сторон белое.
+        let mut hole = None;
+        for y in 24..192u32 {
+            for x in 24..192u32 {
+                if alpha(&at(&raster, x, y)) < 40
+                    && alpha(&at(&raster, x + 12, y)) == 255
+                    && alpha(&at(&raster, x - 12, y)) == 255
+                    && alpha(&at(&raster, x, y + 12)) == 255
+                    && alpha(&at(&raster, x, y - 12)) == 255
+                {
+                    hole = Some((x, y));
+                    break;
+                }
+            }
+            if hole.is_some() {
+                break;
+            }
+        }
+        assert!(hole.is_some(), "в монохроме втулка должна быть вырезана");
     }
 
     #[test]

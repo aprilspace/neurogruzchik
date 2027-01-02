@@ -252,6 +252,19 @@ fn inner_shadow(
 ///
 /// `backdrop` — подложка (кадр экрана или градиент), `luma` — её средняя яркость:
 /// на светлом фоне стекло плотнее и темнее, на тёмном — светлее и прозрачнее.
+
+/// Матрица насыщенности Skia: `k` = 1 оставляет цвет, 0 — серая подложка.
+fn saturation_matrix(k: f32) -> [f32; 20] {
+    let i = 1.0 - k;
+    let (r, g, b) = (0.213 * i, 0.715 * i, 0.072 * i);
+    [
+        r + k, g, b, 0.0, 0.0,
+        r, g + k, b, 0.0, 0.0,
+        r, g, b + k, 0.0, 0.0,
+        0.0, 0.0, 0.0, 1.0, 0.0,
+    ]
+}
+
 pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<u8> {
     let (w, h) = (glass.width.max(1) as i32, glass.height.max(1) as i32);
     let mut out = vec![0u8; (w * h * 4) as usize];
@@ -269,13 +282,26 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
     let luma = luma.unwrap_or(0.16).clamp(0.0, 1.0);
     // Плотность: на светлой подложке стекло матовее, иначе белый текст проваливается.
     let alpha = (glass.alpha + 0.40 * (luma - 0.16)).clamp(0.40, 0.88);
-    // Тон: холодный белый на тёмном фоне, почти нейтральный тёмный на светлом.
-    let tint = Color::from_argb(
-        ((glass.tone * 0.85 * 255.0) * (1.0 - 0.7 * luma)) as u8,
-        (214.0 * (1.0 - luma) + 12.0 * luma) as u8,
-        (224.0 * (1.0 - luma) + 13.0 * luma) as u8,
-        (255.0 * (1.0 - luma) + 20.0 * luma) as u8,
-    );
+    // Тон: холодный белый на светлом фоне и **тёмный нейтральный** на тёмном.
+    // Замер капсулы эталона (`home-dark-1.jpg`): стекло темнее подложки —
+    // (28,26,37) против (31,33,46) над капсулой. Прежний белый тон на тёмном фоне
+    // давал (28,39,55): капсула светлее и синее эталона.
+    let dark = 1.0 - luma;
+    let tint = if luma < 0.35 {
+        Color::from_argb(
+            ((glass.tone * 1.2 * dark + 0.05).clamp(0.0, 0.6) * 255.0) as u8,
+            0x59,
+            0x2A,
+            0x30,
+        )
+    } else {
+        Color::from_argb(
+            ((glass.tone * 0.85 * 255.0) * (1.0 - 0.7 * luma)) as u8,
+            (214.0 * (1.0 - luma) + 12.0 * luma) as u8,
+            (224.0 * (1.0 - luma) + 13.0 * luma) as u8,
+            (255.0 * (1.0 - luma) + 20.0 * luma) as u8,
+        )
+    };
 
     // 1. Подложка: сквозь стекло видно экран, но уже размытый.
     let fallback;
@@ -296,6 +322,15 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
             None,
             None,
         ));
+        // На тёмном фоне стекло гасит цвет подложки: капсула эталона нейтральная,
+        // а фон приложения (#0F2A43) сине-зелёный — без обесцвечивания стекло синеет.
+        let sat = 0.45 + 0.55 * luma;
+        if sat < 0.999 {
+            paint.set_color_filter(skia_safe::color_filters::matrix_row_major(
+                &saturation_matrix(sat),
+                None,
+            ));
+        }
         canvas.draw_image_rect(bg, None, rect, &paint);
 
 
@@ -540,6 +575,30 @@ mod tests {
             px(&light, 1023, 511, 138)[3] > px(&dark, 1023, 511, 138)[3],
             "на светлом фоне стекло должно быть плотнее"
         );
+    }
+
+    /// На тёмном экране стекло гасит цвет подложки: капсула эталона нейтральная,
+    /// а фон приложения (#0F2A43) синий. Без обесцвечивания стекло синело:
+    /// (28,39,55) вместо (28,26,37) у кадра (§23.12).
+    #[test]
+    fn на_тёмном_фоне_стекло_гасит_синеву_подложки() {
+        let (fw, fh) = (600, 300);
+        let mut f = vec![255u8; (fw * fh * 4) as usize];
+        for p in f.chunks_mut(4) {
+            p[0] = 15;
+            p[1] = 42;
+            p[2] = 67;
+        }
+        let region = Region { x: 0.0, y: 0.0, width: 600.0, height: 276.0 };
+        let (w, _, rgba) =
+            dock_panel_from_screen(&f, fw, fh, region).expect("материал из кадра");
+        let c = px(&rgba, w, w / 2, 138);
+        let blue = c[2] as i32 - c[0] as i32;
+        assert!(
+            blue < 8,
+            "стекло должно быть почти нейтральным, а оно синее на {blue}: {c:?}"
+        );
+        assert!(c[1] as i32 + 20 >= c[0] as i32, "зелёный канал не проваливается: {c:?}");
     }
 
     #[test]

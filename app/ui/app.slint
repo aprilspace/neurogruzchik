@@ -492,6 +492,12 @@ component DockItem inherits Rectangle {
     // Плитка, нарисованная Skia (glass::dock_tile): сквиркл n=4.38 §11.2, стекло,
     // кромка и глиф в пикселях экрана. Пусто — рисуем запасной вид средствами Slint.
     in property <image> tile_img;
+    // Та же плитка в активном состоянии: лежит поверх и проявляется по прозрачности —
+    // так смена вкладки идёт кросс-фейдом, а не подменой картинки.
+    in property <image> tile_img_on;
+    // Длительность отклика: короткая на нажатие, длиннее на смену вкладки.
+    in property <duration> press_ms: 120ms;
+    in property <duration> fade_ms: 180ms;
     // Плитка эталонного дока: 60.06 pt, скругление 22.5% (squircle §10.1),
     // градиент #1F1F1F -> #0F0F0F со светлой верхней кромкой (§10.2, §10.3).
     width: root.tile;
@@ -514,6 +520,14 @@ component DockItem inherits Rectangle {
             source: root.tile_img;
             image-fit: fill;
         }
+        if root.tile_img_on.width > 0 : Image {
+            width: 100%;
+            height: 100%;
+            source: root.tile_img_on;
+            image-fit: fill;
+            opacity: root.active ? 1.0 : 0.0;
+            animate opacity { duration: root.fade_ms; easing: ease-out; }
+        }
         states [
             pressed when ta.pressed : {
                 x: 0.9px * root.s;
@@ -523,7 +537,7 @@ component DockItem inherits Rectangle {
                 border-radius: root.tile * 0.2137;
             }
         ]
-        animate width, height, x, y, border-radius { duration: 120ms; easing: ease-out; }
+        animate width, height, x, y, border-radius { duration: root.press_ms; easing: ease-out; }
 
         // верхний блик плитки
         if root.tile_img.width == 0 : Rectangle {
@@ -581,6 +595,12 @@ component GlassDock inherits Rectangle {
     in property <image> tile1;
     in property <image> tile2;
     in property <image> tile3;
+    in property <image> tile0_on;
+    in property <image> tile1_on;
+    in property <image> tile2_on;
+    in property <image> tile3_on;
+    in property <duration> fade_ms: 180ms;
+    in property <duration> press_ms: 120ms;
     in property <bool> with_labels: true;
     in property <int> active: 0;
     callback pick(int);
@@ -627,10 +647,10 @@ component GlassDock inherits Rectangle {
         padding-right: root.pad;
         alignment: center;
         spacing: root.gap;
-        DockItem { s: root.s; tile: root.tile; tile_img: root.tile0; glyph: 0; accent: #F2C14E; label: "Главная"; active: root.active == 0; with_label: root.with_labels; clicked => { root.pick(0); } }
-        DockItem { s: root.s; tile: root.tile; tile_img: root.tile1; glyph: 1; accent: #30D158; label: "Ролики"; active: root.active == 1; with_label: root.with_labels; clicked => { root.pick(1); } }
-        DockItem { s: root.s; tile: root.tile; tile_img: root.tile2; glyph: 2; accent: #0A84FF; label: "Задания"; active: root.active == 2; with_label: root.with_labels; clicked => { root.pick(2); } }
-        DockItem { s: root.s; tile: root.tile; tile_img: root.tile3; glyph: 3; accent: #BF5AF2; label: "Ещё"; active: root.active == 3; with_label: root.with_labels; clicked => { root.pick(3); } }
+        DockItem { s: root.s; tile: root.tile; tile_img: root.tile0; tile_img_on: root.tile0_on; fade_ms: root.fade_ms; press_ms: root.press_ms; glyph: 0; accent: #F2C14E; label: "Главная"; active: root.active == 0; with_label: root.with_labels; clicked => { root.pick(0); } }
+        DockItem { s: root.s; tile: root.tile; tile_img: root.tile1; tile_img_on: root.tile1_on; fade_ms: root.fade_ms; press_ms: root.press_ms; glyph: 1; accent: #30D158; label: "Ролики"; active: root.active == 1; with_label: root.with_labels; clicked => { root.pick(1); } }
+        DockItem { s: root.s; tile: root.tile; tile_img: root.tile2; tile_img_on: root.tile2_on; fade_ms: root.fade_ms; press_ms: root.press_ms; glyph: 2; accent: #0A84FF; label: "Задания"; active: root.active == 2; with_label: root.with_labels; clicked => { root.pick(2); } }
+        DockItem { s: root.s; tile: root.tile; tile_img: root.tile3; tile_img_on: root.tile3_on; fade_ms: root.fade_ms; press_ms: root.press_ms; glyph: 3; accent: #BF5AF2; label: "Ещё"; active: root.active == 3; with_label: root.with_labels; clicked => { root.pick(3); } }
     }
 }
 
@@ -647,6 +667,18 @@ export component MainWindow inherits Window {
     in-out property <image> dock_tile1;
     in-out property <image> dock_tile2;
     in-out property <image> dock_tile3;
+    // Те же плитки в активном состоянии — для кросс-фейда при смене вкладки.
+    in-out property <image> dock_tile0_on;
+    in-out property <image> dock_tile1_on;
+    in-out property <image> dock_tile2_on;
+    in-out property <image> dock_tile3_on;
+    // «Плавные анимации» (§23.11): выключено — интерфейс переключается без задержек.
+    in-out property <bool> smooth: true;
+    callback smooth_set(bool);
+    property <duration> page_ms: root.smooth ? 260ms : 1ms;
+    property <duration> dock_ms: root.smooth ? 260ms : 1ms;
+    property <duration> press_ms: root.smooth ? 120ms : 1ms;
+    property <duration> tile_fade_ms: root.smooth ? 180ms : 1ms;
     // Размер плитки в пунктах: Rust рисует растр ровно в этих пикселях, поэтому
     // иконка не зависит от плотности и от ширины экрана.
     out property <float> dock_tile_pt: (root.dock_h / 1px) * 0.660;
@@ -958,6 +990,10 @@ export component MainWindow inherits Window {
     changed screen => { root.page_anim = 0.0; }
     // Для Rust: капсула на экране, значит снимок для стекла имеет смысл.
     out property <bool> nav_visible: root.show_nav;
+    // Появление и исчезновение капсулы: 1 — на месте, 0 — ушла вниз и погасла.
+    // Снимок для стекла (`glass_probe`) гасит капсулу мгновенно, иначе она попадёт
+    // в кадр под собственное стекло.
+    property <float> dock_fade: root.show_nav && !root.glass_probe ? 1.0 : 0.0;
 
     Timer {
         interval: 1000ms;
@@ -1073,7 +1109,7 @@ export component MainWindow inherits Window {
                     // ================= ГЛАВНАЯ =================
                     if (root.screen == 0) : VerticalLayout {
                         opacity: root.page_anim;
-                        animate opacity { duration: 180ms; easing: ease-out; }
+                        animate opacity { duration: root.page_ms; easing: ease-out; }
                         spacing: 10px;
                         BigBtn {
                             label: "+ Добавить ролик";
@@ -1138,7 +1174,7 @@ export component MainWindow inherits Window {
                     // ================= РОЛИКЫ =================
                     if (root.screen == 1) : VerticalLayout {
                         opacity: root.page_anim;
-                        animate opacity { duration: 180ms; easing: ease-out; }
+                        animate opacity { duration: root.page_ms; easing: ease-out; }
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 6px;
@@ -1222,7 +1258,7 @@ export component MainWindow inherits Window {
                     // ================= КАРТОЧКА РОЛИКА =================
                     if (root.screen == 2) : VerticalLayout {
                         opacity: root.page_anim;
-                        animate opacity { duration: 180ms; easing: ease-out; }
+                        animate opacity { duration: root.page_ms; easing: ease-out; }
                         spacing: 10px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -1286,7 +1322,7 @@ export component MainWindow inherits Window {
                     // ================= ЗАДАНИЯ =================
                     if (root.screen == 3) : VerticalLayout {
                         opacity: root.page_anim;
-                        animate opacity { duration: 180ms; easing: ease-out; }
+                        animate opacity { duration: root.page_ms; easing: ease-out; }
                         spacing: 10px;
                         Text { text: "Задания"; color: #F2C14E; font-size: 20px; font-weight: 700; font-family: "Inter"; letter-spacing: -1.29px; }
                         HorizontalLayout {
@@ -1335,7 +1371,7 @@ export component MainWindow inherits Window {
                     // ================= ЗАДАНИЕ (ДЕТАЛЬНО) =================
                     if (root.screen == 4) : VerticalLayout {
                         opacity: root.page_anim;
-                        animate opacity { duration: 180ms; easing: ease-out; }
+                        animate opacity { duration: root.page_ms; easing: ease-out; }
                         spacing: 10px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -1410,7 +1446,7 @@ export component MainWindow inherits Window {
                     // ================= МАРШРУТ =================
                     if (root.screen == 5) : VerticalLayout {
                         opacity: root.page_anim;
-                        animate opacity { duration: 180ms; easing: ease-out; }
+                        animate opacity { duration: root.page_ms; easing: ease-out; }
                         spacing: 10px;
                         Text { text: root.route_title; color: #F2C14E; font-size: 18px; font-weight: 700; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.18px; }
                         Text { text: root.route_summary; color: #DCE7F3; font-size: 14px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.11px; }
@@ -1469,7 +1505,7 @@ export component MainWindow inherits Window {
                     // ================= КАРТА =================
                     if (root.screen == 6) : VerticalLayout {
                         opacity: root.page_anim;
-                        animate opacity { duration: 180ms; easing: ease-out; }
+                        animate opacity { duration: root.page_ms; easing: ease-out; }
                         spacing: 10px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -1535,7 +1571,7 @@ export component MainWindow inherits Window {
                     // ================= ЕЩЁ / НАСТРОЙКИ =================
                     if (root.screen == 7) : VerticalLayout {
                         opacity: root.page_anim;
-                        animate opacity { duration: 180ms; easing: ease-out; }
+                        animate opacity { duration: root.page_ms; easing: ease-out; }
                         spacing: 10px;
                         Text { text: "Ещё"; color: #F2C14E; font-size: 20px; font-weight: 700; font-family: "Inter"; letter-spacing: -1.29px; }
                         BigBtn {
@@ -1551,6 +1587,13 @@ export component MainWindow inherits Window {
                             kind: root.nav_labels ? 1 : 4;
                             bh: 62px;
                             clicked => { root.nav_labels_set(!root.nav_labels); }
+                        }
+                        BigBtn {
+                            label: root.smooth ? "Плавные анимации: вкл" : "Плавные анимации: выкл";
+                            sub: "переходы экранов, появление капсулы и отклик иконок";
+                            kind: root.smooth ? 1 : 4;
+                            bh: 62px;
+                            clicked => { root.smooth_set(!root.smooth); }
                         }
                         if (!root.expert) : Text {
                             font-family: "Inter";
@@ -1651,7 +1694,7 @@ export component MainWindow inherits Window {
                     // ================= РЕДАКТОР РАССТОЯНИЙ =================
                     if (root.screen == 8) : VerticalLayout {
                         opacity: root.page_anim;
-                        animate opacity { duration: 180ms; easing: ease-out; }
+                        animate opacity { duration: root.page_ms; easing: ease-out; }
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -1717,7 +1760,7 @@ export component MainWindow inherits Window {
                     // ================= МАСТЕР: НОВЫЙ РОЛИК / НОВОЕ МЕСТО =================
                     if (root.screen == 9) : VerticalLayout {
                         opacity: root.page_anim;
-                        animate opacity { duration: 180ms; easing: ease-out; }
+                        animate opacity { duration: root.page_ms; easing: ease-out; }
                         spacing: 10px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -1807,7 +1850,7 @@ export component MainWindow inherits Window {
                     // ================= СХЕМА КОНТЕЙНЕРА (ПРОСМОТР С КАРТЫ) =================
                     if (root.screen == 10) : VerticalLayout {
                         opacity: root.page_anim;
-                        animate opacity { duration: 180ms; easing: ease-out; }
+                        animate opacity { duration: root.page_ms; easing: ease-out; }
                         spacing: 10px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -1903,7 +1946,7 @@ export component MainWindow inherits Window {
                     // ================= ВЫБОР РОЛИКОВ ДЛЯ ЗАДАНИЯ =================
                     if (root.screen == 11) : VerticalLayout {
                         opacity: root.page_anim;
-                        animate opacity { duration: 180ms; easing: ease-out; }
+                        animate opacity { duration: root.page_ms; easing: ease-out; }
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -1953,7 +1996,7 @@ export component MainWindow inherits Window {
                     // Экран 16, не 14: 14 занят редактором схемы вне ScrollView.
                     if (root.screen == 16) : VerticalLayout {
                         opacity: root.page_anim;
-                        animate opacity { duration: 180ms; easing: ease-out; }
+                        animate opacity { duration: root.page_ms; easing: ease-out; }
                         spacing: 14px;
                         Text { text: "Повысить качество распознавания этикеток с помощью Google аккаунта?"; color: #F2C14E; font-size: 18px; font-weight: 700; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.18px; }
                         Text {
@@ -1989,7 +2032,7 @@ export component MainWindow inherits Window {
                     // ================= ФОТО ДЛЯ ЭТИКЕТКИ =================
                     if (root.screen == 13) : VerticalLayout {
                         opacity: root.page_anim;
-                        animate opacity { duration: 180ms; easing: ease-out; }
+                        animate opacity { duration: root.page_ms; easing: ease-out; }
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -2019,7 +2062,7 @@ export component MainWindow inherits Window {
                     // ================= ОТСЕКИ И ПОЛКИ КОНТЕЙНЕРОВ =================
                     if (root.screen == 15) : VerticalLayout {
                         opacity: root.page_anim;
-                        animate opacity { duration: 180ms; easing: ease-out; }
+                        animate opacity { duration: root.page_ms; easing: ease-out; }
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -2124,7 +2167,7 @@ export component MainWindow inherits Window {
         // уезжает вверх и человек не видит, что именно уйдёт в облако.
         if (root.screen == 12) : VerticalLayout {
             opacity: root.page_anim;
-            animate opacity { duration: 180ms; easing: ease-out; }
+            animate opacity { duration: root.page_ms; easing: ease-out; }
             padding: 12px;
             spacing: 8px;
             HorizontalLayout {
@@ -2245,7 +2288,7 @@ export component MainWindow inherits Window {
 
         if (root.screen == 14) : Rectangle {
             opacity: root.page_anim;
-            animate opacity { duration: 180ms; easing: ease-out; }
+            animate opacity { duration: root.page_ms; easing: ease-out; }
             vertical-stretch: 1;
             background: #0F2A43;
             VerticalLayout {
@@ -2288,16 +2331,27 @@ export component MainWindow inherits Window {
 
     // ---- Плавающая стеклянная капсула навигации (эталон: док, §10.1/§19.1) ----
     // Лежит поверх содержимого: 341×92 pt, поле 17 pt по бокам, низ 11.7 pt.
-    if (root.show_nav && !root.glass_probe) : GlassDock {
+    // Капсула создаётся всегда: иначе исчезновение было бы мгновенным. Видимость
+    // и сдвиг вниз ведёт `dock_fade`, поэтому появление и уход идут плавно.
+    GlassDock {
         x: root.dock_left;
-        y: root.dock_top;
+        y: root.dock_top + (1 - root.dock_fade) * 14px;
         width: root.dock_w;
         height: root.dock_h;
+        opacity: root.dock_fade;
+        visible: root.dock_fade > 0.002;
+        animate opacity, y { duration: root.dock_ms; easing: ease-out; }
+        fade_ms: root.tile_fade_ms;
+        press_ms: root.press_ms;
         material: root.glass_nav;
         tile0: root.dock_tile0;
         tile1: root.dock_tile1;
         tile2: root.dock_tile2;
         tile3: root.dock_tile3;
+        tile0_on: root.dock_tile0_on;
+        tile1_on: root.dock_tile1_on;
+        tile2_on: root.dock_tile2_on;
+        tile3_on: root.dock_tile3_on;
         with_labels: root.nav_labels;
         active: root.dock_active;
         pick(code) => {

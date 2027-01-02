@@ -68,6 +68,7 @@ pub(crate) fn squircle(size: f32, inset: f32) -> Path {
         .with_offset(skia_safe::Vector::new(inset, inset))
 }
 
+
 pub(crate) fn vertical(colors: &[Color4f], from: f32, to: f32) -> Option<skia_safe::Shader> {
     let grad = gradient::Gradient::new(
         gradient::Colors::new(colors, None, TileMode::Clamp, None),
@@ -76,16 +77,17 @@ pub(crate) fn vertical(colors: &[Color4f], from: f32, to: f32) -> Option<skia_sa
     shaders::linear_gradient((Point::new(0.0, from), Point::new(0.0, to)), &grad, None)
 }
 
-pub(crate) fn diagonal(
+pub(crate) fn vertical_stops(
     colors: &[Color4f],
-    from: (f32, f32),
-    to: (f32, f32),
+    stops: &[f32],
+    from: f32,
+    to: f32,
 ) -> Option<skia_safe::Shader> {
     let grad = gradient::Gradient::new(
-        gradient::Colors::new(colors, None, TileMode::Clamp, None),
+        gradient::Colors::new(colors, Some(stops), TileMode::Clamp, None),
         gradient::Interpolation::default(),
     );
-    shaders::linear_gradient((Point::new(from.0, from.1), Point::new(to.0, to.1)), &grad, None)
+    shaders::linear_gradient((Point::new(0.0, from), Point::new(0.0, to)), &grad, None)
 }
 
 pub(crate) fn argb(alpha: f32, rgb: [u8; 3]) -> Color {
@@ -124,19 +126,19 @@ pub fn dock_tile(tile: Tile) -> (u32, u32, Vec<u8>) {
     // Заливка плитки: тот же тёмный градиент, что был в Slint (#212121 → #0F0F0F).
     let mut fill = Paint::default();
     let base = if tile.active {
-        [0x28, 0x28, 0x2B]
+        [0x2C, 0x2C, 0x2F]
     } else {
-        [0x1A, 0x1A, 0x1A]
+        [0x20, 0x20, 0x20]
     };
     let low = if tile.active {
-        [0x1A, 0x1A, 0x1C]
+        [0x18, 0x18, 0x1A]
     } else {
-        [0x10, 0x10, 0x10]
+        [0x0E, 0x0E, 0x0E]
     };
     let mid = if tile.active {
-        [0x20, 0x20, 0x23]
+        [0x22, 0x22, 0x25]
     } else {
-        [0x14, 0x14, 0x15]
+        [0x18, 0x18, 0x19]
     };
     fill.set_shader(vertical(
         &[
@@ -154,7 +156,7 @@ pub fn dock_tile(tile: Tile) -> (u32, u32, Vec<u8>) {
     // плитки вдвое светлее эталона (47 против 31).
     let mut sheen = Paint::default();
     sheen.set_shader(vertical(
-        &[Color4f::from(white(0.03)), Color4f::from(white(0.0))],
+        &[Color4f::from(white(0.012)), Color4f::from(white(0.0))],
         0.0,
         size * 0.30,
     ));
@@ -197,28 +199,30 @@ fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
     canvas.draw_path(&squircle(size, -1.2 * px), &shade);
     canvas.restore();
 
-    // Стеклянная кромка: мягкая светлая линия по всему контуру (у эталона она
-    // видна и на боках, и снизу — при 8x это размытая полоса ~2 px, а не обводка).
-    // Сверху ярче, снизу слабее: свет падает сверху.
-    let sheen_top = if tile.active { 0.34 } else { 0.29 };
+    // Кромка по замеру эталона: сверху узкая и яркая (пик 96 против тела 32 при
+    // плитке 208 px, 3–4 px шириной), по бокам её нет, снизу слабая (31 против 15).
+    // Прежняя широкая линия 1.7 pt с размытием 1.3 pt давала плато 44–48 на 8 px —
+    // кромка читалась лентой, а не бликом.
+    let sheen_top = if tile.active { 0.62 } else { 0.56 };
     let mut spec = Paint::default();
     spec.set_style(PaintStyle::Stroke);
-    spec.set_stroke_width(1.7 * px);
+    spec.set_stroke_width(1.15 * px);
     spec.set_anti_alias(true);
-    // Свет падает с верхнего правого угла: там кромка ярче всего, к нижнему левому
-    // гаснет. По кадру это видно как «перекат» по верхней и правой грани.
-    spec.set_shader(diagonal(
+    spec.set_shader(vertical_stops(
         &[
             Color4f::from(white(sheen_top)),
-            Color4f::from(white(sheen_top * 0.42)),
+            Color4f::from(white(sheen_top * 0.34)),
+            Color4f::from(white(sheen_top * 0.04)),
+            Color4f::from(white(sheen_top * 0.04)),
             Color4f::from(white(sheen_top * 0.12)),
         ],
-        (size, 0.0),
-        (0.0, size),
+        &[0.0, 0.035, 0.10, 0.62, 1.0],
+        0.0,
+        size,
     ));
     spec.set_mask_filter(skia_safe::MaskFilter::blur(
         skia_safe::BlurStyle::Normal,
-        1.3 * px,
+        0.7 * px,
         None,
     ));
     canvas.save();
@@ -230,10 +234,10 @@ fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
 /// Глиф в поле 30 pt: масштаб от плитки, единая толщина штриха, круглые концы.
 fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
     let k = size_px / tile.size_pt;
-    // Поле глифа 0.66 плитки: рисунок внутри поля занимает ~0.75, то есть ~0.50
-    // стороны — как у эталонных значков (замер: 0.55…0.72 по четырём иконкам,
-    // но у эталона это тонкие силуэты, а залитый «дом» при той же ширине тяжелее).
-    let glyph_px = tile.size_pt * 0.66 * k;
+    // Поле глифа 0.74 плитки: рисунок внутри поля занимает ~0.8, то есть ~0.59
+    // стороны — по замеру эталонных значков дока (глиф 0.55…0.62 стороны плитки).
+    // Прежние 0.66 давали 0.50: иконки выглядели мельче эталонных.
+    let glyph_px = tile.size_pt * 0.74 * k;
     let origin = (size_px - glyph_px) / 2.0;
     canvas.save();
     canvas.translate((origin, origin));
@@ -258,17 +262,40 @@ fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
     // зелёный ореол читается на 8–10 px от глифа при плитке 208 px).
     let mut halo = Paint::default();
     halo.set_anti_alias(true);
-    halo.set_color(argb(0.22, tile.tint));
+    halo.set_color(argb(0.16, tile.tint));
     halo.set_stroke_cap(skia_safe::paint::Cap::Round);
     halo.set_stroke_join(skia_safe::paint::Join::Round);
     halo.set_mask_filter(skia_safe::MaskFilter::blur(
         skia_safe::BlurStyle::Normal,
-        size_px * 0.035,
+        size_px * 0.030,
         None,
     ));
     glyph_shapes(canvas, tile.glyph, &halo);
     glyph_shapes(canvas, tile.glyph, &paint);
+    glyph_details(canvas, tile, &paint);
     canvas.restore();
+}
+
+/// Детали внутри глифа: кольца намотки и сердечники. Рисуются после силуэта,
+/// поэтому дырки не режут плитку насквозь, а закрашиваются телом плитки.
+fn glyph_details(canvas: &skia_safe::Canvas, tile: Tile, ink: &Paint) {
+    match tile.glyph {
+        Glyph::Rolls => {
+            let void = Paint::default(); // тело плитки: сердечник рулона полый
+            let mut void = void;
+            void.set_anti_alias(true);
+            void.set_color(argb(1.0, [0x14, 0x14, 0x16]));
+            let mut ring = ink.clone();
+            ring.set_style(PaintStyle::Stroke);
+            ring.set_stroke_width(0.9);
+            ring.set_color(argb(0.45, tile.tint));
+            for (cx, cy) in [(9.6f32, 9.8f32), (20.4, 20.2)] {
+                canvas.draw_circle(Point::new(cx, cy), 3.9, &ring);
+                canvas.draw_circle(Point::new(cx, cy), 1.9, &void);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Фигуры глифов: одна и та же геометрия для свечения и для самого глифа.
@@ -300,21 +327,11 @@ fn glyph_shapes(canvas: &skia_safe::Canvas, glyph: Glyph, paint: &Paint) {
             }
         }
         Glyph::Rolls => {
-            // Три рулона стоймя: цилиндр = вертикальная стойка плюс эллипс торца.
-            // Прежние две «таблетки» с отверстиями читались розеткой, а не рулонами.
-            for x in [3.4f32, 12.1, 20.8] {
-                let bar = RRect::new_rect_xy(Rect::from_xywh(x, 4.6, 5.4, 21.6), 2.7, 2.7);
-                canvas.draw_rrect(bar, paint);
-                let mut top = paint.clone();
-                top.set_mask_filter(skia_safe::MaskFilter::blur(
-                    skia_safe::BlurStyle::Normal,
-                    0.35,
-                    None,
-                ));
-                canvas.draw_oval(
-                    Rect::from_xywh(x, 3.2, 5.4, 2.9),
-                    &top,
-                );
+            // Два рулона торцом: светлый срез, кольцо намотки и тёмный сердечник.
+            // Прежние три «цилиндра стоймя» читались столбиками, а не рулонами;
+            // торец с сердечником — тот же образ, что у значка приложения.
+            for (cx, cy) in [(9.6f32, 9.8f32), (20.4, 20.2)] {
+                canvas.draw_circle(Point::new(cx, cy), 6.6, paint);
             }
         }
         Glyph::Tasks => {
@@ -456,6 +473,63 @@ mod tests {
             let lit = rgba.chunks(4).filter(|p| p[1] > 140 && p[0] < 140).count();
             assert!(lit > 200, "глиф {glyph:?} не нарисовался: {lit} пикселей");
             assert_eq!((w, w), (162, 162));
+        }
+    }
+
+    /// «Ролики» — два торца рулона, и у каждого полая втулка: две связные области
+    /// ткани акцента, в центре каждой — тёмная дырка. Прежние три столбика дырок не
+    /// имели, две «таблетки» читались розеткой.
+    #[test]
+    fn ролики_это_два_торца_с_втулкой() {
+        let (w, _, rgba) = dock_tile(Tile {
+            size_pt: 65.24,
+            scale: 3.0,
+            glyph: Glyph::Rolls,
+            tint: [0x30, 0xD1, 0x58],
+            active: false,
+        });
+        let lit = |x: u32, y: u32| {
+            let p = px(&rgba, w, x, y);
+            p[1] > 120 && p[0] < 140
+        };
+        let mut seen = vec![false; (w * w) as usize];
+        let mut blobs = Vec::new();
+        for y in 0..w {
+            for x in 0..w {
+                if seen[(y * w + x) as usize] || !lit(x, y) {
+                    continue;
+                }
+                let mut stack = vec![(x, y)];
+                let (mut sx, mut sy, mut n) = (0u64, 0u64, 0u64);
+                seen[(y * w + x) as usize] = true;
+                while let Some((cx, cy)) = stack.pop() {
+                    sx += cx as u64;
+                    sy += cy as u64;
+                    n += 1;
+                    for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+                        let (nx, ny) = (cx as i32 + dx, cy as i32 + dy);
+                        if nx < 0 || ny < 0 || nx >= w as i32 || ny >= w as i32 {
+                            continue;
+                        }
+                        let (nx, ny) = (nx as u32, ny as u32);
+                        if !seen[(ny * w + nx) as usize] && lit(nx, ny) {
+                            seen[(ny * w + nx) as usize] = true;
+                            stack.push((nx, ny));
+                        }
+                    }
+                }
+                if n > 300 {
+                    blobs.push(((sx / n) as u32, (sy / n) as u32));
+                }
+            }
+        }
+        assert_eq!(blobs.len(), 2, "роликов должно быть два: {blobs:?}");
+        for (cx, cy) in blobs {
+            let hole = px(&rgba, w, cx, cy);
+            assert!(
+                hole[0] < 60 && hole[1] < 60,
+                "в центре торца ({cx},{cy}) должна быть полая втулка: {hole:?}"
+            );
         }
     }
 

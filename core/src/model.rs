@@ -264,6 +264,15 @@ pub struct Settings {
     /// Подписи под иконками капсулы нижней навигации.
     #[serde(default = "default_nav_labels")]
     pub nav_labels: bool,
+    /// Плавные анимации интерфейса: переходы экранов, появление капсулы, кросс-фейд
+    /// иконок дока. Выключено — интерфейс переключается мгновенно (для слабого железа).
+    #[serde(default = "default_smooth")]
+    pub smooth: bool,
+}
+
+fn default_smooth() -> bool {
+    // Включено: без анимаций смена экрана выглядит рывком (§23.11).
+    true
 }
 
 fn default_nav_labels() -> bool {
@@ -307,6 +316,7 @@ impl Default for Settings {
             autotrain: default_autotrain(),
             autotrain_limit_mb: default_autotrain_limit_mb(),
             nav_labels: default_nav_labels(),
+            smooth: default_smooth(),
         }
     }
 }
@@ -475,6 +485,22 @@ impl std::hash::Hash for Roll {
 
 #[cfg(test)]
 mod tests {
+    /// Плавные анимации включены по умолчанию, а старый файл склада без поля
+    /// `smooth` читается как включённый: настройка не должна ломать загрузку.
+    #[test]
+    fn плавность_анимаций_включена_по_умолчанию() {
+        let s = super::Settings::default();
+        assert!(s.smooth);
+        let old = r#"{"walk_speed_m_per_min": 60.0}"#;
+        let parsed: super::Settings = serde_json::from_str(old).expect("старый файл склада");
+        assert!(parsed.smooth, "без поля smooth анимации остаются включёнными");
+        let mut off = super::Settings::default();
+        off.smooth = false;
+        let json = serde_json::to_string(&off).expect("сериализация");
+        let back: super::Settings = serde_json::from_str(&json).expect("чтение");
+        assert!(!back.smooth, "выключенная настройка не сохраняется");
+    }
+
     #[test]
     fn move_container_position_rounds_and_rejects_invalid() {
         let mut t = crate::territory::seed_territory();
