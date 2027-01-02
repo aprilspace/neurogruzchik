@@ -756,9 +756,11 @@ export component MainWindow inherits Window {
     in-out property <bool> glass_probe: false;
     // Место капсулы: по этим числам Rust вырезает область из снимка экрана (S2).
     // Пропорции капсулы сняты с эталона (`docs/screens/ios27/home-dark-1.jpg`,
-    // замер в §19.1): ширина 0.9387 экрана, высота 0.2605 ширины, плитка 0.1586
-    // высоты, зазор 0.426 плитки, поле 0.245 плитки, низ 13.3 pt.
-    in-out property <length> dock_w: min(376.7px, root.width - root.safe-area-insets.left - root.safe-area-insets.right - 26.6px);
+    // замер в §19.1): ширина 0.9387 экрана = 1201.5 px, высота 0.2605 ширины,
+    // плитка 0.1586 ширины, зазор 0.0876, поле 0.0514, низ 13.3 pt.
+    // 376.7 pt (=1130 px) было на 6 % уже эталона: капсула, плитки и глифы
+    // выходили мельче кадра, хотя доли внутри капсулы были верные.
+    in-out property <length> dock_w: min(400.5px, root.width - root.safe-area-insets.left - root.safe-area-insets.right - 26.6px);
     in-out property <length> dock_h: self.dock_w * 0.2605;
     in-out property <length> dock_left: root.safe-area-insets.left + (root.width - root.safe-area-insets.left - root.safe-area-insets.right - self.dock_w) / 2;
     in-out property <length> dock_top: root.height - root.safe-area-insets.bottom - 13.3px - self.dock_h;

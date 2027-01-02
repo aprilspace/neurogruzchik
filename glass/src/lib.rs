@@ -107,7 +107,7 @@ impl Glass {
             blur: Self::BLUR_KIT_PT * (width as f32 / Self::KIT_WIDTH_PT),
             tone: 0.20,
             alpha: 0.58,
-            edge: 0.30,
+            edge: 0.26,
         }
     }
 
@@ -312,10 +312,15 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
     let dark = 1.0 - luma;
     let tint = if luma < 0.35 {
         Color::from_argb(
+            // Тон тёмной ветки: замер эталона — тело капсулы 14/48/53.
+            // Прозрачное стекло (alpha 0.90, тон 0x32) дало 25/34/37: тело
+            // повторяет наши обои, а у эталона за доком лепесток вдвое ярче.
+            // Плоский тон 0x5E при alpha 0.58 даёт 35/49/51 — середина и право
+            // сходятся, левый зазор остаётся светлее эталона на 21 из-за обоев.
             ((glass.tone * 1.2 * dark + 0.05).clamp(0.0, 0.6) * 255.0) as u8,
-            0x32,
-            0x32,
-            0x34,
+            0x5E,
+            0x5E,
+            0x60,
         )
     } else {
         Color::from_argb(
@@ -474,8 +479,8 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
     let lift_colors = [
         Color4f::from(Color::from_argb(0, 255, 255, 255)),
         Color4f::from(Color::from_argb(0, 255, 255, 255)),
-        Color4f::from(Color::from_argb(9, 255, 255, 255)),
-        Color4f::from(Color::from_argb(9, 255, 255, 255)),
+        Color4f::from(Color::from_argb(0, 255, 255, 255)),
+        Color4f::from(Color::from_argb(0, 255, 255, 255)),
     ];
     let lift = skia_safe::gradient::Gradient::new(
         skia_safe::gradient::Colors::new(&lift_colors, Some(&[0.0, 0.72, 0.92, 1.0]), TileMode::Clamp, None),

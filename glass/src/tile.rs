@@ -98,6 +98,29 @@ pub(crate) fn white(alpha: f32) -> Color {
     argb(alpha, [255, 255, 255])
 }
 
+/// Насыщенность глифа не выше эталонной: у кадра 0.48…0.59, у наших красок
+/// 0.67…0.96 — знаки читались «химическими». Обесцвечивание идёт к своей яркости.
+const GLYPH_SAT: f32 = 0.55;
+
+fn muted(rgb: [u8; 3]) -> [u8; 3] {
+    let r = rgb[0] as f32;
+    let g = rgb[1] as f32;
+    let b = rgb[2] as f32;
+    let mx = r.max(g).max(b);
+    let mn = r.min(g).min(b);
+    if mx <= 0.0 {
+        return rgb;
+    }
+    let sat = (mx - mn) / mx;
+    if sat <= GLYPH_SAT {
+        return rgb;
+    }
+    let k = GLYPH_SAT / sat;
+    let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let mix = |c: f32| (luma + (c - luma) * k).clamp(0.0, 255.0) as u8;
+    [mix(r), mix(g), mix(b)]
+}
+
 /// Цвет глифа с множителем яркости: градиент глифа по замеру эталона.
 fn tinted(rgb: [u8; 3], k: f32) -> [u8; 3] {
     [
@@ -129,19 +152,19 @@ pub fn dock_tile(tile: Tile) -> (u32, u32, Vec<u8>) {
     // лежит блик капсулы, он добавляет ~11 единиц яркости. Цель — тело плитки
     // 31 сверху и 15 снизу, как у эталона (home-dark-1.jpg).
     let base = if tile.active {
-        [0x20, 0x20, 0x23]
+        [0x29, 0x29, 0x2C]
     } else {
-        [0x14, 0x14, 0x14]
+        [0x1D, 0x1D, 0x1D]
     };
     let low = if tile.active {
-        [0x0C, 0x0C, 0x0E]
+        [0x14, 0x14, 0x16]
     } else {
-        [0x02, 0x02, 0x02]
+        [0x0D, 0x0D, 0x0D]
     };
     let mid = if tile.active {
-        [0x16, 0x16, 0x19]
+        [0x23, 0x23, 0x26]
     } else {
-        [0x0C, 0x0C, 0x0D]
+        [0x18, 0x18, 0x18]
     };
     fill.set_shader(vertical(
         &[
@@ -206,10 +229,10 @@ fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
     // плитке 192 px, 3–4 px шириной), по бокам её нет, снизу слабая (31 против 15).
     // Прежняя широкая линия 1.7 pt с размытием 1.3 pt давала плато 44–48 на 8 px —
     // кромка читалась лентой, а не бликом.
-    let sheen_top = if tile.active { 0.95 } else { 0.90 };
+    let sheen_top = if tile.active { 0.86 } else { 0.80 };
     let mut spec = Paint::default();
     spec.set_style(PaintStyle::Stroke);
-    spec.set_stroke_width(1.15 * px);
+    spec.set_stroke_width(0.85 * px);
     spec.set_anti_alias(true);
     spec.set_shader(vertical_stops(
         &[
@@ -225,7 +248,7 @@ fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
     ));
     spec.set_mask_filter(skia_safe::MaskFilter::blur(
         skia_safe::BlurStyle::Normal,
-        0.7 * px,
+        0.45 * px,
         None,
     ));
     canvas.save();
@@ -239,7 +262,7 @@ fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
 /// Поле глифа в долях плитки. 0.74 — вариант v0.26.0: владелец вернул его,
 /// потому что крупные знаки (поле 0.88) читались грубее эталонных. Тело плитки
 /// при этом остаётся по замеру v0.26.1 — меняется только цветная часть.
-const GLYPH_FIELD: f32 = 0.74;
+const GLYPH_FIELD: f32 = 0.86;
 const ROLL_LEN: f32 = 23.0;
 const ROLL_D: f32 = 7.4;
 const ROLL_X0: f32 = 3.5;
@@ -255,15 +278,15 @@ fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
     canvas.translate((origin, origin));
     canvas.scale((glyph_px / GLYPH_PT, glyph_px / GLYPH_PT));
 
-    let ink = argb(1.0, tile.tint);
+    let ink = argb(1.0, muted(tile.tint));
     let mut paint = Paint::default();
     paint.set_anti_alias(true);
     paint.set_color(ink);
     paint.set_stroke_cap(skia_safe::paint::Cap::Round);
     paint.set_stroke_join(skia_safe::paint::Join::Round);
     // Градиент глифа по замеру эталона: низ темнее верха (зелёный 223 → 168).
-    let top = tinted(tile.tint, 1.04);
-    let low = tinted(tile.tint, 0.76);
+    let top = tinted(muted(tile.tint), 1.04);
+    let low = tinted(muted(tile.tint), 0.76);
     paint.set_shader(vertical(
         &[Color4f::from(argb(1.0, top)), Color4f::from(argb(1.0, low))],
         3.0,
@@ -274,7 +297,7 @@ fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
     // зелёный ореол читается на 8–10 px от глифа при плитке 208 px).
     let mut halo = Paint::default();
     halo.set_anti_alias(true);
-    halo.set_color(argb(0.16, tile.tint));
+    halo.set_color(argb(0.16, muted(tile.tint)));
     halo.set_stroke_cap(skia_safe::paint::Cap::Round);
     halo.set_stroke_join(skia_safe::paint::Join::Round);
     halo.set_mask_filter(skia_safe::MaskFilter::blur(
