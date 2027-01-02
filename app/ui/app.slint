@@ -506,6 +506,23 @@ component DockItem inherits Rectangle {
     property <length> label_h: 12px * root.s;
     property <length> top: (root.height - (root.tile + (root.with_label ? 2px * root.s + root.label_h : 0px))) / 2;
 
+    // Тень плитки: у эталона зазоры между плитками тёмные (11…23 против 46…60
+    // на теле капсулы), у нас они были ровным фоном. Квадрат под плиткой скрыт
+    // ею самой, видна только его размытая тень по краям.
+    // Квадрат тени вписан в плитку с запасом 3 px: скругление Slint круглое,
+    // а у плитки суперэллипс, и по углам чёрный квадрат выглядывал полосой.
+    if root.tile_img.width > 0 : Rectangle {
+        x: 2px * root.s;
+        y: root.top + 2px * root.s;
+        width: root.tile - 4px * root.s;
+        height: root.tile - 4px * root.s;
+        border-radius: (root.tile - 4px * root.s) * 0.2237;
+        background: #000000;
+        drop-shadow-color: #000000D2;
+        drop-shadow-blur: 5px * root.s;
+        drop-shadow-offset-x: 2px * root.s;
+        drop-shadow-offset-y: 2px * root.s;
+    }
     Rectangle {
         x: 0;
         y: root.top;

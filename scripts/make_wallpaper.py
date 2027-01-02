@@ -171,6 +171,71 @@ def calibrate(img):
 
 
 
+
+# Тело капсулы эталона в зазорах между плитками (y=2594, максимум зазора):
+# у эталона стекло прозрачное, поэтому это и есть фон под капсулой.
+DOCK_BAND = (0.873, 0.985)
+DOCK_POINTS = [(70, 20), (344, 30), (640, 47), (935, 60), (1211, 80)]
+
+
+def dock_targets(width):
+    ref_w = 1280.0
+    out = []
+    for x in range(width):
+        xr = x * ref_w / width
+        if xr <= DOCK_POINTS[0][0]:
+            out.append(float(DOCK_POINTS[0][1]))
+            continue
+        if xr >= DOCK_POINTS[-1][0]:
+            out.append(float(DOCK_POINTS[-1][1]))
+            continue
+        for (xa, va), (xb, vb) in zip(DOCK_POINTS, DOCK_POINTS[1:]):
+            if xa <= xr <= xb:
+                t = (xr - xa) / max(1e-6, xb - xa)
+                out.append(va + (vb - va) * t)
+                break
+    return out
+
+
+def calibrate_dock(img):
+    """Низ под капсулой только поднимаем: тени плиток эталона в фон не запекаем."""
+    tgt = dock_targets(W)
+    ip = img.load()
+    y0, y1 = int(H * DOCK_BAND[0]), int(H * DOCK_BAND[1])
+    gains = []
+    for x in range(W):
+        acc = 0.0
+        n = 0
+        for y in range(y0, y1, 3):
+            p = ip[x, y]
+            acc += 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
+            n += 1
+        cur = acc / n
+        gains.append(min(1.40, max(1.0, (tgt[x] + 2.0) / (cur + 2.0))))
+    smooth = []
+    k = 30
+    for x in range(W):
+        acc = 0.0
+        m = 0
+        for xx in range(max(0, x - k), min(W, x + k), 3):
+            acc += gains[xx]
+            m += 1
+        smooth.append(acc / m)
+    fade0, fade1 = int(H * 0.860), int(H * 0.880)
+    for y in range(fade0, H):
+        t = min(1.0, (y - fade0) / (fade1 - fade0))
+        t = t * t * (3 - 2 * t)
+        for x in range(W):
+            p = ip[x, y]
+            g = 1 + (smooth[x] - 1) * t
+            ip[x, y] = (
+                min(255, int(p[0] * g)),
+                min(255, int(p[1] * g)),
+                min(255, int(p[2] * g)),
+            )
+    return img
+
+
 def main():
     out = Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else OUT
     if "--base" in sys.argv:
@@ -178,6 +243,7 @@ def main():
         img = calibrate(Image.open(base).convert("RGB").resize((W, H), Image.LANCZOS))
     else:
         img = calibrate(render())
+    img = calibrate_dock(img)
     out.parent.mkdir(parents=True, exist_ok=True)
     img.filter(ImageFilter.GaussianBlur(0.6)).save(out, quality=94)
     print(f"обои: {out} ({img.size[0]}×{img.size[1]})")
