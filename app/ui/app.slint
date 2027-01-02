@@ -34,9 +34,9 @@ component BigBtn inherits Rectangle {
     callback clicked();
     height: root.bh;
     border-radius: 14px;
-    background: !root.enabled ? #263D52 : root.kind == 0 ? #F2C14E : root.kind == 2 ? #2E7D32 : root.kind == 3 ? #B23A3A : root.kind == 4 ? #16344F : #1F4A6E;
+    background: !root.enabled ? #2C2638 : root.kind == 0 ? #F2C14E : root.kind == 2 ? #2E7D32 : root.kind == 3 ? #B23A3A : root.kind == 4 ? #221D31 : #2B2540;
     border-width: root.kind == 0 ? 0px : 1px;
-    border-color: root.kind == 2 ? #4CAF50 : root.kind == 3 ? #E57373 : #2E5A80;
+    border-color: root.kind == 2 ? #4CAF50 : root.kind == 3 ? #E57373 : #3A3154;
     // Отклик на нажатие: кнопка гаснет и возвращается за 90 мс — без него нажатие
     // видно только по факту действия, и экран кажется «залипшим».
     states [
@@ -52,7 +52,7 @@ component BigBtn inherits Rectangle {
             font-family: "Inter";
             letter-spacing: -0.18px;
             text: root.label;
-            color: root.kind == 0 ? #0F2235 : (root.enabled ? #FFFFFF : #8FA6BC);
+            color: root.kind == 0 ? #191325 : (root.enabled ? #FFFFFF : #9C94AE);
             font-size: 17px;
             font-weight: 700;
             horizontal-alignment: center;
@@ -63,7 +63,7 @@ component BigBtn inherits Rectangle {
             font-family: "Inter";
             letter-spacing: +0.10px;
             text: root.sub;
-            color: root.kind == 0 ? #2B4A63 : #A9C0D8;
+            color: root.kind == 0 ? #352E4A : #B6ADC8;
             font-size: 11px;
             horizontal-alignment: center;
             wrap: word-wrap;
@@ -85,9 +85,9 @@ component MiniBtn inherits Rectangle {
     width: root.bw;
     height: root.bh;
     border-radius: 12px;
-    background: root.kind == 0 ? #F2C14E : root.kind == 2 ? #2E7D32 : root.kind == 3 ? #B23A3A : root.kind == 4 ? #16344F : #1F4A6E;
+    background: root.kind == 0 ? #F2C14E : root.kind == 2 ? #2E7D32 : root.kind == 3 ? #B23A3A : root.kind == 4 ? #221D31 : #2B2540;
     border-width: 1px;
-    border-color: root.kind == 3 ? #E57373 : root.kind == 2 ? #4CAF50 : #2E5A80;
+    border-color: root.kind == 3 ? #E57373 : root.kind == 2 ? #4CAF50 : #3A3154;
     states [
         pressed when ta.pressed : { opacity: 0.78; }
     ]
@@ -95,7 +95,7 @@ component MiniBtn inherits Rectangle {
     Text {
         font-family: "Inter";
         text: root.label;
-        color: root.kind == 0 ? #0F2235 : #FFFFFF;
+        color: root.kind == 0 ? #191325 : #FFFFFF;
         font-size: root.fs;
         font-weight: 700;
         horizontal-alignment: center;
@@ -121,10 +121,10 @@ component RackGrid inherits Rectangle {
         for c in root.cells : Rectangle {
             width: root.cw;
             height: 62px;
-            background: c.selected ? #F2C14E : (c.empty ? #10263C : #1B3F5E);
+            background: c.selected ? #F2C14E : (c.empty ? #1A1626 : #241F33);
             border-radius: 9px;
             border-width: 1px;
-            border-color: c.selected ? #F2C14E : #2E5A80;
+            border-color: c.selected ? #F2C14E : #3A3154;
             VerticalLayout {
                 alignment: center;
                 padding: 2px;
@@ -133,7 +133,7 @@ component RackGrid inherits Rectangle {
                     font-family: "Inter";
                     letter-spacing: +0.17px;
                     text: c.label;
-                    color: c.selected ? #0F2235 : #FFFFFF;
+                    color: c.selected ? #191325 : #FFFFFF;
                     font-size: 12px;
                     font-weight: 700;
                     horizontal-alignment: center;
@@ -143,7 +143,7 @@ component RackGrid inherits Rectangle {
                     font-family: "Inter";
                     letter-spacing: +0.09px;
                     text: c.sub;
-                    color: c.selected ? #27435C : #A9C0D8;
+                    color: c.selected ? #2F2942 : #B6ADC8;
                     font-size: 10px;
                     horizontal-alignment: center;
                     overflow: elide;
@@ -166,7 +166,7 @@ component FieldBox inherits VerticalLayout {
     callback edited(string);
 
     spacing: 3px;
-    Text { text: root.label; color: #A9C0D8; font-size: 12px; font-weight: 700; font-family: "Inter"; letter-spacing: +0.17px; }
+    Text { text: root.label; color: #B6ADC8; font-size: 12px; font-weight: 700; font-family: "Inter"; letter-spacing: +0.17px; }
     HorizontalLayout {
         spacing: 6px;
         LineEdit {
@@ -192,7 +192,7 @@ component FieldBox inherits VerticalLayout {
         font-family: "Inter";
         letter-spacing: +0.10px;
         text: root.hint;
-        color: #8FA6BC;
+        color: #9C94AE;
         font-size: 11px;
         wrap: word-wrap;
     }
@@ -225,7 +225,7 @@ component MapCanvas inherits Rectangle {
     property <float> drag_mh: 0.0;
     property <bool> drag_moved: false;
 
-    background: #0A1F33;
+    background: #141120;
     border-radius: 14px;
     clip: true;
 
@@ -264,7 +264,7 @@ component MapCanvas inherits Rectangle {
         background: b.kind == 4 ? #5C6BC0 : (b.kind == 2 ? #66BB6A : (b.kind == 3 ? #FFA726 : (b.kind == 1 ? #26A69A : #42A5F5)));
         border-radius: 6px;
         border-width: b.hi ? 3px : 1px;
-        border-color: b.hi ? #FFFFFF : #0A1F33;
+        border-color: b.hi ? #FFFFFF : #141120;
         Text {
             font-family: "Inter";
             letter-spacing: +0.22px;
@@ -341,7 +341,7 @@ component MapCanvas inherits Rectangle {
             font-family: "Inter";
             letter-spacing: +0.22px;
             text: root.drag_label;
-            color: #0F2235;
+            color: #191325;
             font-size: 11px;
             font-weight: 700;
             horizontal-alignment: center;
@@ -370,12 +370,12 @@ component MapCanvas inherits Rectangle {
         border-radius: 11px;
         background: #F2C14E;
         border-width: 2px;
-        border-color: #0A1F33;
+        border-color: #141120;
         Text {
             font-family: "Inter";
             letter-spacing: +0.17px;
             text: s.label;
-            color: #0F2235;
+            color: #191325;
             font-size: 12px;
             font-weight: 700;
             horizontal-alignment: center;
@@ -388,9 +388,9 @@ component MapCanvas inherits Rectangle {
         width: 76px;
         height: 24px;
         border-radius: 8px;
-        background: #0A1F33;
+        background: #141120;
         border-width: 1px;
-        border-color: #24486A;
+        border-color: #2E2742;
         Text {
             font-family: "Inter";
             letter-spacing: +0.17px;
@@ -667,7 +667,7 @@ component AnimSlider inherits Rectangle {
         y: (parent.height - self.height) / 2;
         height: 6px;
         border-radius: 3px;
-        background: #22384C;
+        background: #2A2438;
         Rectangle {
             width: parent.width * root.frac;
             height: parent.height;
@@ -680,14 +680,14 @@ component AnimSlider inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: 1px;
         height: 10px;
-        background: #4A5C70;
+        background: #4A4358;
     }
     tick_slow := Rectangle {
         x: parent.width * 0.7895;
         y: (parent.height - self.height) / 2;
         width: 1px;
         height: 10px;
-        background: #4A5C70;
+        background: #4A4358;
     }
     knob := Rectangle {
         x: (parent.width - self.width) * root.frac;
@@ -695,7 +695,7 @@ component AnimSlider inherits Rectangle {
         width: 22px;
         height: 22px;
         border-radius: 11px;
-        background: #F7F9FC;
+        background: #F7F5FC;
         drop-shadow-color: #00000055;
         drop-shadow-blur: 4px;
         drop-shadow-offset-y: 1px;
@@ -712,12 +712,16 @@ component AnimSlider inherits Rectangle {
 
 export component MainWindow inherits Window {
     title: "Нейрогрузчик";
-    background: #0F2A43;
+    background: #121019;
 
     in-out property <int> screen: 0;
     // Стекло капсулы навигации, нарисованное Skia (glass/src/lib.rs). Пусто — работает
     // обычная заливка: на хосте и в превью Skia не подключена.
     in property <image> glass_nav;
+    // Обои рабочего стола (glass/assets/wallpaper.jpg, отдаёт glass::wallpaper).
+    // Фон приложения: тон стекла капсулы считается от того, что под ней, поэтому
+    // без обоев капсула не совпадает с эталоном. Пусто — работает заливка цветом.
+    in property <image> wallpaper;
     // Плитки капсулы, нарисованные Skia под плотность экрана (glass::dock_tile).
     in-out property <image> dock_tile0;
     in-out property <image> dock_tile1;
@@ -1084,6 +1088,17 @@ export component MainWindow inherits Window {
         triggered => { root.anim_tick(); }
     }
 
+    // Обои — самый нижний слой: всё остальное рисуется поверх. Тон стекла капсулы
+    // считается от того, что под ней, поэтому фон обязан совпадать с эталонным.
+    if root.wallpaper.width > 0 : Image {
+        source: root.wallpaper;
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        image-fit: cover;
+    }
+
     vertical-layout-top := VerticalLayout {
         spacing: 0px;
         x: root.safe-area-insets.left;
@@ -1094,7 +1109,7 @@ export component MainWindow inherits Window {
         // ---- Верхняя строка ----
         Rectangle {
             height: 44px;
-            background: #0A1F33;
+            background: #141120;
             HorizontalLayout {
                 padding-left: 12px;
                 padding-right: 12px;
@@ -1117,7 +1132,7 @@ export component MainWindow inherits Window {
                         font-family: "Inter";
                         letter-spacing: +0.22px;
                         text: "ЭКСПЕРТ";
-                        color: #0F2235;
+                        color: #191325;
                         font-size: 11px;
                         font-weight: 700;
                         horizontal-alignment: center;
@@ -1128,7 +1143,7 @@ export component MainWindow inherits Window {
                     font-family: "Inter";
                     letter-spacing: +0.04px;
                     text: root.status_line;
-                    color: #A9C0D8;
+                    color: #B6ADC8;
                     font-size: 12px;
                     horizontal-alignment: right;
                     vertical-alignment: center;
@@ -1139,7 +1154,7 @@ export component MainWindow inherits Window {
                     width: 96px;
                     height: 28px;
                     border-radius: 6px;
-                    background: touch-undo.has-hover ? #2C567F : #24486A;
+                    background: touch-undo.has-hover ? #383052 : #2E2742;
                     Text {
                         font-family: "Inter";
                         letter-spacing: +0.17px;
@@ -1199,14 +1214,14 @@ export component MainWindow inherits Window {
                         if (root.home_has_task) : VerticalLayout {
                             spacing: 8px;
                             Rectangle {
-                                background: #16344F;
+                                background: #221D31;
                                 border-radius: 14px;
                                 border-width: 1px;
-                                border-color: #24486A;
+                                border-color: #2E2742;
                                 VerticalLayout {
                                     padding: 12px;
                                     spacing: 6px;
-                                    Text { text: "Активное задание"; color: #A9C0D8; font-size: 12px; font-family: "Inter"; letter-spacing: +0.04px; }
+                                    Text { text: "Активное задание"; color: #B6ADC8; font-size: 12px; font-family: "Inter"; letter-spacing: +0.04px; }
                                     Text { text: root.home_task_title; color: #FFFFFF; font-size: 17px; font-weight: 700; overflow: elide; font-family: "Inter"; letter-spacing: -0.18px; }
                                     Text { text: root.home_task_meta; color: #F2C14E; font-size: 14px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.11px; }
                                     BigBtn { label: "Открыть задание"; kind: 0; bh: 54px; clicked => { root.task_open(root.home_task_id); } }
@@ -1234,7 +1249,7 @@ export component MainWindow inherits Window {
                             bh: 62px;
                             clicked => { root.nav(6); }
                         }
-                        Text { text: root.home_summary; color: #A9C0D8; font-size: 13px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.04px; }
+                        Text { text: root.home_summary; color: #B6ADC8; font-size: 13px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.04px; }
                     }
 
                     // ================= РОЛИКЫ =================
@@ -1257,7 +1272,7 @@ export component MainWindow inherits Window {
                         }
                         BigBtn { label: "+ Добавить ролик"; kind: 0; bh: 58px; clicked => { root.picker_new(); } }
                         BigBtn { label: "Сканировать этикетку камерой"; kind: 1; bh: 54px; clicked => { root.scan_open(); } }
-                        Text { text: root.rolls_info; color: #A9C0D8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
+                        Text { text: root.rolls_info; color: #B6ADC8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
                         if (root.selected_count > 0) : VerticalLayout {
                             spacing: 8px;
                             HorizontalLayout {
@@ -1268,10 +1283,10 @@ export component MainWindow inherits Window {
                             BigBtn { label: "Снять все отметки"; kind: 4; bh: 48px; clicked => { root.selection_clear(); } }
                         }
                         if (root.rolls.length == 0) : Rectangle {
-                            background: #16344F;
+                            background: #221D31;
                             border-radius: 14px;
                             border-width: 1px;
-                            border-color: #24486A;
+                            border-color: #2E2742;
                             VerticalLayout {
                                 padding: 14px;
                                 spacing: 6px;
@@ -1288,7 +1303,7 @@ export component MainWindow inherits Window {
                                     font-family: "Inter";
                                     letter-spacing: -0.04px;
                                     text: root.search_text != "" ? "Измените запрос или нажмите «Сброс» рядом с поиском." : "Нажмите «+ Добавить ролик» или «Сканировать этикетку камерой», чтобы добавить первый ролик.";
-                                    color: #A9C0D8;
+                                    color: #B6ADC8;
                                     font-size: 13px;
                                     horizontal-alignment: center;
                                     wrap: word-wrap;
@@ -1297,10 +1312,10 @@ export component MainWindow inherits Window {
                         }
                         for r in root.rolls : Rectangle {
                             height: 72px;
-                            background: r.selected ? #1F4A6E : #16344F;
+                            background: r.selected ? #2B2540 : #221D31;
                             border-radius: 14px;
                             border-width: 1px;
-                            border-color: r.selected ? #F2C14E : #24486A;
+                            border-color: r.selected ? #F2C14E : #2E2742;
                             HorizontalLayout {
                                 padding: 6px;
                                 spacing: 6px;
@@ -1311,7 +1326,7 @@ export component MainWindow inherits Window {
                                         alignment: center;
                                         spacing: 2px;
                                         Text { text: r.title; color: r.taken ? #9BE29F : #FFFFFF; font-size: 15px; font-weight: 700; overflow: elide; font-family: "Inter"; letter-spacing: -0.01px; }
-                                        Text { text: r.subtitle; color: #A9C0D8; font-size: 12px; overflow: elide; font-family: "Inter"; letter-spacing: +0.04px; }
+                                        Text { text: r.subtitle; color: #B6ADC8; font-size: 12px; overflow: elide; font-family: "Inter"; letter-spacing: +0.04px; }
                                     }
                                     TouchArea { clicked => { root.roll_open(r.id); } }
                                 }
@@ -1338,7 +1353,7 @@ export component MainWindow inherits Window {
                             bh: 68px;
                             clicked => { root.roll_take_toggle(root.detail_id); }
                         }
-                        Text { text: root.detail_status; color: #DCE7F3; font-size: 14px; font-family: "Inter"; letter-spacing: -0.11px; }
+                        Text { text: root.detail_status; color: #E4DEEE; font-size: 14px; font-family: "Inter"; letter-spacing: -0.11px; }
                         FieldBox { label: "Название ткани"; placeholder: "Например: Футер"; hint: "Как на этикетке — по этому названию ролик ищут в списке."; text <=> root.detail_name; }
                         FieldBox { label: "Цвет"; placeholder: "Например: синий"; hint: "Цвет ткани с этикетки, свободным текстом."; text <=> root.detail_color; }
                         FieldBox { label: "Метраж"; unit: "м"; placeholder: "Например 50"; hint: "Длина ролика в метрах. Можно вводить 50,5 или 50.5."; text <=> root.detail_length; }
@@ -1349,14 +1364,14 @@ export component MainWindow inherits Window {
                             FieldBox { label: "Заметка к ролику"; placeholder: "Например: с браком по краю"; hint: "Свободный комментарий, виден только в карточке ролика."; ih: 48px; text <=> root.detail_notes; }
                         }
                         Rectangle {
-                            background: #16344F;
+                            background: #221D31;
                             border-radius: 14px;
                             border-width: 1px;
-                            border-color: #24486A;
+                            border-color: #2E2742;
                             VerticalLayout {
                                 padding: 12px;
                                 spacing: 4px;
-                                Text { text: "Место хранения"; color: #A9C0D8; font-size: 12px; font-family: "Inter"; letter-spacing: +0.04px; }
+                                Text { text: "Место хранения"; color: #B6ADC8; font-size: 12px; font-family: "Inter"; letter-spacing: +0.04px; }
                                 Text { text: root.detail_place; color: #FFFFFF; font-size: 16px; font-weight: 700; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.08px; }
                             }
                         }
@@ -1367,7 +1382,7 @@ export component MainWindow inherits Window {
                         }
                         if (root.expert) : VerticalLayout {
                             spacing: 8px;
-                            Text { text: "Статус (режим эксперта)"; color: #A9C0D8; font-size: 12px; font-family: "Inter"; letter-spacing: +0.04px; }
+                            Text { text: "Статус (режим эксперта)"; color: #B6ADC8; font-size: 12px; font-family: "Inter"; letter-spacing: +0.04px; }
                             HorizontalLayout {
                                 spacing: 6px;
                                 MiniBtn { label: "На месте"; kind: 1; bw: 80px; bh: 48px; fs: 12px; clicked => { root.roll_set_status(0); } }
@@ -1377,11 +1392,11 @@ export component MainWindow inherits Window {
                             }
                             BigBtn { label: root.detail_delete_label; kind: 3; bh: 48px; clicked => { root.roll_delete(); } }
                         }
-                        if (root.detail_history.length > 0) : Text { text: "История"; color: #A9C0D8; font-size: 13px; font-weight: 700; font-family: "Inter"; letter-spacing: +0.11px; }
+                        if (root.detail_history.length > 0) : Text { text: "История"; color: #B6ADC8; font-size: 13px; font-weight: 700; font-family: "Inter"; letter-spacing: +0.11px; }
                         for h in root.detail_history : VerticalLayout {
                             spacing: 0px;
-                            Text { text: h.title; color: #DCE7F3; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
-                            if h.subtitle != "" : Text { text: h.subtitle; color: #8FA6BC; font-size: 11px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.10px; }
+                            Text { text: h.title; color: #E4DEEE; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
+                            if h.subtitle != "" : Text { text: h.subtitle; color: #9C94AE; font-size: 11px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.10px; }
                         }
                     }
 
@@ -1410,21 +1425,21 @@ export component MainWindow inherits Window {
                             bh: 52px;
                             clicked => { root.task_filter_toggle(); }
                         }
-                        Text { text: root.tasks_count; color: #8FA6BC; font-size: 12px; font-family: "Inter"; letter-spacing: +0.04px; }
+                        Text { text: root.tasks_count; color: #9C94AE; font-size: 12px; font-family: "Inter"; letter-spacing: +0.04px; }
                         FieldBox { label: "Название нового задания"; placeholder: "Например: Заказ № 42"; hint: "Необязательно. Если пусто, задание получит номер автоматически."; ih: 50px; text <=> root.new_task_title; }
                         BigBtn { label: root.sel_task_label; kind: 0; bh: 58px; clicked => { root.task_new(); } }
-                        Text { text: root.tasks_info; color: #A9C0D8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
-                        if (root.tasks.length == 0) : Text { text: "Заданий пока нет. Отметьте ролики в списке «Ролики» кнопкой «+» или нажмите «Создать задание»."; color: #8FA6BC; font-size: 13px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.04px; }
+                        Text { text: root.tasks_info; color: #B6ADC8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
+                        if (root.tasks.length == 0) : Text { text: "Заданий пока нет. Отметьте ролики в списке «Ролики» кнопкой «+» или нажмите «Создать задание»."; color: #9C94AE; font-size: 13px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.04px; }
                         for t in root.tasks : Rectangle {
-                            background: #16344F;
+                            background: #221D31;
                             border-radius: 14px;
                             border-width: 1px;
-                            border-color: #24486A;
+                            border-color: #2E2742;
                             VerticalLayout {
                                 padding: 12px;
                                 spacing: 6px;
                                 Text { text: t.title; color: #FFFFFF; font-size: 16px; font-weight: 700; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.08px; }
-                                Text { text: t.subtitle; color: #A9C0D8; font-size: 13px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.04px; }
+                                Text { text: t.subtitle; color: #B6ADC8; font-size: 13px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.04px; }
                                 HorizontalLayout {
                                     spacing: 8px;
                                     BigBtn { label: "Открыть"; kind: 0; bh: 50px; horizontal-stretch: 1; clicked => { root.task_open(t.id); } }
@@ -1444,7 +1459,7 @@ export component MainWindow inherits Window {
                             MiniBtn { label: "<"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.nav(3); } }
                             Text { text: root.task_title; color: #F2C14E; font-size: 17px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.18px; }
                         }
-                        Text { text: root.task_summary; color: #DCE7F3; font-size: 14px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.11px; }
+                        Text { text: root.task_summary; color: #E4DEEE; font-size: 14px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.11px; }
                         if (!root.task_done) : BigBtn {
                             label: "+ Добавить ролики в задание";
                             sub: "выбрать из списка: в один тап добавить или убрать";
@@ -1458,7 +1473,7 @@ export component MainWindow inherits Window {
                             BigBtn { label: "Маршрут на карте"; sub: "анимация по этажам"; kind: 0; bh: 58px; horizontal-stretch: 1; clicked => { root.task_route_map(root.task_id); } }
                         }
                         if (root.task_next_hint != "") : Rectangle {
-                            background: #16344F;
+                            background: #221D31;
                             border-radius: 14px;
                             border-width: 1px;
                             border-color: #F2C14E;
@@ -1470,21 +1485,21 @@ export component MainWindow inherits Window {
                             }
                         }
                         Rectangle {
-                            background: #16344F;
+                            background: #221D31;
                             border-radius: 14px;
                             border-width: 1px;
-                            border-color: #24486A;
+                            border-color: #2E2742;
                             VerticalLayout {
                                 padding: 10px;
                                 spacing: 8px;
-                                Text { text: "Ролики задания"; color: #A9C0D8; font-size: 12px; font-weight: 700; font-family: "Inter"; letter-spacing: +0.17px; }
-                                if (root.task_items.length == 0) : Text { text: "В задании пока нет роликов."; color: #8FA6BC; font-size: 13px; font-family: "Inter"; letter-spacing: -0.04px; }
+                                Text { text: "Ролики задания"; color: #B6ADC8; font-size: 12px; font-weight: 700; font-family: "Inter"; letter-spacing: +0.17px; }
+                                if (root.task_items.length == 0) : Text { text: "В задании пока нет роликов."; color: #9C94AE; font-size: 13px; font-family: "Inter"; letter-spacing: -0.04px; }
                                 for it in root.task_items : HorizontalLayout {
                                     spacing: 6px;
                                     height: 62px;
                                     Rectangle {
                                         horizontal-stretch: 1;
-                                        background: #1B3F5E;
+                                        background: #241F33;
                                         border-radius: 10px;
                                         VerticalLayout {
                                             padding-left: 10px;
@@ -1492,7 +1507,7 @@ export component MainWindow inherits Window {
                                             alignment: center;
                                             spacing: 2px;
                                             Text { text: it.title; color: it.taken ? #9BE29F : #FFFFFF; font-size: 15px; font-weight: 700; overflow: elide; font-family: "Inter"; letter-spacing: -0.01px; }
-                                            Text { text: it.subtitle; color: #A9C0D8; font-size: 12px; overflow: elide; font-family: "Inter"; letter-spacing: +0.04px; }
+                                            Text { text: it.subtitle; color: #B6ADC8; font-size: 12px; overflow: elide; font-family: "Inter"; letter-spacing: +0.04px; }
                                         }
                                         TouchArea { clicked => { root.roll_open(it.id); } }
                                     }
@@ -1515,14 +1530,14 @@ export component MainWindow inherits Window {
                         animate opacity { duration: root.page_ms; easing: ease-out; }
                         spacing: 10px;
                         Text { text: root.route_title; color: #F2C14E; font-size: 18px; font-weight: 700; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.18px; }
-                        Text { text: root.route_summary; color: #DCE7F3; font-size: 14px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.11px; }
+                        Text { text: root.route_summary; color: #E4DEEE; font-size: 14px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.11px; }
                         if (root.route_task_id != "") : BigBtn { label: "Маршрут на карте"; sub: "анимация по этажам, возврат сюда"; kind: 0; bh: 56px; clicked => { root.task_route_map(root.route_task_id); } }
                         if (root.route_steps.length > 0) : Text { text: "Лента маршрута"; color: #F2C14E; font-size: 16px; font-weight: 700; font-family: "Inter"; letter-spacing: -0.08px; }
                         for st in root.route_steps : Rectangle {
-                            background: st.kind == 3 ? #16344F : (st.kind == 1 || st.kind == 2 ? #1B3A2E : #102A42);
+                            background: st.kind == 3 ? #221D31 : (st.kind == 1 || st.kind == 2 ? #1C2A24 : #1B1728);
                             border-radius: 10px;
                             border-width: 1px;
-                            border-color: st.kind == 3 ? #2E5A82 : #24486A;
+                            border-color: st.kind == 3 ? #3A3154 : #2E2742;
                             HorizontalLayout {
                                 padding: 10px;
                                 spacing: 10px;
@@ -1530,12 +1545,12 @@ export component MainWindow inherits Window {
                                     width: 28px;
                                     height: 28px;
                                     border-radius: 14px;
-                                    background: st.kind == 3 ? #F2C14E : (st.kind == 1 || st.kind == 2 ? #66BB6A : #24486A);
+                                    background: st.kind == 3 ? #F2C14E : (st.kind == 1 || st.kind == 2 ? #66BB6A : #2E2742);
                                     Text {
                                         font-family: "Inter";
                                         letter-spacing: +0.11px;
                                         text: st.badge;
-                                        color: st.kind == 3 ? #0F2235 : #FFFFFF;
+                                        color: st.kind == 3 ? #191325 : #FFFFFF;
                                         font-size: 13px;
                                         font-weight: 700;
                                         horizontal-alignment: center;
@@ -1546,20 +1561,20 @@ export component MainWindow inherits Window {
                                     spacing: 2px;
                                     horizontal-stretch: 1;
                                     Text { text: st.title; color: #FFFFFF; font-size: 15px; font-weight: 700; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.01px; }
-                                    Text { text: st.detail; color: #A9C0D8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
+                                    Text { text: st.detail; color: #B6ADC8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
                                 }
                             }
                         }
                         for s in root.stops : Rectangle {
-                            background: #16344F;
+                            background: #221D31;
                             border-radius: 14px;
                             border-width: 1px;
-                            border-color: #24486A;
+                            border-color: #2E2742;
                             VerticalLayout {
                                 padding: 12px;
                                 spacing: 4px;
                                 Text { text: s.order + ". " + s.title; color: #FFFFFF; font-size: 16px; font-weight: 700; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.08px; }
-                                Text { text: s.subtitle; color: #A9C0D8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
+                                Text { text: s.subtitle; color: #B6ADC8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
                                 Text { text: s.cells; color: #F2C14E; font-size: 13px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.04px; }
                                 BigBtn { label: "Открыть контейнер"; kind: 1; bh: 48px; clicked => { root.route_stop_open(s.cid); } }
                             }
@@ -1583,7 +1598,7 @@ export component MainWindow inherits Window {
                             BigBtn { label: "1 этаж"; sub: "1-й - 4-й, Микро-Чашкин, Чашкин"; kind: root.map_floor == 1 ? 0 : 1; bh: 56px; horizontal-stretch: 1; clicked => { root.map_floor_set(1); } }
                             BigBtn { label: "2 этаж"; sub: "5-й - 8-й"; kind: root.map_floor == 2 ? 0 : 1; bh: 56px; horizontal-stretch: 1; clicked => { root.map_floor_set(2); } }
                         }
-                        Text { text: "Выберите этаж, затем нажмите на контейнер, чтобы открыть его схему, увидеть ролики в ячейке и отметить «Забрал»."; color: #A9C0D8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
+                        Text { text: "Выберите этаж, затем нажмите на контейнер, чтобы открыть его схему, увидеть ролики в ячейке и отметить «Забрал»."; color: #B6ADC8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
                         if (root.expert) : VerticalLayout {
                             spacing: 6px;
                             BigBtn {
@@ -1629,8 +1644,8 @@ export component MainWindow inherits Window {
                             bh: 52px;
                             clicked => { root.territory_reset(); }
                         }
-                        Text { text: root.map_note; color: #A9C0D8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
-                        Text { text: "Цвета: синий - 1 этаж (1-й - 4-й), бирюзовый - 2 этаж (5-й - 8-й), зелёный - Микро-Чашкин (куча), оранжевый - Чашкин, фиолетовый - склад."; color: #8FA6BC; font-size: 11px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.10px; }
+                        Text { text: root.map_note; color: #B6ADC8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
+                        Text { text: "Цвета: синий - 1 этаж (1-й - 4-й), бирюзовый - 2 этаж (5-й - 8-й), зелёный - Микро-Чашкин (куча), оранжевый - Чашкин, фиолетовый - склад."; color: #9C94AE; font-size: 11px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.10px; }
                         if (root.expert) : BigBtn { label: "Редактор расстояний"; kind: 1; bh: 52px; clicked => { root.nav(8); } }
                     }
 
@@ -1660,7 +1675,7 @@ export component MainWindow inherits Window {
                                 font-family: "Inter";
                                 letter-spacing: -0.18px;
                                 text: root.anim <= 0.001 ? "\{root.anim_pct} % — без анимаций" : "Плавность анимаций: \{root.anim_pct} %";
-                                color: #F7F9FC;
+                                color: #F7F5FC;
                                 font-size: 15px;
                                 font-weight: 600;
                             }
@@ -1672,21 +1687,21 @@ export component MainWindow inherits Window {
                                 Text {
                                     font-family: "Inter";
                                     text: "почти мгновенно";
-                                    color: #6F8199;
+                                    color: #6F6884;
                                     font-size: 11px;
                                 }
                                 Rectangle { horizontal-stretch: 1; background: transparent; }
                                 Text {
                                     font-family: "Inter";
                                     text: "излишне медленно";
-                                    color: #6F8199;
+                                    color: #6F6884;
                                     font-size: 11px;
                                 }
                             }
                             Text {
                                 font-family: "Inter";
                                 text: "скорость переходов экранов, капсулы и отклика иконок";
-                                color: #A9C0D8;
+                                color: #B6ADC8;
                                 font-size: 12px;
                                 wrap: word-wrap;
                             }
@@ -1695,7 +1710,7 @@ export component MainWindow inherits Window {
                             font-family: "Inter";
                             letter-spacing: -0.04px;
                             text: "Рабочий режим: добавление ролика, список роликов, задания, маршрут и схема склада. Настройки склада скрыты - они в режиме эксперта.";
-                            color: #A9C0D8;
+                            color: #B6ADC8;
                             font-size: 13px;
                             wrap: word-wrap;
                         }
@@ -1706,12 +1721,12 @@ export component MainWindow inherits Window {
                             bh: 66px;
                             clicked => { root.cloud_toggle(); }
                         }
-                        Text { text: root.cloud_status_note; color: #A9C0D8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
+                        Text { text: root.cloud_status_note; color: #B6ADC8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
                         if (root.google_error != "") : Rectangle {
-                            background: #3A2230;
+                            background: #2E2030;
                             border-radius: 10px;
                             border-width: 1px;
-                            border-color: #7A3B4A;
+                            border-color: #4A2A38;
                             VerticalLayout {
                                 padding: 10px;
                                 Text { text: root.google_error; color: #FFC2B4; font-size: 14px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.11px; }
@@ -1736,7 +1751,7 @@ export component MainWindow inherits Window {
                             font-family: "Inter";
                             letter-spacing: +0.04px;
                             text: "Облако необязательно: без сети, без лимита или с выключенным облаком сканер работает локально. Бесплатно до 500 фото в сутки; ключ по умолчанию общий, свой ключ OCR.space вводится в режиме эксперта.";
-                            color: #8FA6BC;
+                            color: #9C94AE;
                             font-size: 12px;
                             wrap: word-wrap;
                         }
@@ -1756,7 +1771,7 @@ export component MainWindow inherits Window {
                             spacing: 8px;
                             FieldBox { label: "Ключ OCR.space"; placeholder: "helloworld"; hint: "Свой ключ с ocr.space/ocrapi снимает общий лимит. Пусто — общий тестовый ключ."; ih: 48px; text <=> root.cloud_key; }
                             BigBtn { label: "Сохранить ключ"; kind: 1; bh: 48px; clicked => { root.cloud_save_key(); } }
-                            Text { text: "Параметры маршрута"; color: #A9C0D8; font-size: 13px; font-weight: 700; font-family: "Inter"; letter-spacing: +0.11px; }
+                            Text { text: "Параметры маршрута"; color: #B6ADC8; font-size: 13px; font-weight: 700; font-family: "Inter"; letter-spacing: +0.11px; }
                             FieldBox { label: "Скорость шага с грузом"; unit: "м/мин"; placeholder: "Обычно 60"; hint: "Сколько метров вы проходите за минуту. Влияет на оценку времени маршрута."; ih: 48px; text <=> root.settings_speed; }
                             FieldBox { label: "Штраф за подъём"; unit: "усл. м"; placeholder: "Обычно 12"; hint: "Насколько подъём по лестнице «дороже» метра пути. Больше значение — реже выбираются контейнеры 5–8."; ih: 48px; text <=> root.settings_climb_penalty; }
                             FieldBox { label: "Штраф за спуск"; unit: "усл. м"; placeholder: "Обычно 3"; hint: "То же для спуска: чем больше, тем реже маршрут идёт через второй этаж вниз."; ih: 48px; text <=> root.settings_descent_penalty; }
@@ -1771,7 +1786,7 @@ export component MainWindow inherits Window {
                                 bh: 60px;
                                 clicked => { root.params_open(); }
                             }
-                            Text { text: "Резервное копирование"; color: #A9C0D8; font-size: 13px; font-weight: 700; font-family: "Inter"; letter-spacing: +0.11px; }
+                            Text { text: "Резервное копирование"; color: #B6ADC8; font-size: 13px; font-weight: 700; font-family: "Inter"; letter-spacing: +0.11px; }
                             BigBtn { label: "Экспорт данных (JSON)"; kind: 1; bh: 52px; clicked => { root.export_json(); } }
                             BigBtn { label: "Импорт из поля ниже"; kind: 1; bh: 52px; clicked => { root.import_json(); } }
                             FieldBox { label: "JSON для импорта и экспорта"; placeholder: "{\"rolls\": [...]}"; hint: "Нажмите «Экспорт данных», скопируйте текст, чтобы сохранить копию. Для восстановления вставьте JSON сюда и нажмите «Импорт из поля ниже»."; ih: 96px; text <=> root.export_text; }
@@ -1781,7 +1796,7 @@ export component MainWindow inherits Window {
                             font-family: "Inter";
                             letter-spacing: +0.04px;
                             text: "Маршрут строится от здания склада и обратно. Внутри контейнера секции посещаются по возрастанию от входа вглубь; ролики одной ячейки - одна остановка. Верхние контейнеры доступны только по лестнице, в маленьком контейнере ролики лежат общей кучей.";
-                            color: #8FA6BC;
+                            color: #9C94AE;
                             font-size: 12px;
                             wrap: word-wrap;
                         }
@@ -1798,7 +1813,7 @@ export component MainWindow inherits Window {
                             Text { text: "Редактор расстояний"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; font-family: "Inter"; letter-spacing: -0.18px; }
                         }
                         Text { text: "Расстояния от склада"; color: #F2C14E; font-size: 15px; font-weight: 700; font-family: "Inter"; letter-spacing: -0.01px; }
-                        Text { text: "Введите метры по проходам: от здания склада до входа в контейнер. Для 5–8 входит подъём по лестнице."; color: #A9C0D8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
+                        Text { text: "Введите метры по проходам: от здания склада до входа в контейнер. Для 5–8 входит подъём по лестнице."; color: #B6ADC8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
                         for d in root.dist_rows : VerticalLayout {
                             spacing: 3px;
                             Text { text: d.title; color: #FFFFFF; font-size: 14px; font-weight: 700; font-family: "Inter"; letter-spacing: +0.05px; }
@@ -1818,7 +1833,7 @@ export component MainWindow inherits Window {
                                 MiniBtn { label: "+1"; kind: 1; bw: 48px; bh: 48px; fs: 14px; clicked => { root.dist_step(d.id, 1); } }
                                 MiniBtn { label: "+10"; kind: 1; bw: 52px; bh: 48px; fs: 14px; clicked => { root.dist_step(d.id, 10); } }
                             }
-                            if (d.hint != "") : Text { text: d.hint; color: #8FA6BC; font-size: 11px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.10px; }
+                            if (d.hint != "") : Text { text: d.hint; color: #9C94AE; font-size: 11px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.10px; }
                         }
                         Text { text: "Лестница между этажами"; color: #F2C14E; font-size: 15px; font-weight: 700; font-family: "Inter"; letter-spacing: -0.01px; }
                         HorizontalLayout {
@@ -1833,10 +1848,10 @@ export component MainWindow inherits Window {
                             }
                             Text { text: "м"; color: #F2C14E; font-size: 14px; font-weight: 700; vertical-alignment: center; font-family: "Inter"; letter-spacing: +0.05px; }
                         }
-                        Text { text: "Сколько метров прохода занимает подъём с 1-го на 2-й этаж."; color: #8FA6BC; font-size: 11px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.10px; }
-                        if (root.distance_note != "") : Text { text: root.distance_note; color: #A9C0D8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
+                        Text { text: "Сколько метров прохода занимает подъём с 1-го на 2-й этаж."; color: #9C94AE; font-size: 11px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.10px; }
+                        if (root.distance_note != "") : Text { text: root.distance_note; color: #B6ADC8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
                         Text { text: "Отдельные проходы (расширенный режим)"; color: #F2C14E; font-size: 15px; font-weight: 700; font-family: "Inter"; letter-spacing: -0.01px; }
-                        Text { text: "Условные метры по рёбрам схемы. Закрытый проход исключается из маршрута."; color: #A9C0D8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
+                        Text { text: "Условные метры по рёбрам схемы. Закрытый проход исключается из маршрута."; color: #B6ADC8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
                         for e in root.edges : VerticalLayout {
                             spacing: 3px;
                             Text { text: e.title; color: e.closed ? #FF8A80 : #FFFFFF; font-size: 14px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.11px; }
@@ -1917,15 +1932,15 @@ export component MainWindow inherits Window {
                                 spacing: 8px;
                                 Rectangle {
                                     height: 110px;
-                                    background: #1B3F5E;
+                                    background: #241F33;
                                     border-radius: 16px;
                                     border-width: 1px;
-                                    border-color: #2E5A80;
+                                    border-color: #3A3154;
                                     VerticalLayout {
                                         alignment: center;
                                         spacing: 2px;
                                         Text { text: "Общая куча роликов"; color: #FFFFFF; font-size: 16px; font-weight: 700; horizontal-alignment: center; font-family: "Inter"; letter-spacing: -0.08px; }
-                                        Text { text: "Стеллажей нет - ролики лежат кучей"; color: #A9C0D8; font-size: 12px; horizontal-alignment: center; font-family: "Inter"; letter-spacing: +0.04px; }
+                                        Text { text: "Стеллажей нет - ролики лежат кучей"; color: #B6ADC8; font-size: 12px; horizontal-alignment: center; font-family: "Inter"; letter-spacing: +0.04px; }
                                     }
                                 }
                                 FieldBox { label: "Где лежит"; placeholder: "У окна, у прохода..."; hint: "Необязательно. Подсказка для себя: как быстро найти эту кучу в контейнере."; ih: 52px; text <=> root.picker_pile_note; }
@@ -1961,13 +1976,13 @@ export component MainWindow inherits Window {
                                 Text { text: root.cell_title; color: #FFFFFF; font-size: 15px; font-weight: 700; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; font-family: "Inter"; letter-spacing: -0.01px; }
                                 if (root.cell_open_count > 0) : MiniBtn { label: "Забрать всё"; kind: 2; bw: 116px; bh: 44px; fs: 13px; clicked => { root.cell_take_all(); } }
                             }
-                            if (root.cell_rolls.length == 0) : Text { text: "В этой ячейке роликов нет."; color: #8FA6BC; font-size: 13px; font-family: "Inter"; letter-spacing: -0.04px; }
+                            if (root.cell_rolls.length == 0) : Text { text: "В этой ячейке роликов нет."; color: #9C94AE; font-size: 13px; font-family: "Inter"; letter-spacing: -0.04px; }
                             for r in root.cell_rolls : HorizontalLayout {
                                 spacing: 6px;
                                 height: 62px;
                                 Rectangle {
                                     horizontal-stretch: 1;
-                                    background: #16344F;
+                                    background: #221D31;
                                     border-radius: 10px;
                                     VerticalLayout {
                                         padding-left: 10px;
@@ -1975,7 +1990,7 @@ export component MainWindow inherits Window {
                                         alignment: center;
                                         spacing: 2px;
                                         Text { text: r.title; color: r.taken ? #9BE29F : #FFFFFF; font-size: 15px; font-weight: 700; overflow: elide; font-family: "Inter"; letter-spacing: -0.01px; }
-                                        Text { text: r.subtitle; color: #A9C0D8; font-size: 12px; overflow: elide; font-family: "Inter"; letter-spacing: +0.04px; }
+                                        Text { text: r.subtitle; color: #B6ADC8; font-size: 12px; overflow: elide; font-family: "Inter"; letter-spacing: +0.04px; }
                                     }
                                     TouchArea { clicked => { root.roll_open(r.id); } }
                                 }
@@ -2005,15 +2020,15 @@ export component MainWindow inherits Window {
                             spacing: 8px;
                             Rectangle {
                                 height: 110px;
-                                background: #1B3F5E;
+                                background: #241F33;
                                 border-radius: 16px;
                                 border-width: 1px;
-                                border-color: #2E5A80;
+                                border-color: #3A3154;
                                 VerticalLayout {
                                     alignment: center;
                                     spacing: 2px;
                                     Text { text: "Общая куча роликов"; color: #FFFFFF; font-size: 16px; font-weight: 700; horizontal-alignment: center; font-family: "Inter"; letter-spacing: -0.08px; }
-                                    Text { text: "Ролики в маленьком контейнере"; color: #A9C0D8; font-size: 12px; horizontal-alignment: center; font-family: "Inter"; letter-spacing: +0.04px; }
+                                    Text { text: "Ролики в маленьком контейнере"; color: #B6ADC8; font-size: 12px; horizontal-alignment: center; font-family: "Inter"; letter-spacing: +0.04px; }
                                 }
                             }
                             if (root.pile_open_count > 0) : MiniBtn { label: "Забрать всё"; kind: 2; bw: 116px; bh: 44px; fs: 13px; clicked => { root.cell_take_all(); } }
@@ -2022,7 +2037,7 @@ export component MainWindow inherits Window {
                                 height: 62px;
                                 Rectangle {
                                     horizontal-stretch: 1;
-                                    background: #16344F;
+                                    background: #221D31;
                                     border-radius: 10px;
                                     VerticalLayout {
                                         padding-left: 10px;
@@ -2030,7 +2045,7 @@ export component MainWindow inherits Window {
                                         alignment: center;
                                         spacing: 2px;
                                         Text { text: r.title; color: r.taken ? #9BE29F : #FFFFFF; font-size: 15px; font-weight: 700; overflow: elide; font-family: "Inter"; letter-spacing: -0.01px; }
-                                        Text { text: r.subtitle; color: #A9C0D8; font-size: 12px; overflow: elide; font-family: "Inter"; letter-spacing: +0.04px; }
+                                        Text { text: r.subtitle; color: #B6ADC8; font-size: 12px; overflow: elide; font-family: "Inter"; letter-spacing: +0.04px; }
                                     }
                                     TouchArea { clicked => { root.roll_open(r.id); } }
                                 }
@@ -2049,7 +2064,7 @@ export component MainWindow inherits Window {
                             MiniBtn { label: "<"; kind: 1; bw: 52px; bh: 48px; fs: 22px; clicked => { root.task_pick_close(); } }
                             Text { text: "Ролики для задания"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; font-family: "Inter"; letter-spacing: -0.18px; }
                         }
-                        Text { text: root.task_pick_info; color: #DCE7F3; font-size: 13px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.04px; }
+                        Text { text: root.task_pick_info; color: #E4DEEE; font-size: 13px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.04px; }
                         if (root.task_id != "") : BigBtn { label: "Маршрут на карте"; sub: "анимация по этажам, возврат сюда"; kind: 0; bh: 56px; clicked => { root.task_route_map(root.task_id); } }
                         HorizontalLayout {
                             spacing: 6px;
@@ -2064,13 +2079,13 @@ export component MainWindow inherits Window {
                             }
                             if (root.task_pick_search != "") : MiniBtn { label: "Сброс"; kind: 1; bw: 84px; bh: 52px; fs: 14px; clicked => { root.task_pick_search_clear(); } }
                         }
-                        if (root.task_pick_rows.length == 0) : Text { text: root.task_pick_search != "" ? "Ничего не найдено. Измените запрос или нажмите «Сброс»." : "Роликов пока нет."; color: #8FA6BC; font-size: 13px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.04px; }
+                        if (root.task_pick_rows.length == 0) : Text { text: root.task_pick_search != "" ? "Ничего не найдено. Измените запрос или нажмите «Сброс»." : "Роликов пока нет."; color: #9C94AE; font-size: 13px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.04px; }
                         for r in root.task_pick_rows : Rectangle {
                             height: 68px;
-                            background: r.in_task ? #1F4A6E : #16344F;
+                            background: r.in_task ? #2B2540 : #221D31;
                             border-radius: 14px;
                             border-width: 1px;
-                            border-color: r.in_task ? #F2C14E : #24486A;
+                            border-color: r.in_task ? #F2C14E : #2E2742;
                             HorizontalLayout {
                                 padding: 6px;
                                 spacing: 6px;
@@ -2079,7 +2094,7 @@ export component MainWindow inherits Window {
                                     alignment: center;
                                     spacing: 2px;
                                     Text { text: r.title; color: #FFFFFF; font-size: 15px; font-weight: 700; overflow: elide; font-family: "Inter"; letter-spacing: -0.01px; }
-                                    Text { text: r.subtitle; color: #A9C0D8; font-size: 12px; overflow: elide; font-family: "Inter"; letter-spacing: +0.04px; }
+                                    Text { text: r.subtitle; color: #B6ADC8; font-size: 12px; overflow: elide; font-family: "Inter"; letter-spacing: +0.04px; }
                                 }
                                 MiniBtn { label: r.in_task ? "Убрать" : "Добавить"; kind: r.in_task ? 4 : 2; bw: 98px; bh: 54px; fs: 14px; clicked => { root.task_pick_toggle(r.id); } }
                             }
@@ -2099,15 +2114,15 @@ export component MainWindow inherits Window {
                             font-family: "Inter";
                             letter-spacing: -0.04px;
                             text: "Фото этикетки уходит в ваш Google Диск, превращается в Google Документ, текст возвращается в приложение, файл удаляется. Ответ 2-5 секунд, денег не требует. Без входа работает OCR.space: без аккаунта, у провайдера 500 фото в сутки, приложение держит запас 400.";
-                            color: #A9C0D8;
+                            color: #B6ADC8;
                             font-size: 13px;
                             wrap: word-wrap;
                         }
                         if (root.google_error != "") : Rectangle {
-                            background: #3A2230;
+                            background: #2E2030;
                             border-radius: 10px;
                             border-width: 1px;
-                            border-color: #7A3B4A;
+                            border-color: #4A2A38;
                             VerticalLayout {
                                 padding: 10px;
                                 Text { text: root.google_error; color: #FFC2B4; font-size: 14px; wrap: word-wrap; font-family: "Inter"; letter-spacing: -0.11px; }
@@ -2119,7 +2134,7 @@ export component MainWindow inherits Window {
                             font-family: "Inter";
                             letter-spacing: +0.04px;
                             text: "Пока выбран Google и входа нет, это окно появляется при каждом запуске. «Нет» переключит облако на OCR.space; вернуться к Google можно в настройках.";
-                            color: #8FA6BC;
+                            color: #9C94AE;
                             font-size: 12px;
                             wrap: word-wrap;
                         }
@@ -2136,20 +2151,20 @@ export component MainWindow inherits Window {
                             Text { text: "Фото для этикетки"; color: #F2C14E; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; font-family: "Inter"; letter-spacing: -0.18px; }
                             MiniBtn { label: "Обновить"; kind: 1; bw: 100px; bh: 48px; fs: 13px; clicked => { root.scan_photo_refresh(); } }
                         }
-                        Text { text: root.photos_info; color: #A9C0D8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
+                        Text { text: root.photos_info; color: #B6ADC8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
                         for p in root.photo_rows : Rectangle {
                             height: 64px;
-                            background: #16344F;
+                            background: #221D31;
                             border-radius: 12px;
                             border-width: 1px;
-                            border-color: #24486A;
+                            border-color: #2E2742;
                             VerticalLayout {
                                 padding-left: 10px;
                                 padding-right: 10px;
                                 alignment: center;
                                 spacing: 2px;
                                 Text { text: p.title; color: #FFFFFF; font-size: 15px; font-weight: 700; overflow: elide; font-family: "Inter"; letter-spacing: -0.01px; }
-                                Text { text: p.subtitle; color: #A9C0D8; font-size: 11px; overflow: elide; font-family: "Inter"; letter-spacing: +0.10px; }
+                                Text { text: p.subtitle; color: #B6ADC8; font-size: 11px; overflow: elide; font-family: "Inter"; letter-spacing: +0.10px; }
                             }
                             TouchArea { clicked => { root.scan_photo_open(p.id); } }
                         }
@@ -2169,15 +2184,15 @@ export component MainWindow inherits Window {
                             font-family: "Inter";
                             letter-spacing: +0.04px;
                             text: "У каждого контейнера два параметра: отсеки (сколько секций вдоль) и полки (сколько ярусов по высоте). Оба общие на весь контейнер.";
-                            color: #A9C0D8;
+                            color: #B6ADC8;
                             font-size: 12px;
                             wrap: word-wrap;
                         }
                         Rectangle {
-                            background: #16344F;
+                            background: #221D31;
                             border-radius: 14px;
                             border-width: 1px;
-                            border-color: #24486A;
+                            border-color: #2E2742;
                             VerticalLayout {
                                 padding: 10px;
                                 spacing: 8px;
@@ -2203,7 +2218,7 @@ export component MainWindow inherits Window {
                                         edited(t) => { root.params_bulk_edit("shelves", t); }
                                     }
                                 }
-                                Text { text: "Пустое поле — параметр не меняется."; color: #8FA6BC; font-size: 11px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.10px; }
+                                Text { text: "Пустое поле — параметр не меняется."; color: #9C94AE; font-size: 11px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.10px; }
                                 BigBtn { label: "Применить ко всем контейнерам"; kind: 0; bh: 54px; clicked => { root.params_apply_all(); } }
                                 BigBtn { label: "Применить к выбранным"; kind: 1; bh: 54px; clicked => { root.params_apply_selected(); } }
                                 HorizontalLayout {
@@ -2211,19 +2226,19 @@ export component MainWindow inherits Window {
                                     MiniBtn { label: "Выбрать все"; kind: 1; bw: 120px; bh: 46px; fs: 13px; clicked => { root.params_select_all(); } }
                                     MiniBtn { label: "Снять выбор"; kind: 2; bw: 124px; bh: 46px; fs: 13px; clicked => { root.params_select_clear(); } }
                                 }
-                                Text { text: root.params_note; color: #A9C0D8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
+                                Text { text: root.params_note; color: #B6ADC8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
                             }
                         }
                         for r in root.container_params : Rectangle {
-                            background: r.selected ? #1D4A6B : #16344F;
+                            background: r.selected ? #2B2540 : #221D31;
                             border-radius: 14px;
                             border-width: 1px;
-                            border-color: r.selected ? #F2C14E : #24486A;
+                            border-color: r.selected ? #F2C14E : #2E2742;
                             VerticalLayout {
                                 padding: 10px;
                                 spacing: 6px;
                                 Text { text: r.title; color: #FFFFFF; font-size: 16px; font-weight: 700; font-family: "Inter"; letter-spacing: -0.08px; }
-                                Text { text: r.sub; color: #A9C0D8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
+                                Text { text: r.sub; color: #B6ADC8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
                                 HorizontalLayout {
                                     spacing: 4px;
                                     Text { text: "Отсеки"; color: #FFFFFF; font-size: 13px; vertical-alignment: center; width: 58px; font-family: "Inter"; letter-spacing: -0.04px; }
@@ -2248,7 +2263,7 @@ export component MainWindow inherits Window {
                             font-family: "Inter";
                             letter-spacing: +0.10px;
                             text: "Меньше полок — меньше ярусов на схеме. Ролики, уже стоящие на верхних полках, остаются на месте: их место не переписывается, но новое место выше предела поставить нельзя.";
-                            color: #8FA6BC;
+                            color: #9C94AE;
                             font-size: 11px;
                             wrap: word-wrap;
                         }
@@ -2273,10 +2288,10 @@ export component MainWindow inherits Window {
             }
             Rectangle {
                 height: 220px;
-                background: #081827;
+                background: #0E0C15;
                 border-radius: 14px;
                 border-width: 1px;
-                border-color: #24486A;
+                border-color: #2E2742;
                 clip: true;
                 Image {
                     source: root.scan_preview;
@@ -2293,11 +2308,11 @@ export component MainWindow inherits Window {
                 bh: 60px;
                 clicked => { root.scan_cloud(); }
             }
-            Text { text: root.scan_status; color: #A9C0D8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
+            Text { text: root.scan_status; color: #B6ADC8; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
             // Штрихкод с этикетки: пока кадр видит код, ролик находится сам.
             if (root.scan_code != "") : Rectangle {
-                background: #16202C;
-                border-color: #2C3E50;
+                background: #16131F;
+                border-color: #2C2638;
                 border-width: 1px;
                 border-radius: 8px;
                 VerticalLayout {
@@ -2347,8 +2362,8 @@ export component MainWindow inherits Window {
                         edited(t) => { root.scan_edit_changed(); }
                     }
                     if (root.scan_support != "") : Text { text: root.scan_support; color: #F2C14E; font-size: 12px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.04px; }
-                    if (root.scan_cloud_note != "") : Text { text: root.scan_cloud_note; color: #A9C0D8; font-size: 11px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.10px; }
-                    if (root.scan_autotrain_note != "") : Text { text: root.scan_autotrain_note; color: #8FA6BC; font-size: 11px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.10px; }
+                    if (root.scan_cloud_note != "") : Text { text: root.scan_cloud_note; color: #B6ADC8; font-size: 11px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.10px; }
+                    if (root.scan_autotrain_note != "") : Text { text: root.scan_autotrain_note; color: #9C94AE; font-size: 11px; wrap: word-wrap; font-family: "Inter"; letter-spacing: +0.10px; }
                     BigBtn {
                         label: root.scan_frozen ? "Значения зафиксированы" : "Зафиксировать значения";
                         sub: root.scan_frozen ? "поля больше не меняются сами" : "остановить скан и оставить текущие значения";
@@ -2374,7 +2389,7 @@ export component MainWindow inherits Window {
                         font-family: "Inter";
                         letter-spacing: +0.10px;
                         text: "Скан идёт непрерывно, пока открыт этот экран. Метраж берётся наименьший из двух (Gross/Net). Правка полей останавливает автообновление; «Камера заново» продолжает скан. Картинка всегда прямая, без разворотов: ориентацию текста OCR находит сам, телефон можно держать как удобно. Облако читает кадры само, пока идёт скан (при входе в Google — первым), ответ приходит своим потоком, поэтому превью и поля не замирают; «Распознать облаком» отправляет кадр немедленно.";
-                        color: #8FA6BC;
+                        color: #9C94AE;
                         font-size: 11px;
                         wrap: word-wrap;
                     }
@@ -2386,7 +2401,7 @@ export component MainWindow inherits Window {
             opacity: root.page_anim;
             animate opacity { duration: root.page_ms; easing: ease-out; }
             vertical-stretch: 1;
-            background: #0F2A43;
+            background: transparent;
             VerticalLayout {
                 padding: 12px;
                 spacing: 10px;

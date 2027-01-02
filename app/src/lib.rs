@@ -4384,6 +4384,10 @@ pub extern "C" fn android_main(app: slint::android::AndroidApp) {
 /// Запуск UI. На не-Android сборке позволяет запускать настольную версию.
 pub fn run_app(db_path: PathBuf) {
     let ui = MainWindow::new().expect("MainWindow");
+    // Обои вместо синего градиента: тон стекла капсулы считается от фона под ней.
+    let (ww, wh, wrgba) = glass::wallpaper();
+    let wp = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&wrgba, ww, wh);
+    ui.set_wallpaper(slint::Image::from_rgba8(wp));
     #[cfg(target_os = "android")]
     {
         install_glass(&ui);

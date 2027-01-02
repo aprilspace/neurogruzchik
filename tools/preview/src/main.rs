@@ -35,6 +35,10 @@ fn main() {
     slint::platform::set_platform(Box::new(PreviewPlatform { window: window.clone() })).unwrap();
 
     let ui = MainWindow::new().unwrap();
+    // Обои — тот же фон, что в APK: без них тон стекла не совпадёт с эталоном.
+    let (ww, wh, wrgba) = glass::wallpaper();
+    let wp = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&wrgba, ww, wh);
+    ui.set_wallpaper(slint::Image::from_rgba8(wp));
     if let Ok(n) = std::env::var("SCREEN").map(|v| v.parse::<i32>()) {
         if let Ok(n) = n { ui.set_screen(n); }
     }
@@ -64,10 +68,14 @@ fn main() {
         let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, tw, th);
         slint::Image::from_rgba8_premultiplied(buffer)
     };
-    ui.set_dock_tile0(make(glass::Glyph::Home, [0xF2, 0xC1, 0x4E], 0));
-    ui.set_dock_tile1(make(glass::Glyph::Rolls, [0x30, 0xD1, 0x58], 1));
-    ui.set_dock_tile2(make(glass::Glyph::Tasks, [0x0A, 0x84, 0xFF], 2));
-    ui.set_dock_tile3(make(glass::Glyph::More, [0xBF, 0x5A, 0xF2], 3));
+    // TILES=0 — капсула без плиток: по разнице с обычным кадром сверка берёт
+    // точные границы плиток, а не ищет их по перепаду яркости.
+    if std::env::var("TILES").map(|v| v != "0").unwrap_or(true) {
+        ui.set_dock_tile0(make(glass::Glyph::Home, [0xF2, 0xC1, 0x4E], 0));
+        ui.set_dock_tile1(make(glass::Glyph::Rolls, [0x30, 0xD1, 0x58], 1));
+        ui.set_dock_tile2(make(glass::Glyph::Tasks, [0x0A, 0x84, 0xFF], 2));
+        ui.set_dock_tile3(make(glass::Glyph::More, [0xBF, 0x5A, 0xF2], 3));
+    }
     println!("плитки: {tile_pt:.2} pt, плотность {scale}");
     let mut buf = vec![Rgb8Pixel::default(); (w * h) as usize];
     let mut drawn = false;
@@ -86,6 +94,12 @@ fn main() {
         window.draw_if_needed(|renderer| {
             renderer.render(&mut buf, w as usize);
         });
+        // Кадр без капсулы сохраняем по PROBE_OUT: по нему сверка считает маску
+        // капсулы как разницу двух кадров, а не по яркости кромки на обоях.
+        if let Ok(path) = std::env::var("PROBE_OUT") {
+            let flat: Vec<u8> = buf.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
+            image::save_buffer(&path, &flat, w, h, image::ColorType::Rgb8).ok();
+        }
         let frame: Vec<u8> = buf.iter().flat_map(|p| [p.r, p.g, p.b, 255]).collect();
         // Как в APK: геометрия из Slint — в pt, кадр — в физических пикселях.
         let geom = (

@@ -7,36 +7,35 @@
 //! - глиф — **один** элемент по центру, 0.55…0.62 стороны, плотная заливка своим
 //!   цветом с вертикальным градиентом, без «стеклянных» слоёв и пятен-бликов.
 //!
-//! Прежний значок складывал два элемента (ящик + искра) и светился тёплым пятном:
-//! на 48 px это читалось «сундуком с кляксой», а кольцевая рамка — наклейкой.
-//! Сейчас один силуэт: рулон ткани в профиль — тело и светлый торец с сердечником.
+//! Глиф — мозг: две доли из долей-кругов и извилины-борозды. Цвет розовый, как у
+//! «Здоровья» в эталоне: на тёмном теле читается сразу, а жёлтый акцент остаётся
+//! за капсулой и кнопкой «Добавить ролик».
 //!
 //! Модуль отдаёт готовые растры для Android: обычный значок, слои адаптивного значка
 //! (фон и передний план в безопасной зоне 66%) и монохромный слой для тематических
 //! значков Android 13+.
 
 use skia_safe::{
-    surfaces, Color, Color4f, ColorType, ImageInfo, Paint, Point, RRect, Rect,
+    surfaces, Color, Color4f, ColorType, ImageInfo, Paint, PaintStyle, Path, PathBuilder, Point,
+    Rect,
 };
 
 use crate::tile::{argb, squircle, vertical, white};
 
-/// Акцент «Нейрогрузчика»: тот же жёлтый, что у активной вкладки капсулы.
-const ACCENT_HI: [u8; 3] = [0xFF, 0xE2, 0x96];
-const ACCENT: [u8; 3] = [0xF7, 0xB7, 0x3E];
-const ACCENT_LO: [u8; 3] = [0xDA, 0x86, 0x1B];
-/// Срез рулона светлее тела — как ткань на торце.
-const CUT_HI: [u8; 3] = [0xFF, 0xE8, 0xBC];
-const CUT_LO: [u8; 3] = [0xF6, 0xBC, 0x58];
-/// Сердечник (втулка) — цвет тела сквиркла: рулон полый.
-const CORE: [u8; 3] = [0x15, 0x15, 0x17];
+/// Мозг: светлая макушка, плотная середина, тёмное основание — как градиенты
+/// эталонных значков (у «Здоровья» сердце так же темнеет книзу).
+const BRAIN_HI: [u8; 3] = [0xFF, 0xB6, 0xC8];
+const BRAIN: [u8; 3] = [0xF2, 0x6D, 0x8F];
+const BRAIN_LO: [u8; 3] = [0xBE, 0x3C, 0x66];
+/// Борозда: тёмный розовый, а не чёрный — иначе знак рассыпается на куски.
+const BRAIN_FOLD: [u8; 3] = [0x8C, 0x24, 0x46];
 
 /// Значок целиком: сквиркл с фоном и глифом. Вне сквиркла — прозрачность.
 pub fn app_icon(size_px: u32) -> (u32, u32, Vec<u8>) {
     render(size_px, |canvas, size| {
         base(canvas, size, true);
         edges(canvas, size);
-        glyph(canvas, size / 2.0, size / 2.0, size * 0.86, false);
+        glyph(canvas, size / 2.0, size / 2.0, size * 0.86, false, true);
     })
 }
 
@@ -48,17 +47,17 @@ pub fn app_icon_background(size_px: u32) -> (u32, u32, Vec<u8>) {
     })
 }
 
-/// Передний план адаптивного значка: прозрачный фон, глиф в безопасной зоне.
+/// Передний план адаптивного значка: прозрачный фон, глиф в безопасной зоне 66%.
 pub fn app_icon_foreground(size_px: u32) -> (u32, u32, Vec<u8>) {
     render(size_px, |canvas, size| {
-        glyph(canvas, size / 2.0, size / 2.0, size * 0.72, false);
+        glyph(canvas, size / 2.0, size / 2.0, size * 0.70, false, false);
     })
 }
 
 /// Монохромный слой (Android 13+): белый глиф на прозрачном.
 pub fn app_icon_monochrome(size_px: u32) -> (u32, u32, Vec<u8>) {
     render(size_px, |canvas, size| {
-        glyph(canvas, size / 2.0, size / 2.0, size * 0.72, true);
+        glyph(canvas, size / 2.0, size / 2.0, size * 0.70, true, false);
     })
 }
 
@@ -132,101 +131,153 @@ fn edges(canvas: &skia_safe::Canvas, size: f32) {
     canvas.restore();
 }
 
-/// Глиф значка: один рулон ткани в профиль, по диагонали. Так он читается предметом,
-/// а не переключателем: горизонтальный «стадион» с торцом-кольцом на 48 px сливался
-/// с тумблером. Диагональ даёт и заполнение квадрата, как у эталонных значков.
-fn glyph(canvas: &skia_safe::Canvas, cx: f32, cy: f32, s: f32, mono: bool) {
+/// Глиф значка: мозг. Доли собраны из кругов (волнистый верх читается как
+/// извилины уже на 48 px), внутри — борозды и центральная щель.
+fn glyph(canvas: &skia_safe::Canvas, cx: f32, cy: f32, s: f32, mono: bool, shadow: bool) {
     canvas.save();
     canvas.translate((cx, cy));
-    canvas.rotate(-33.0, None);
-
-    // Тело: стадион вдоль оси X. Половина высоты 0.205 s, длина 0.62 s — глиф
-    // занимает ~0.62 диагонали, как широкие значки эталона (0.55…0.72).
-    let h = s * 0.205;
-    let back = -s * 0.310;
-    let face = s * 0.105;
-    let roll = RRect::new_rect_xy(Rect::from_ltrb(back, -h, face + h, h), h, h);
+    canvas.scale((s, s));
+    let body = brain_body();
+    let folds = brain_folds();
 
     if mono {
         let mut ink = Paint::default();
         ink.set_anti_alias(true);
         ink.set_color(white(1.0));
-        canvas.draw_rrect(roll, &ink);
+        canvas.draw_path(&body, &ink);
         let mut cut = Paint::default();
         cut.set_anti_alias(true);
+        cut.set_style(PaintStyle::Stroke);
+        cut.set_stroke_width(0.030);
+        cut.set_stroke_cap(skia_safe::paint::Cap::Round);
         cut.set_blend_mode(skia_safe::BlendMode::Clear);
-        canvas.draw_circle(Point::new(face, 0.0), h * 0.34, &cut);
+        canvas.draw_path(&folds, &cut);
         canvas.restore();
         return;
     }
 
-    // Тень под рулоном: у эталонных значков глиф лежит на теле с мягкой тенью.
-    let mut shadow = Paint::default();
-    shadow.set_anti_alias(true);
-    shadow.set_color(argb(0.40, [0, 0, 0]));
-    shadow.set_mask_filter(skia_safe::MaskFilter::blur(
-        skia_safe::BlurStyle::Normal,
-        s * 0.045,
-        None,
-    ));
-    canvas.save();
-    canvas.translate((0.0, s * 0.035));
-    canvas.draw_rrect(roll, &shadow);
-    canvas.restore();
+    // Тень под мозгом: у эталонных значков глиф лежит на теле с мягкой тенью.
+    // В слое адаптивного значка тени нет — её размытие выходит за безопасную зону.
+    if shadow {
+        let mut shade = Paint::default();
+        shade.set_anti_alias(true);
+        shade.set_color(argb(0.45, [0, 0, 0]));
+        shade.set_mask_filter(skia_safe::MaskFilter::blur(
+            skia_safe::BlurStyle::Normal,
+            0.045,
+            None,
+        ));
+        canvas.save();
+        canvas.translate((0.0, 0.035));
+        canvas.draw_path(&body, &shade);
+        canvas.restore();
+    }
 
-    // Тело рулона: градиент поперёк оси (свет сверху-слева).
-    let mut body = Paint::default();
-    body.set_anti_alias(true);
-    body.set_shader(vertical(
+    let mut fill = Paint::default();
+    fill.set_anti_alias(true);
+    fill.set_shader(vertical(
         &[
-            Color4f::from(argb(1.0, ACCENT_HI)),
-            Color4f::from(argb(1.0, ACCENT)),
-            Color4f::from(argb(1.0, ACCENT_LO)),
+            Color4f::from(argb(1.0, BRAIN_HI)),
+            Color4f::from(argb(1.0, BRAIN)),
+            Color4f::from(argb(1.0, BRAIN_LO)),
         ],
-        -h,
-        h,
+        -0.40,
+        0.40,
     ));
-    canvas.draw_rrect(roll, &body);
+    canvas.draw_path(&body, &fill);
 
-    // Светлая полоса вдоль тела — цилиндр без «стеклянных» слоёв.
+    // Борозды — только внутри силуэта: снаружи они бы висели в воздухе.
+    canvas.save();
+    canvas.clip_path(&body, skia_safe::ClipOp::Intersect, true);
+    let mut groove = Paint::default();
+    groove.set_anti_alias(true);
+    groove.set_style(PaintStyle::Stroke);
+    groove.set_stroke_width(0.032);
+    groove.set_stroke_cap(skia_safe::paint::Cap::Round);
+    groove.set_color(argb(0.50, BRAIN_FOLD));
+    canvas.draw_path(&folds, &groove);
+
+    // Блик сверху-слева: мягкое светлое пятно, как у эталонных значков.
     let mut sheen = Paint::default();
     sheen.set_anti_alias(true);
-    sheen.set_color(white(0.20));
-    canvas.save();
-    canvas.clip_rrect(roll, skia_safe::ClipOp::Intersect, true);
-    canvas.draw_rect(
-        Rect::from_ltrb(back + h * 0.35, -h * 0.66, face + h * 0.2, -h * 0.30),
-        &sheen,
-    );
-    canvas.restore();
-
-    // Торец: светлый круг ткани с кольцом намотки и тёмной втулкой.
-    let end = Point::new(face, 0.0);
-    let mut cut = Paint::default();
-    cut.set_anti_alias(true);
-    cut.set_shader(vertical(
-        &[
-            Color4f::from(argb(1.0, CUT_HI)),
-            Color4f::from(argb(1.0, CUT_LO)),
-        ],
-        -h,
-        h,
+    sheen.set_color(white(0.16));
+    sheen.set_mask_filter(skia_safe::MaskFilter::blur(
+        skia_safe::BlurStyle::Normal,
+        0.07,
+        None,
     ));
-    canvas.draw_circle(end, h, &cut);
-
-    let mut layers = Paint::default();
-    layers.set_anti_alias(true);
-    layers.set_style(skia_safe::PaintStyle::Stroke);
-    layers.set_stroke_width(s * 0.020);
-    layers.set_color(argb(0.30, ACCENT_LO));
-    canvas.draw_circle(end, h * 0.62, &layers);
-
-    let mut core = Paint::default();
-    core.set_anti_alias(true);
-    core.set_color(argb(1.0, CORE));
-    canvas.draw_circle(end, h * 0.32, &core);
+    canvas.draw_oval(Rect::from_xywh(-0.34, -0.44, 0.56, 0.34), &sheen);
+    canvas.restore();
 
     canvas.restore();
+}
+
+/// Силуэт мозга в долях стороны глифа: девять долей-кругов, мозжечок и ствол.
+/// Все обводы по часовой стрелке — при заливке они складываются в один силуэт.
+fn brain_body() -> Path {
+    let lobes = [
+        (-0.185, -0.075, 0.215),
+        (0.185, -0.075, 0.215),
+        (0.0, -0.160, 0.200),
+        (-0.145, 0.105, 0.200),
+        (0.145, 0.105, 0.200),
+        (0.0, 0.060, 0.235),
+        (-0.250, 0.040, 0.165),
+        (0.250, 0.040, 0.165),
+        (0.160, 0.255, 0.105),
+    ];
+    let mut b = PathBuilder::new();
+    for (x, y, r) in lobes {
+        b.add_oval(
+            Rect::from_xywh(x - r, y - r, 2.0 * r, 2.0 * r),
+            Some(skia_safe::PathDirection::CW),
+            0,
+        );
+    }
+    b.add_oval(
+        Rect::from_xywh(0.005, 0.185, 0.135, 0.155),
+        Some(skia_safe::PathDirection::CW),
+        0,
+    );
+    b.detach()
+}
+
+/// Извилины: центральная щель и по три борозды в каждой доле.
+fn brain_folds() -> Path {
+    let mut b = PathBuilder::new();
+    b.move_to(Point::new(0.0, -0.31));
+    b.cubic_to(
+        Point::new(0.035, -0.19),
+        Point::new(-0.035, -0.02),
+        Point::new(0.005, 0.13),
+    );
+    for side in [-1.0f32, 1.0] {
+        b.move_to(Point::new(side * 0.36, -0.12));
+        b.cubic_to(
+            Point::new(side * 0.28, -0.26),
+            Point::new(side * 0.14, -0.28),
+            Point::new(side * 0.06, -0.20),
+        );
+        b.move_to(Point::new(side * 0.40, 0.06));
+        b.cubic_to(
+            Point::new(side * 0.30, 0.16),
+            Point::new(side * 0.18, 0.14),
+            Point::new(side * 0.10, 0.20),
+        );
+        b.move_to(Point::new(side * 0.22, -0.02));
+        b.cubic_to(
+            Point::new(side * 0.14, 0.02),
+            Point::new(side * 0.16, 0.10),
+            Point::new(side * 0.26, 0.12),
+        );
+        b.move_to(Point::new(side * 0.13, -0.30));
+        b.cubic_to(
+            Point::new(side * 0.20, -0.24),
+            Point::new(side * 0.26, -0.20),
+            Point::new(side * 0.31, -0.24),
+        );
+    }
+    b.detach()
 }
 
 #[cfg(test)]
@@ -259,13 +310,9 @@ mod tests {
         assert_eq!(alpha(&at(&raster, 96, 8)), 255, "верх по центру — тело сквиркла");
     }
 
-    /// Пиксели глифа: плотный янтарный или светлый торец.
+    /// Пиксели глифа: розовый мозг — красного заметно больше зелёного.
     fn is_glyph(p: [u8; 4]) -> bool {
-        p[3] > 200 && p[0] > 170 && p[1] > 100 && p[2] < 190
-    }
-
-    fn is_dark(p: [u8; 4]) -> bool {
-        p[3] > 200 && p[0] < 80 && p[1] < 80 && p[2] < 80
+        p[3] > 200 && p[0] > 150 && p[2] > 80 && p[0] as i16 - p[1] as i16 > 40
     }
 
     fn glyph_mask(raster: &(u32, u32, Vec<u8>)) -> (u32, u32, u32, u32, usize) {
@@ -316,35 +363,32 @@ mod tests {
         assert!(above[0] < 70 && above[1] < 70, "над глифом фон {above:?}");
     }
 
-    /// Сердечник в торце — тёмная втулка, окружённая светлой тканью со всех сторон.
-    /// Фон тоже тёмный, поэтому проверяем именно окружение: у фона соседей нет.
+    /// Извилины: поперёк середины мозга яркость проседает — борозды видны,
+    /// и центральная щель идёт по центру значка.
     #[test]
-    fn торец_с_сердечником() {
+    fn извилины_видны_и_по_центру() {
         let raster = app_icon(256);
-        let mut hole = None;
-        for y in 16..240u32 {
-            for x in 16..240u32 {
-                if !is_dark(at(&raster, x, y)) {
-                    continue;
-                }
-                let side = [(-16i32, 0i32), (16, 0), (0, -16), (0, 16)];
-                let lit = side
-                    .iter()
-                    .filter(|(dx, dy)| {
-                        let p = at(&raster, (x as i32 + dx) as u32, (y as i32 + dy) as u32);
-                        p[3] > 200 && p[0] > 200
-                    })
-                    .count();
-                if lit == 4 {
-                    hole = Some((x, y));
-                    break;
-                }
-            }
-            if hole.is_some() {
-                break;
+        let row = 108u32;
+        let luma = |p: [u8; 4]| 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32;
+        let mut lo = (f32::MAX, 0u32);
+        let mut hi = 0.0f32;
+        for x in 60..196u32 {
+            let l = luma(at(&raster, x, row));
+            hi = hi.max(l);
+            if l < lo.0 {
+                lo = (l, x);
             }
         }
-        assert!(hole.is_some(), "втулка должна быть тёмной дыркой внутри торца");
+        assert!(
+            hi - lo.0 > 22.0,
+            "борозд не видно: перепад {:.1} по строке {row}",
+            hi - lo.0
+        );
+        assert!(
+            (lo.1 as i32 - 128).abs() <= 16,
+            "центральная щель смещена: самая тёмная точка x={}",
+            lo.1
+        );
     }
 
     #[test]
@@ -367,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn монохромный_слой_белый_с_полым_сердечником() {
+    fn монохромный_слой_белый_с_вырезанными_бороздами() {
         let raster = app_icon_monochrome(216);
         assert_eq!(alpha(&at(&raster, 4, 4)), 0, "фон прозрачный");
         let light = (20..196u32)
@@ -375,25 +419,25 @@ mod tests {
             .filter(|(x, y)| at(&raster, *x, *y) == [255, 255, 255, 255])
             .count();
         assert!(light > 4000, "белый силуэт должен быть плотным: {light} пикселей");
-        // Полость втулки: прозрачная точка, вокруг которой со всех сторон белое.
-        let mut hole = None;
+        // Борозда: прозрачная точка, вокруг которой со всех сторон белое.
+        let mut groove = None;
         for y in 24..192u32 {
             for x in 24..192u32 {
                 if alpha(&at(&raster, x, y)) < 40
-                    && alpha(&at(&raster, x + 12, y)) == 255
-                    && alpha(&at(&raster, x - 12, y)) == 255
-                    && alpha(&at(&raster, x, y + 12)) == 255
-                    && alpha(&at(&raster, x, y - 12)) == 255
+                    && alpha(&at(&raster, x + 8, y)) == 255
+                    && alpha(&at(&raster, x - 8, y)) == 255
+                    && alpha(&at(&raster, x, y + 8)) == 255
+                    && alpha(&at(&raster, x, y - 8)) == 255
                 {
-                    hole = Some((x, y));
+                    groove = Some((x, y));
                     break;
                 }
             }
-            if hole.is_some() {
+            if groove.is_some() {
                 break;
             }
         }
-        assert!(hole.is_some(), "в монохроме втулка должна быть вырезана");
+        assert!(groove.is_some(), "в монохроме борозды должны быть вырезаны");
     }
 
     #[test]

@@ -236,14 +236,16 @@ fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
 
 /// Глиф в поле 30 pt: масштаб от плитки, единая толщина штриха, круглые концы.
 /// Три рулона лёжа (требование владельца 02.01.2027): длина, толщина и ряды.
-/// Поле глифа в долях плитки: рисунок внутри поля занимает ~0.85, то есть ~0.75
-/// стороны — по замеру эталонных значков дока (глиф 0.60…0.87 стороны плитки,
-/// среднее 0.74). Прежние 0.74 поля давали 0.60: иконки были мельче эталонных.
-const GLYPH_FIELD: f32 = 0.88;
-const ROLL_LEN: f32 = 23.4;
-const ROLL_D: f32 = 6.6;
-const ROLL_X0: f32 = 3.3;
-const ROLL_Y: [f32; 3] = [4.7, 11.7, 18.7];
+/// Поле глифа в долях плитки. 0.74 — вариант v0.26.0: владелец вернул его,
+/// потому что крупные знаки (поле 0.88) читались грубее эталонных. Тело плитки
+/// при этом остаётся по замеру v0.26.1 — меняется только цветная часть.
+const GLYPH_FIELD: f32 = 0.74;
+const ROLL_LEN: f32 = 23.0;
+const ROLL_D: f32 = 7.4;
+const ROLL_X0: f32 = 3.5;
+const ROLL_Y: [f32; 3] = [2.6, 11.3, 20.0];
+/// Ширина видимого торца рулона: намотка смотрит вправо, торец сжат перспективой.
+const ROLL_FACE: f32 = ROLL_D * 0.62;
 
 fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
     let k = size_px / tile.size_pt;
@@ -282,33 +284,55 @@ fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
     ));
     glyph_shapes(canvas, tile.glyph, &halo);
     glyph_shapes(canvas, tile.glyph, &paint);
-    glyph_details(canvas, tile, &paint);
+    glyph_details(canvas, tile);
     canvas.restore();
 }
 
 /// Детали внутри глифа: кольца намотки и сердечники. Рисуются после силуэта,
 /// поэтому дырки не режут плитку насквозь, а закрашиваются телом плитки.
-fn glyph_details(canvas: &skia_safe::Canvas, tile: Tile, ink: &Paint) {
+fn glyph_details(canvas: &skia_safe::Canvas, tile: Tile) {
     match tile.glyph {
         Glyph::Rolls => {
-            let mut void = Paint::default();
-            void.set_anti_alias(true);
-            void.set_color(argb(1.0, [0x14, 0x14, 0x16]));
-            // Верхний срез светлее тела и сердечник-втулка внутри него.
-            let mut face = ink.clone();
-            face.set_shader(None);
-            face.set_color(argb(0.40, tinted(tile.tint, 1.15)));
+            // Торец рулона: светлый срез ткани, два витка намотки и тёмная втулка.
+            // Раньше здесь был плоский овал с точкой — на экране читалось батарейкой.
+            let mut face = Paint::default();
+            face.set_anti_alias(true);
+            face.set_color(argb(1.0, tinted(tile.tint, 1.18)));
+            let mut ring = Paint::default();
+            ring.set_anti_alias(true);
+            ring.set_style(PaintStyle::Stroke);
+            ring.set_stroke_width(0.45);
+            ring.set_color(argb(0.55, tinted(tile.tint, 0.62)));
+            let mut core = Paint::default();
+            core.set_anti_alias(true);
+            core.set_color(argb(1.0, [0x14, 0x14, 0x16]));
+            let mut seam = Paint::default();
+            seam.set_anti_alias(true);
+            seam.set_style(PaintStyle::Stroke);
+            seam.set_stroke_width(0.4);
+            seam.set_color(argb(0.35, tinted(tile.tint, 0.45)));
             for y in ROLL_Y {
-                let end = Rect::from_xywh(ROLL_X0 + ROLL_LEN - ROLL_D, y, ROLL_D, ROLL_D);
-                canvas.draw_oval(end, &face);
+                let cx = ROLL_X0 + ROLL_LEN - ROLL_FACE / 2.0;
                 canvas.draw_oval(
-                    Rect::from_xywh(
-                        ROLL_X0 + ROLL_LEN - ROLL_D / 2.0 - 1.35,
-                        y + ROLL_D / 2.0 - 1.35,
-                        2.7,
-                        2.7,
-                    ),
-                    &void,
+                    Rect::from_xywh(cx - ROLL_FACE / 2.0, y, ROLL_FACE, ROLL_D),
+                    &face,
+                );
+                canvas.draw_oval(
+                    Rect::from_xywh(cx - ROLL_FACE * 0.34, y + ROLL_D * 0.19, ROLL_FACE * 0.68, ROLL_D * 0.62),
+                    &ring,
+                );
+                canvas.draw_oval(
+                    Rect::from_xywh(cx - ROLL_FACE * 0.18, y + ROLL_D * 0.35, ROLL_FACE * 0.36, ROLL_D * 0.30),
+                    &ring,
+                );
+                canvas.draw_oval(
+                    Rect::from_xywh(cx - ROLL_FACE * 0.13, y + ROLL_D * 0.40, ROLL_FACE * 0.26, ROLL_D * 0.20),
+                    &core,
+                );
+                canvas.draw_line(
+                    Point::new(cx - ROLL_FACE / 2.0, y + 0.5),
+                    Point::new(cx - ROLL_FACE / 2.0, y + ROLL_D - 0.5),
+                    &seam,
                 );
             }
         }
@@ -561,15 +585,15 @@ mod tests {
             ys[1] - ys[0] > 20 && ys[2] - ys[1] > 20,
             "ряды рулонов слиплись: {blobs:?}"
         );
-        // Втулка — у правого торца: тёмное пятно в 8.4 pt правее центра рулона.
+        // Втулка — в центре торца: тёмное пятно внутри светлого среза намотки.
         let fac = w as f32 * GLYPH_FIELD / 30.0;
-        let dx = (8.4 * fac) as u32;
-        for (cx, cy) in blobs {
-            let hole = px(&rgba, w, cx + dx, cy);
+        let origin = (w as f32 - w as f32 * GLYPH_FIELD) / 2.0;
+        let core_x = (origin + (ROLL_X0 + ROLL_LEN - ROLL_FACE / 2.0) * fac) as u32;
+        for (_, cy) in blobs {
+            let hole = px(&rgba, w, core_x, cy);
             assert!(
                 hole[0] < 60 && hole[1] < 60,
-                "у торца ({},{cy}) должна быть полая втулка: {hole:?}",
-                cx + dx
+                "у торца ({core_x},{cy}) должна быть полая втулка: {hole:?}"
             );
         }
     }
