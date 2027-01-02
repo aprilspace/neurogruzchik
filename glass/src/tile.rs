@@ -152,9 +152,9 @@ pub fn dock_tile(tile: Tile) -> (u32, u32, Vec<u8>) {
     // лежит блик капсулы, он добавляет ~11 единиц яркости. Цель — тело плитки
     // 31 сверху и 15 снизу, как у эталона (home-dark-1.jpg).
     let base = if tile.active {
-        [0x29, 0x29, 0x2C]
+        [0x21, 0x21, 0x24]
     } else {
-        [0x1D, 0x1D, 0x1D]
+        [0x15, 0x15, 0x15]
     };
     let low = if tile.active {
         [0x14, 0x14, 0x16]
@@ -213,11 +213,11 @@ fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
     let mut shade = Paint::default();
     shade.set_style(PaintStyle::Stroke);
     shade.set_anti_alias(true);
-    shade.set_stroke_width(2.4 * px * 2.0);
-    shade.set_color(Color::from_argb(70, 0, 0, 0));
+    shade.set_stroke_width(2.4 * px * 1.3);
+    shade.set_color(Color::from_argb(24, 0, 0, 0));
     shade.set_mask_filter(skia_safe::MaskFilter::blur(
         skia_safe::BlurStyle::Normal,
-        2.4 * px * 0.6,
+        2.4 * px * 0.45,
         None,
     ));
     canvas.save();
@@ -238,7 +238,7 @@ fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
     spec.set_shader(vertical_stops(
         &[
             Color4f::from(white(sheen_top)),
-            Color4f::from(white(sheen_top * 0.34)),
+            Color4f::from(white(sheen_top * 0.22)),
             Color4f::from(white(sheen_top * 0.04)),
             Color4f::from(white(sheen_top * 0.04)),
             Color4f::from(white(sheen_top * 0.12)),

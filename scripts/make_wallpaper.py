@@ -22,6 +22,7 @@ import math
 import sys
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageFilter
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -176,7 +177,7 @@ def calibrate(img):
 # столбец и подгонка умела только осветлять — из-за этого стекло на x=640 было 47
 # при эталонных 32 сверху и 44 снизу: у эталона тело имеет вертикальную структуру
 # (край лепестка идёт по диагонали), одной строкой её не описать.
-DOCK_BAND = (0.873, 0.985)
+DOCK_BAND = (0.855, 0.990)
 REF_CAP_X0, REF_CAP_X1 = 39.5, 1241.0
 REF_PAD, REF_TILE_W, REF_GAP = 54.0, 210.0, 84.5
 # Прямоугольники плиток с запасом на кромку и тень: их значения — не тело капсулы.
@@ -241,47 +242,51 @@ def ref_body_rows(width, height, y0, y1):
     return out
 
 
+def _box_blur(a, r):
+    """Прямоугольное размытие через накопленные суммы: PIL не умеет BoxBlur по F."""
+    out = a
+    for axis in (0, 1):
+        c = np.cumsum(out, axis=axis)
+        pad = [(0, 0), (0, 0)]
+        pad[axis] = (r + 1, r)
+        c = np.pad(c, pad, mode="edge")
+        n = out.shape[axis]
+        hi = np.take(c, np.arange(2 * r + 1, 2 * r + 1 + n), axis=axis)
+        lo = np.take(c, np.arange(0, n), axis=axis)
+        out = (hi - lo) / (2 * r + 1)
+    return out
+
+
 def calibrate_dock(img):
     """Низ под капсулой подгоняем к телу эталона по двум осям. Плитки эталона
     исключены из цели, поэтому их тени в фон не запекаются."""
-    ip = img.load()
     y0, y1 = int(H * DOCK_BAND[0]), int(H * DOCK_BAND[1])
     rows = ref_body_rows(W, H, y0, y1)
-    gain = Image.new("L", (W, y1 - y0))
-    gp = gain.load()
-    for j, target in enumerate(rows):
-        if target is None:
-            continue
-        y = y0 + j
-        for x in range(W):
-            p = ip[x, y]
-            cur = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
-            g = (target[x] + 2.0) / (cur + 2.0)
-            gp[x, j] = int(max(0.55, min(1.60, g)) * 128)
-    gain = gain.filter(ImageFilter.BoxBlur(12))
+    tgt = np.array([r if r is not None else [np.nan] * W for r in rows], float)
+    if np.isnan(tgt).all():
+        return img
+    cur = np.asarray(img.convert("RGB"), float)[y0:y1].copy()
+    lum = 0.2126 * cur[:, :, 0] + 0.7152 * cur[:, :, 1] + 0.0722 * cur[:, :, 2]
+    ok = ~np.isnan(tgt)
+    tgt = np.where(ok, tgt, lum)
+    gain = np.clip((tgt + 2.0) / (lum + 2.0), 0.25, 6.0)
+    gain = _box_blur(gain, 12)
     # Стекло размывает обои ещё раз, поэтому подъём предварительно подостряем:
     # иначе яркое пятно тела (эталон 75 на x=1000) размывается до 57.
-    soft = gain.filter(ImageFilter.BoxBlur(10))
-    gp, sp = gain.load(), soft.load()
-    for j in range(y1 - y0):
-        for x in range(W):
-            v = gp[x, j] + 0.9 * (gp[x, j] - sp[x, j])
-            gp[x, j] = max(0, min(255, int(v)))
-    gp = gain.load()
-    fade0, fade1 = int(H * 0.860), int(H * 0.880)
-    for y in range(fade0, H):
-        t = min(1.0, (y - fade0) / (fade1 - fade0))
-        t = t * t * (3 - 2 * t)
-        for x in range(W):
-            j = min(max(0, y - y0), y1 - y0 - 1)
-            g = 1.0 + (gp[x, j] / 128.0 - 1.0) * t
-            p = ip[x, y]
-            ip[x, y] = (
-                max(0, min(255, int(p[0] * g))),
-                max(0, min(255, int(p[1] * g))),
-                max(0, min(255, int(p[2] * g))),
-            )
-    return img
+    gain = np.clip(gain + 0.9 * (gain - _box_blur(gain, 10)), 0.2, 8.0)
+
+    fade0, fade1 = int(H * 0.838), int(H * 0.856)
+    t = np.ones((H - fade0, 1))
+    span = max(1, fade1 - fade0)
+    ramp = np.clip((np.arange(H - fade0)) / span, 0.0, 1.0)
+    t[:, 0] = ramp * ramp * (3 - 2 * ramp)
+    g = np.ones((H, W))
+    g[y0:y1] = gain
+    g[y1:] = gain[-1]
+    g[fade0:] = 1.0 + (g[fade0:] - 1.0) * t
+    out = np.asarray(img.convert("RGB"), float)
+    out = np.clip(out * g[:, :, None], 0, 255).astype(np.uint8)
+    return Image.fromarray(out, "RGB")
 
 
 def main():
