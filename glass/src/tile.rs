@@ -152,19 +152,19 @@ pub fn dock_tile(tile: Tile) -> (u32, u32, Vec<u8>) {
     // лежит блик капсулы, он добавляет ~11 единиц яркости. Цель — тело плитки
     // 31 сверху и 15 снизу, как у эталона (home-dark-1.jpg).
     let base = if tile.active {
-        [0x21, 0x21, 0x24]
+        [0x1D, 0x1D, 0x20]
     } else {
-        [0x15, 0x15, 0x15]
+        [0x1B, 0x1B, 0x1B]
     };
     let low = if tile.active {
-        [0x14, 0x14, 0x16]
+        [0x0F, 0x0F, 0x11]
     } else {
         [0x0D, 0x0D, 0x0D]
     };
     let mid = if tile.active {
-        [0x23, 0x23, 0x26]
+        [0x1D, 0x1D, 0x20]
     } else {
-        [0x18, 0x18, 0x18]
+        [0x1A, 0x1A, 0x1A]
     };
     fill.set_shader(vertical(
         &[

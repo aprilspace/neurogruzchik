@@ -177,8 +177,9 @@ def calibrate(img):
 # столбец и подгонка умела только осветлять — из-за этого стекло на x=640 было 47
 # при эталонных 32 сверху и 44 снизу: у эталона тело имеет вертикальную структуру
 # (край лепестка идёт по диагонали), одной строкой её не описать.
-DOCK_BAND = (0.855, 0.990)
+DOCK_BAND = (0.800, 0.995)
 REF_CAP_X0, REF_CAP_X1 = 39.5, 1241.0
+REF_CAP_Y0, REF_CAP_Y1 = 2434.0, 2747.0
 REF_PAD, REF_TILE_W, REF_GAP = 54.0, 210.0, 84.5
 # Прямоугольники плиток с запасом на кромку и тень: их значения — не тело капсулы.
 REF_TILE_Y = (2487.0, 2697.0)
@@ -211,12 +212,14 @@ def ref_body_rows(width, height, y0, y1):
     for y in range(y0, y1):
         yr = min(rh - 1, int(y * rh / height))
         row = [None] * width
+        in_capsule = REF_CAP_Y0 <= yr <= REF_CAP_Y1
         for x in range(width):
             xr = x * rw / width
-            if not (REF_CAP_X0 <= xr <= REF_CAP_X1):
-                continue
-            if any(_in_tile(xr, yr, tx, REF_TILE_W) for tx, _w in boxes):
-                continue
+            if in_capsule:
+                if not (REF_CAP_X0 <= xr <= REF_CAP_X1):
+                    continue
+                if any(_in_tile(xr, yr, tx, REF_TILE_W) for tx, _w in boxes):
+                    continue
             p = px[min(rw - 1, int(xr)), yr]
             row[x] = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
         known = [x for x, v in enumerate(row) if v is not None]
@@ -275,7 +278,7 @@ def calibrate_dock(img):
     # иначе яркое пятно тела (эталон 75 на x=1000) размывается до 57.
     gain = np.clip(gain + 0.9 * (gain - _box_blur(gain, 10)), 0.2, 8.0)
 
-    fade0, fade1 = int(H * 0.838), int(H * 0.856)
+    fade0, fade1 = int(H * 0.780), int(H * 0.802)
     t = np.ones((H - fade0, 1))
     span = max(1, fade1 - fade0)
     ramp = np.clip((np.arange(H - fade0)) / span, 0.0, 1.0)
@@ -289,6 +292,37 @@ def calibrate_dock(img):
     return Image.fromarray(out, "RGB")
 
 
+def _tile_mask(width, height, scale_x, scale_y):
+    """Плитки дока в координатах кадра: под ними обои не видны, остаток не считаем."""
+    m = np.zeros((height, width), bool)
+    yy, xx = np.mgrid[0:height, 0:width]
+    for tx in (93.0, 388.0, 683.0, 978.0):
+        x0, y0, w0, h0, r = tx * scale_x, 2487.0 * scale_y, 210.0 * scale_x, 210.0 * scale_y, 62.0 * scale_x
+        cx = np.clip(xx, x0 + r, x0 + w0 - r)
+        cy = np.clip(yy, y0 + r, y0 + h0 - r)
+        m |= ((xx - cx) ** 2 + (yy - cy) ** 2) <= r * r
+    return m
+
+
+def apply_residual(img, render_path):
+    """Второй проход: остаток готового кадра. Стекло добавляет яркость сверху
+    капсулы и снизу, поэтому подгонка по одним обоям давала дымку +13."""
+    ren = Image.open(render_path).convert("RGB")
+    fw, fh = ren.size
+    r = np.asarray(ren, float)
+    ref = np.asarray(Image.open(REF).convert("RGB").resize((fw, fh), Image.LANCZOS), float)
+    rl = 0.2126 * ref[:, :, 0] + 0.7152 * ref[:, :, 1] + 0.0722 * ref[:, :, 2]
+    ol = 0.2126 * r[:, :, 0] + 0.7152 * r[:, :, 1] + 0.0722 * r[:, :, 2]
+    mask = _tile_mask(fw, fh, fw / 1280.0, fh / 2788.0)
+    delta = np.where(mask, 0.0, np.clip(rl - ol, -45, 45))
+    y0, y1 = int(fh * DOCK_BAND[0]), int(fh * DOCK_BAND[1])
+    band = np.zeros_like(delta)
+    band[y0:y1] = _box_blur(delta[y0:y1], 10)
+    d = Image.fromarray(band.astype(np.float32), "F").resize((W, H), Image.BILINEAR)
+    out = np.asarray(img.convert("RGB"), float) + np.asarray(d, float)[:, :, None]
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGB")
+
+
 def main():
     out = Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else OUT
     if "--base" in sys.argv:
@@ -297,8 +331,10 @@ def main():
     else:
         img = calibrate(render())
     img = calibrate_dock(img)
+    if "--render" in sys.argv:
+        img = apply_residual(img, sys.argv[sys.argv.index("--render") + 1])
     out.parent.mkdir(parents=True, exist_ok=True)
-    img.filter(ImageFilter.GaussianBlur(0.6)).save(out, quality=94)
+    img.save(out, quality=94)
     print(f"обои: {out} ({img.size[0]}×{img.size[1]})")
 
 
