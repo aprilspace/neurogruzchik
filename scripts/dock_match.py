@@ -194,6 +194,68 @@ def render(out, probe, notiles):
                    env={**os.environ, **env, "TILES": "0"})
 
 
+COLLAGE = ROOT / "docs" / "screens" / "preview"
+# Кроп дока в кадре 1280×2788: капсула и плитки целиком, с полями под тень.
+DOCK_CROP = (20, 2400, 1260, 2790)
+
+
+def _label(im, text):
+    from PIL import ImageDraw, ImageFont
+
+    draw = ImageDraw.Draw(im)
+    font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 22)
+    draw.rectangle((0, 0, 12 + int(draw.textlength(text, font=font)), 32), fill=(0, 0, 0))
+    draw.text((6, 4), text, font=font, fill=(240, 240, 240))
+
+
+def collage(path):
+    """Склейка «эталон / было / стало» — обязательный артефакт правки интерфейса.
+
+    `было` берётся из прошлого `dock-after.png`: он же перезаписывается текущим
+    кадром, поэтому следующая правка снова получит честное «до».
+    """
+    from PIL import Image
+
+    if not REF_SCREEN.exists():
+        print("склейка: нет эталона, пропущено")
+        return
+    COLLAGE.mkdir(parents=True, exist_ok=True)
+    ref = Image.open(REF_SCREEN).convert("RGB").crop(DOCK_CROP)
+    after = Image.open(path).convert("RGB")
+    now = after.crop(DOCK_CROP)
+    was_path = COLLAGE / "dock-after.png"
+    was = Image.open(was_path).convert("RGB") if was_path.exists() else ref
+    tag = subprocess.run(["git", "describe", "--tags", "--abbrev=0"], cwd=ROOT,
+                         capture_output=True, text=True).stdout.strip()
+    ref.save(COLLAGE / "dock-ref.png")
+    was.save(COLLAGE / "dock-before.png")
+    now.save(was_path)
+    after.save(COLLAGE / "screen-after.jpg", quality=92)
+
+    width = 620
+    k = width / (DOCK_CROP[2] - DOCK_CROP[0])
+    height = int((DOCK_CROP[3] - DOCK_CROP[1]) * k)
+    rows = [("эталон", ref), (f"было {tag}" if tag else "было", was), ("стало", now)]
+    out = Image.new("RGB", (width, (height + 10) * len(rows)), (8, 8, 10))
+    for i, (name, img) in enumerate(rows):
+        tile = img.resize((width, height), Image.LANCZOS)
+        _label(tile, name)
+        out.paste(tile, (0, i * (height + 10)))
+    out.save(COLLAGE / "dock-compare.png")
+    print(f"склейка: {COLLAGE / 'dock-compare.png'} (было {tag or '—'})")
+    # Ссылки в отчёт владельцу — готовыми, чтобы не собирать их руками каждый раз.
+    remote = subprocess.run(["git", "remote", "get-url", "origin"], cwd=ROOT,
+                            capture_output=True, text=True).stdout.strip()
+    slug = remote.rsplit("github.com", 1)[-1].strip(":/").removesuffix(".git")
+    if slug:
+        base = f"https://github.com/{slug}/blob/main/docs/screens/preview"
+        print("ссылки для отчёта:")
+        print(f"  эталон, кроп дока: {base}/dock-ref.png")
+        print(f"  было ({tag or 'прошлый кадр'}): {base}/dock-before.png")
+        print(f"  стало: {base}/dock-after.png")
+        print(f"  склейка: {base}/dock-compare.png")
+
+
 def main():
     if len(sys.argv) > 3:
         path, probe, notiles = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -223,6 +285,7 @@ def main():
         print("— разница с эталоном по капсуле —")
         for k, v in compare(path, probe, notiles).items():
             print(f"{k:24} {v:8.3f}")
+    collage(path)
     sys.exit(1 if bad else 0)
 
 

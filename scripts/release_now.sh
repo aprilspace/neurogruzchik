@@ -36,6 +36,16 @@ echo "== 1/6 тесты"
 bash scripts/dev_test.sh || exit 1
 bash scripts/test_stamp.sh || exit 1
 
+# Правило владельца: правка интерфейса выходит только со свежей склейкой
+# «эталон / было / стало». Без этого регрессию видно уже после релиза.
+if [ -n "$(git status --porcelain -- glass app/ui tools/preview)" ] &&
+   [ -z "$(git status --porcelain -- docs/screens/preview/dock-compare.png)" ] &&
+   [ -z "${NG_SKIP_COLLAGE:-}" ]; then
+  echo "ОТКАЗ: правки интерфейса без свежей склейки дока."
+  echo "Запусти python3 scripts/dock_match.py (он обновит docs/screens/preview/) и повтори."
+  exit 1
+fi
+
 echo "== 2/6 коммит незакоммиченного"
 if [ -n "$(git status --porcelain)" ]; then
   git add -A || exit 1
