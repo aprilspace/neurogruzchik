@@ -232,6 +232,12 @@ fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
 }
 
 /// Глиф в поле 30 pt: масштаб от плитки, единая толщина штриха, круглые концы.
+/// Три рулона лёжа (требование владельца 02.01.2027): длина, толщина и ряды.
+const ROLL_LEN: f32 = 23.4;
+const ROLL_D: f32 = 6.6;
+const ROLL_X0: f32 = 3.3;
+const ROLL_Y: [f32; 3] = [4.7, 11.7, 18.7];
+
 fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
     let k = size_px / tile.size_pt;
     // Поле глифа 0.74 плитки: рисунок внутри поля занимает ~0.8, то есть ~0.59
@@ -281,17 +287,25 @@ fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
 fn glyph_details(canvas: &skia_safe::Canvas, tile: Tile, ink: &Paint) {
     match tile.glyph {
         Glyph::Rolls => {
-            let void = Paint::default(); // тело плитки: сердечник рулона полый
-            let mut void = void;
+            let mut void = Paint::default();
             void.set_anti_alias(true);
             void.set_color(argb(1.0, [0x14, 0x14, 0x16]));
-            let mut ring = ink.clone();
-            ring.set_style(PaintStyle::Stroke);
-            ring.set_stroke_width(0.9);
-            ring.set_color(argb(0.45, tile.tint));
-            for (cx, cy) in [(9.6f32, 9.8f32), (20.4, 20.2)] {
-                canvas.draw_circle(Point::new(cx, cy), 3.9, &ring);
-                canvas.draw_circle(Point::new(cx, cy), 1.9, &void);
+            // Верхний срез светлее тела и сердечник-втулка внутри него.
+            let mut face = ink.clone();
+            face.set_shader(None);
+            face.set_color(argb(0.40, tinted(tile.tint, 1.15)));
+            for y in ROLL_Y {
+                let end = Rect::from_xywh(ROLL_X0 + ROLL_LEN - ROLL_D, y, ROLL_D, ROLL_D);
+                canvas.draw_oval(end, &face);
+                canvas.draw_oval(
+                    Rect::from_xywh(
+                        ROLL_X0 + ROLL_LEN - ROLL_D / 2.0 - 1.35,
+                        y + ROLL_D / 2.0 - 1.35,
+                        2.7,
+                        2.7,
+                    ),
+                    &void,
+                );
             }
         }
         _ => {}
@@ -327,11 +341,16 @@ fn glyph_shapes(canvas: &skia_safe::Canvas, glyph: Glyph, paint: &Paint) {
             }
         }
         Glyph::Rolls => {
-            // Два рулона торцом: светлый срез, кольцо намотки и тёмный сердечник.
-            // Прежние три «цилиндра стоймя» читались столбиками, а не рулонами;
-            // торец с сердечником — тот же образ, что у значка приложения.
-            for (cx, cy) in [(9.6f32, 9.8f32), (20.4, 20.2)] {
-                canvas.draw_circle(Point::new(cx, cy), 6.6, paint);
+            // Три рулона в ряд по горизонтали (требование владельца 02.01.2027):
+            // тело-цилиндр и верхний срез с сердечником. Ряд из трёх читается
+            // «роликами» и на 24 px, в отличие от пары кругов по диагонали.
+            for y in ROLL_Y {
+                let body = RRect::new_rect_xy(
+                    Rect::from_xywh(ROLL_X0, y, ROLL_LEN, ROLL_D),
+                    ROLL_D / 2.0,
+                    ROLL_D / 2.0,
+                );
+                canvas.draw_rrect(body, paint);
             }
         }
         Glyph::Tasks => {
@@ -480,7 +499,7 @@ mod tests {
     /// ткани акцента, в центре каждой — тёмная дырка. Прежние три столбика дырок не
     /// имели, две «таблетки» читались розеткой.
     #[test]
-    fn ролики_это_два_торца_с_втулкой() {
+    fn ролики_это_три_рулона_лёжа_со_втулкой() {
         let (w, _, rgba) = dock_tile(Tile {
             size_pt: 65.24,
             scale: 3.0,
@@ -523,12 +542,28 @@ mod tests {
                 }
             }
         }
-        assert_eq!(blobs.len(), 2, "роликов должно быть два: {blobs:?}");
+        assert_eq!(blobs.len(), 3, "рулонов должно быть три: {blobs:?}");
+        // Лежат друг над другом: центры на одной вертикали, ряды разнесены по высоте.
+        let xs: Vec<u32> = blobs.iter().map(|b| b.0).collect();
+        assert!(
+            xs.iter().all(|x| x.abs_diff(xs[0]) <= 2),
+            "рулоны не в столбик: {blobs:?}"
+        );
+        let mut ys: Vec<u32> = blobs.iter().map(|b| b.1).collect();
+        ys.sort();
+        assert!(
+            ys[1] - ys[0] > 20 && ys[2] - ys[1] > 20,
+            "ряды рулонов слиплись: {blobs:?}"
+        );
+        // Втулка — у правого торца: тёмное пятно в 8.4 pt правее центра рулона.
+        let fac = w as f32 * 0.74 / 30.0;
+        let dx = (8.4 * fac) as u32;
         for (cx, cy) in blobs {
-            let hole = px(&rgba, w, cx, cy);
+            let hole = px(&rgba, w, cx + dx, cy);
             assert!(
                 hole[0] < 60 && hole[1] < 60,
-                "в центре торца ({cx},{cy}) должна быть полая втулка: {hole:?}"
+                "у торца ({},{cy}) должна быть полая втулка: {hole:?}",
+                cx + dx
             );
         }
     }

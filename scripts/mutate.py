@@ -16,6 +16,13 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 MUTATIONS = [
+    # 0.26.0 — ползунок плавности (R8.2)
+    ("ползунок не влияет на переходы экранов", 'app/ui/app.slint',
+     "property <duration> page_ms: 500ms * root.anim;",
+     "property <duration> page_ms: 500ms;"),
+    ("плавность не сохраняется в склад", 'app/src/lib.rs',
+     "                s.state.board.territory.settings.anim = level;",
+     "                let _ = level;"),
     # 0.13.0 — остаток QA 0.12.1
     ("счётчики кнопки перепутаны: у кучи считаем ячейку", 'app/src/lib.rs',
      "    if at.storage == StorageKind::Rack {\n        (open, 0)",

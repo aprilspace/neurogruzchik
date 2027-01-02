@@ -264,15 +264,15 @@ pub struct Settings {
     /// Подписи под иконками капсулы нижней навигации.
     #[serde(default = "default_nav_labels")]
     pub nav_labels: bool,
-    /// Плавные анимации интерфейса: переходы экранов, появление капсулы, кросс-фейд
-    /// иконок дока. Выключено — интерфейс переключается мгновенно (для слабого железа).
-    #[serde(default = "default_smooth")]
-    pub smooth: bool,
+    /// Плавность анимаций, 0.1…2.0: длительность = базовая (§15.4) × значение.
+    /// 1.0 — значения Apple, 0.1 — «почти мгновенно», 2.0 — «излишне медленно» (R8.2).
+    #[serde(default = "default_anim")]
+    pub anim: f64,
 }
 
-fn default_smooth() -> bool {
-    // Включено: без анимаций смена экрана выглядит рывком (§23.11).
-    true
+fn default_anim() -> f64 {
+    // 1.0 — базовые значения §15: без них смена экрана выглядит рывком (§23.11).
+    1.0
 }
 
 fn default_nav_labels() -> bool {
@@ -305,6 +305,18 @@ fn default_descent_seconds() -> f64 {
     12.0
 }
 
+impl Settings {
+    /// Уровень плавности в допустимых границах: файл склада мог быть правлен руками.
+    pub fn anim_clamped(&self) -> f64 {
+        self.anim.clamp(0.1, 2.0)
+    }
+
+    /// Длительность анимации: база §15.4 × плавность, пол 12 мс и потолок 1200 мс.
+    pub fn anim_ms(&self, base_ms: f64) -> f64 {
+        (base_ms * self.anim_clamped()).clamp(12.0, 1200.0)
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -316,7 +328,7 @@ impl Default for Settings {
             autotrain: default_autotrain(),
             autotrain_limit_mb: default_autotrain_limit_mb(),
             nav_labels: default_nav_labels(),
-            smooth: default_smooth(),
+            anim: default_anim(),
         }
     }
 }
@@ -485,20 +497,54 @@ impl std::hash::Hash for Roll {
 
 #[cfg(test)]
 mod tests {
-    /// Плавные анимации включены по умолчанию, а старый файл склада без поля
-    /// `smooth` читается как включённый: настройка не должна ломать загрузку.
+    /// Плавность по умолчанию — 100 % (значения §15), старый файл склада без поля
+    /// `anim` читается так же; поле `smooth` из v0.25.0 не ломает чтение.
     #[test]
-    fn плавность_анимаций_включена_по_умолчанию() {
+    fn плавность_анимаций_сто_процентов_по_умолчанию() {
         let s = super::Settings::default();
-        assert!(s.smooth);
+        assert!((s.anim - 1.0).abs() < 1e-9);
         let old = r#"{"walk_speed_m_per_min": 60.0}"#;
         let parsed: super::Settings = serde_json::from_str(old).expect("старый файл склада");
-        assert!(parsed.smooth, "без поля smooth анимации остаются включёнными");
-        let mut off = super::Settings::default();
-        off.smooth = false;
-        let json = serde_json::to_string(&off).expect("сериализация");
+        assert_eq!(parsed.anim, 1.0, "без поля anim плавность остаётся 100 %");
+        let legacy = r#"{"anim": 0.35, "smooth": false}"#;
+        let from_legacy: super::Settings =
+            serde_json::from_str(legacy).expect("файл v0.25.0 с smooth");
+        assert_eq!(from_legacy.anim, 0.35);
+        let mut half = super::Settings::default();
+        half.anim = 0.4;
+        let json = serde_json::to_string(&half).expect("сериализация");
         let back: super::Settings = serde_json::from_str(&json).expect("чтение");
-        assert!(!back.smooth, "выключенная настройка не сохраняется");
+        assert_eq!(back.anim, 0.4, "уровень плавности сохраняется");
+    }
+
+    #[test]
+    fn плавность_ограничена_десятой_и_двойкой() {
+        let mut s = super::Settings::default();
+        s.anim = 2.5;
+        assert_eq!(s.anim_clamped(), 2.0);
+        s.anim = 0.0;
+        assert_eq!(s.anim_clamped(), 0.1, "нуля нет: отклик остаётся всегда");
+        s.anim = -0.3;
+        assert_eq!(s.anim_clamped(), 0.1);
+        s.anim = 0.42;
+        assert_eq!(s.anim_clamped(), 0.42);
+    }
+
+    /// Длительность для ползунка: значение §15 умножается на уровень плавности,
+    /// 0 % — ровно ноль (без анимаций), выше 100 % не замедляем.
+    #[test]
+    fn длительность_анимации_масштабируется_уровнем() {
+        let mut s = super::Settings::default();
+        assert_eq!(s.anim_ms(120.0), 120.0);
+        s.anim = 0.5;
+        assert_eq!(s.anim_ms(120.0), 60.0);
+        s.anim = 0.1;
+        assert_eq!(s.anim_ms(500.0), 50.0, "10 % — почти мгновенно");
+        assert_eq!(s.anim_ms(120.0), 12.0, "отклик не исчезает совсем");
+        s.anim = 2.0;
+        assert_eq!(s.anim_ms(500.0), 1000.0, "200 % — излишне медленно");
+        s.anim = 7.0;
+        assert_eq!(s.anim_ms(500.0), 1000.0);
     }
 
     #[test]

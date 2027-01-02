@@ -654,6 +654,62 @@ component GlassDock inherits Rectangle {
     }
 }
 
+// Ползунок плавности анимаций (R8.2): диапазон 10…200 % от базы §15.4.
+// Пороги «перебора» отмечены двумя статичными засечками (35 % и 160 %) — без анимаций
+// и таймеров: ручка следует за пальцем, ничего не перерисовывается по расписанию.
+component AnimSlider inherits Rectangle {
+    in property <float> value: 1.0;
+    property <float> frac: Math.max(0.0, Math.min(1.0, (root.value - 0.1) / 1.9));
+    callback changed(float);
+    height: 34px;
+    background: transparent;
+    track := Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 6px;
+        border-radius: 3px;
+        background: #22384C;
+        Rectangle {
+            width: parent.width * root.frac;
+            height: parent.height;
+            border-radius: 3px;
+            background: #F2C14E;
+        }
+    }
+    tick_fast := Rectangle {
+        x: parent.width * 0.1316;
+        y: (parent.height - self.height) / 2;
+        width: 1px;
+        height: 10px;
+        background: #4A5C70;
+    }
+    tick_slow := Rectangle {
+        x: parent.width * 0.7895;
+        y: (parent.height - self.height) / 2;
+        width: 1px;
+        height: 10px;
+        background: #4A5C70;
+    }
+    knob := Rectangle {
+        x: (parent.width - self.width) * root.frac;
+        y: (parent.height - self.height) / 2;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: #F7F9FC;
+        drop-shadow-color: #00000055;
+        drop-shadow-blur: 4px;
+        drop-shadow-offset-y: 1px;
+    }
+    ta := TouchArea {
+        moved => {
+            root.changed(0.1 + Math.max(0.0, Math.min(1.0, self.mouse-x / self.width)) * 1.9);
+        }
+        clicked => {
+            root.changed(0.1 + Math.max(0.0, Math.min(1.0, self.mouse-x / self.width)) * 1.9);
+        }
+    }
+}
+
 export component MainWindow inherits Window {
     title: "Нейрогрузчик";
     background: #0F2A43;
@@ -673,12 +729,15 @@ export component MainWindow inherits Window {
     in-out property <image> dock_tile2_on;
     in-out property <image> dock_tile3_on;
     // «Плавные анимации» (§23.11): выключено — интерфейс переключается без задержек.
-    in-out property <bool> smooth: true;
-    callback smooth_set(bool);
-    property <duration> page_ms: root.smooth ? 260ms : 1ms;
-    property <duration> dock_ms: root.smooth ? 260ms : 1ms;
-    property <duration> press_ms: root.smooth ? 120ms : 1ms;
-    property <duration> tile_fade_ms: root.smooth ? 180ms : 1ms;
+    // Плавность анимаций 0…1 из настроек: длительность = база §15.4 × уровень.
+    // 100 % — значения Apple, 0 % — без анимаций (R8.2).
+    in-out property <float> anim: 1.0;
+    property <int> anim_pct: round(root.anim * 100);
+    callback anim_set(float);
+    property <duration> page_ms: 500ms * root.anim;
+    property <duration> dock_ms: 500ms * root.anim;
+    property <duration> press_ms: 120ms * root.anim;
+    property <duration> tile_fade_ms: 200ms * root.anim;
     // Размер плитки в пунктах: Rust рисует растр ровно в этих пикселях, поэтому
     // иконка не зависит от плотности и от ширины экрана.
     out property <float> dock_tile_pt: (root.dock_h / 1px) * 0.660;
@@ -994,6 +1053,10 @@ export component MainWindow inherits Window {
     // Снимок для стекла (`glass_probe`) гасит капсулу мгновенно, иначе она попадёт
     // в кадр под собственное стекло.
     property <float> dock_fade: root.show_nav && !root.glass_probe ? 1.0 : 0.0;
+    // Анимируемая копия: видимость и сдвиг ведутся ею, иначе `visible` гаснет в тот же
+    // кадр, что и запрос, и уход капсулы получается мгновенным (жалоба владельца 02.01.2027).
+    property <float> dock_fade_anim: root.dock_fade;
+    animate dock_fade_anim { duration: root.dock_ms; easing: ease-out; }
 
     Timer {
         interval: 1000ms;
@@ -1098,6 +1161,9 @@ export component MainWindow inherits Window {
         // ---- Основная область ----
         if (root.screen != 12 && root.screen != 14) : ScrollView {
             vertical-stretch: 1;
+            // Стекло капсулы должно видеть, что под ним, поэтому прокрутка его обновляет,
+            // но с ограничением частоты в Rust: иначе пересборка штампов на каждом кадре
+            // давала рывки (жалоба владельца 02.01.2027).
             changed viewport-y => { root.dock_refresh(); }
             // Прямой VerticalLayout внутри ScrollView: высота содержимого считается по layout,
             // поэтому прокрутка работает на всех экранах (список роликов, задания и т.д.).
@@ -1588,12 +1654,42 @@ export component MainWindow inherits Window {
                             bh: 62px;
                             clicked => { root.nav_labels_set(!root.nav_labels); }
                         }
-                        BigBtn {
-                            label: root.smooth ? "Плавные анимации: вкл" : "Плавные анимации: выкл";
-                            sub: "переходы экранов, появление капсулы и отклик иконок";
-                            kind: root.smooth ? 1 : 4;
-                            bh: 62px;
-                            clicked => { root.smooth_set(!root.smooth); }
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                font-family: "Inter";
+                                letter-spacing: -0.18px;
+                                text: root.anim <= 0.001 ? "\{root.anim_pct} % — без анимаций" : "Плавность анимаций: \{root.anim_pct} %";
+                                color: #F7F9FC;
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+                            AnimSlider {
+                                value: root.anim;
+                                changed(v) => { root.anim_set(v); }
+                            }
+                            HorizontalLayout {
+                                Text {
+                                    font-family: "Inter";
+                                    text: "почти мгновенно";
+                                    color: #6F8199;
+                                    font-size: 11px;
+                                }
+                                Rectangle { horizontal-stretch: 1; background: transparent; }
+                                Text {
+                                    font-family: "Inter";
+                                    text: "излишне медленно";
+                                    color: #6F8199;
+                                    font-size: 11px;
+                                }
+                            }
+                            Text {
+                                font-family: "Inter";
+                                text: "скорость переходов экранов, капсулы и отклика иконок";
+                                color: #A9C0D8;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
                         }
                         if (!root.expert) : Text {
                             font-family: "Inter";
@@ -2335,12 +2431,11 @@ export component MainWindow inherits Window {
     // и сдвиг вниз ведёт `dock_fade`, поэтому появление и уход идут плавно.
     GlassDock {
         x: root.dock_left;
-        y: root.dock_top + (1 - root.dock_fade) * 14px;
+        y: root.dock_top + (1 - root.dock_fade_anim) * 14px;
         width: root.dock_w;
         height: root.dock_h;
-        opacity: root.dock_fade;
-        visible: root.dock_fade > 0.002;
-        animate opacity, y { duration: root.dock_ms; easing: ease-out; }
+        opacity: root.dock_fade_anim;
+        visible: root.dock_fade_anim > 0.002;
         fade_ms: root.tile_fade_ms;
         press_ms: root.press_ms;
         material: root.glass_nav;

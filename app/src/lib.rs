@@ -1643,7 +1643,7 @@ impl Controller {
 
         // Подписи капсулы навигации — настройка «Ещё».
         ui.set_nav_labels(b.territory.settings.nav_labels);
-        ui.set_smooth(b.territory.settings.smooth);
+        ui.set_anim(b.territory.settings.anim_clamped() as f32);
 
         // Настройки (эксперт).
         let s = &b.territory.settings;
@@ -4074,7 +4074,19 @@ impl Controller {
         // стекло по живому кадру — только там, где есть Skia (S2).
         {
             let cc = c.clone();
+            let last_refresh = std::cell::Cell::new(
+                std::time::Instant::now() - std::time::Duration::from_secs(1),
+            );
             ui.on_dock_refresh(move || {
+                // Прокрутка шлёт viewport-y каждый кадр: пересборка штампов и снимок
+                // стекла чаще 8 раз в секунду не нужны и давали рывки.
+                let now = std::time::Instant::now();
+                if now.duration_since(last_refresh.get())
+                    < std::time::Duration::from_millis(DOCK_REFRESH_MS)
+                {
+                    return;
+                }
+                last_refresh.set(now);
                 let s = cc.borrow();
                 refresh_dock_tiles(&s.ui);
                 #[cfg(target_os = "android")]
@@ -4085,11 +4097,12 @@ impl Controller {
         // Подписи под иконками капсулы и плавность анимаций в модели склада.
         {
             let cc = c.clone();
-            ui.on_smooth_set(move |on| {
+            ui.on_anim_set(move |level| {
                 let mut s = cc.borrow_mut();
-                s.state.board.territory.settings.smooth = on;
+                let level = (level as f64).clamp(0.1, 2.0);
+                s.state.board.territory.settings.anim = level;
                 let _ = s.state.persist();
-                s.ui.set_smooth(on);
+                s.ui.set_anim(level as f32);
             });
             let cc = c.clone();
             ui.on_nav_labels_set(move |on| {
@@ -4581,8 +4594,8 @@ mod tests {
         assert!(screens >= 17, "экранов стало меньше: {screens}");
         assert_eq!(fades, screens, "не у каждого экрана есть проявление");
         assert!(
-            ui.contains("property <duration> page_ms: root.smooth ? 260ms : 1ms;"),
-            "длительность перехода не связана с настройкой плавности"
+            ui.contains("property <duration> page_ms: 500ms * root.anim;"),
+            "длительность перехода не связана с ползунком плавности"
         );
         assert!(ui.contains("property <float> page_anim: 1.0;"), "нет page_anim");
         assert!(
@@ -4591,27 +4604,61 @@ mod tests {
         );
     }
 
-    /// Плавность анимаций — настройка: выключенная, она гасит все длительности,
-    /// и интерфейс переключается без задержек (§23.7).
+    /// Ползунок плавности (R8.2): все длительности считаются от root.anim,
+    /// в «Ещё» стоит ползунок, а не выключатель, и 0 % даёт ноль.
     #[test]
-    fn плавность_анимаций_отключается_настройкой() {
+    fn ползунок_плавности_связан_с_длительностями() {
         let ui = include_str!("../ui/app.slint");
-        for name in ["page_ms", "dock_ms", "press_ms", "tile_fade_ms"] {
+        for (name, base) in [
+            ("page_ms", "500ms"),
+            ("dock_ms", "500ms"),
+            ("press_ms", "120ms"),
+            ("tile_fade_ms", "200ms"),
+        ] {
             assert!(
-                ui.contains(&format!("property <duration> {name}: root.smooth ?")),
-                "длительность {name} не зависит от настройки"
-            );
-            assert!(
-                ui.contains(name) && ui.contains(": 1ms;"),
-                "у {name} нет мгновенного значения"
+                ui.contains(&format!("property <duration> {name}: {base} * root.anim;")),
+                "длительность {name} не считается от ползунка"
             );
         }
-        assert!(ui.contains("callback smooth_set(bool);"), "нет callback настройки");
+        assert!(ui.contains("callback anim_set(float);"), "нет callback ползунка");
+        assert!(ui.contains("in-out property <float> anim: 1.0;"), "нет настройки плавности");
+        assert!(ui.contains("component AnimSlider inherits Rectangle {"), "нет ползунка");
+        assert!(ui.contains("root.anim_set(v);"), "ползунок не связан с настройкой");
         assert!(
-            ui.contains("root.smooth ? \"Плавные анимации: вкл\" : \"Плавные анимации: выкл\""),
-            "в «Ещё» нет переключателя плавности"
+            ui.contains("Плавность анимаций: \\{root.anim_pct} %"),
+            "нет подписи с процентами"
         );
-        assert!(ui.contains("in-out property <bool> smooth: true;"), "нет настройки smooth");
+        assert!(!ui.contains("callback smooth_set(bool);"), "старый выключатель остался");
+        assert!(ui.contains("(root.value - 0.1) / 1.9"), "ползунок не 10…200 %");
+    }
+
+    /// Гейт спеки: числа из R8.2 и код обязаны совпадать. Правишь одно — краснеет тест,
+    /// поэтому спека и ползунок не расходятся молча (§23.13).
+    #[test]
+    fn спека_ползунка_совпадает_с_кодом() {
+        let spec = include_str!("../../docs/UI27_REQUIREMENTS.md");
+        let ui = include_str!("../ui/app.slint");
+        for needle in [
+            "### R8.2. Слайдер плавности в настройках",
+            "пороги где уже перебор можно отметить ненавязчиво",
+            "10…200 %",
+            "По умолчанию 100 %",
+            "засечки на треке — 35 %",
+            "почти мгновенно",
+            "излишне медленно",
+        ] {
+            assert!(spec.contains(needle), "в R8.2 нет «{needle}»");
+        }
+        for needle in [
+            "property <duration> page_ms: 500ms * root.anim;",
+            "property <duration> press_ms: 120ms * root.anim;",
+            "property <duration> tile_fade_ms: 200ms * root.anim;",
+            "(root.value - 0.1) / 1.9",
+            "tick_fast := Rectangle {",
+            "tick_slow := Rectangle {",
+        ] {
+            assert!(ui.contains(needle), "в коде нет «{needle}» из R8.2");
+        }
     }
 
     /// Смена вкладки в капсуле — кросс-фейд: активная плитка лежит поверх обычной
@@ -4632,22 +4679,50 @@ mod tests {
         );
     }
 
-    /// Капсула появляется и уходит плавно: она создаётся всегда, а видимость ведёт
-    /// `dock_fade`. Снимок для стекла гасит её мгновенно, иначе она попадёт в кадр.
+    /// Капсула появляется и уходит плавно: создаётся всегда, а видимость, сдвиг и
+    /// прозрачность ведёт анимируемая копия `dock_fade_anim` (требование владельца
+    /// 02.01.2027 — обратная анимация, не только появление).
     #[test]
-    fn капсула_появляется_плавно() {
+    fn капсула_появляется_и_уходит_плавно() {
         let ui = include_str!("../ui/app.slint");
         assert!(
             ui.contains("property <float> dock_fade: root.show_nav && !root.glass_probe ? 1.0 : 0.0;"),
             "нет плавного появления капсулы"
         );
         assert!(
-            ui.contains("animate opacity, y { duration: root.dock_ms; easing: ease-out; }"),
-            "капсула не анимируется"
+            ui.contains("property <float> dock_fade_anim: root.dock_fade;")
+                && ui.contains("animate dock_fade_anim { duration: root.dock_ms; easing: ease-out; }"),
+            "нет анимируемой копии видимости: уход капсулы будет мгновенным"
+        );
+        assert!(
+            ui.contains("opacity: root.dock_fade_anim;")
+                && ui.contains("visible: root.dock_fade_anim > 0.002;")
+                && ui.contains("y: root.dock_top + (1 - root.dock_fade_anim) * 14px;"),
+            "прозрачность, видимость и сдвиг должны идти от анимируемой копии"
+        );
+        assert!(
+            !ui.contains("opacity: root.dock_fade;"),
+            "капсула снова гасится мгновенно по неанимируемому свойству"
         );
         assert!(
             !ui.contains("if (root.show_nav && !root.glass_probe) : GlassDock {"),
             "капсула всё ещё создаётся по условию: исчезновение будет мгновенным"
+        );
+    }
+
+    /// Прокрутка обновляет стекло капсулы, но не чаще 8 раз в секунду: без ограничения
+    /// пересборка штампов на каждом кадре давала рывки (жалоба владельца 02.01.2027).
+    #[test]
+    fn прокрутка_обновляет_капсулу_с_ограничением_частоты() {
+        let ui = include_str!("../ui/app.slint");
+        assert!(
+            ui.contains("changed viewport-y => { root.dock_refresh(); }"),
+            "стекло капсулы не видит прокрутку"
+        );
+        assert!(ui.contains("ScrollView {"), "прокрутка пропала");
+        assert!(
+            include_str!("lib.rs").contains("const DOCK_REFRESH_MS: u64 = 120;"),
+            "нет ограничения частоты пересборки дока"
         );
     }
 
@@ -5981,6 +6056,9 @@ fn install_glass(ui: &MainWindow) {
 /// Плитки капсулы: сквиркл-маска §11.2, стеклянная заливка, кромка и глиф рисуются
 /// Skia сразу в пикселях экрана. Поэтому иконка одинаково чёткая на 2x…3.5x, край
 /// не «мылится» растягиванием, а от GPU ничего не зависит — путь растра на CPU.
+/// Минимальный шаг между пересборками дока при прокрутке: 120 мс ≈ 8 раз в секунду.
+const DOCK_REFRESH_MS: u64 = 120;
+
 fn refresh_dock_tiles(ui: &MainWindow) {
     let scale = ui.window().scale_factor();
     let size_pt = ui.get_dock_tile_pt();
