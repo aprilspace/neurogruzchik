@@ -56,9 +56,22 @@ fn main() {
     // Плитки-иконки капсулы: та же функция, что в APK (glass::dock_tile), поэтому
     // превью показывает настоящий растр и настоящие края.
     let tile_pt = ui.get_dock_tile_pt();
+    // Те же доли раскладки, что в app.slint: по ним плитка знает свой угол в кадре
+    // и ставит контрольные точки владельца.
+    let tile_origin = |index: usize| -> (f32, f32) {
+        let w = ui.get_dock_w() * scale;
+        let tile = w * 0.1748;
+        let pad = w * 0.0445;
+        let gap = w * 0.0706;
+        (
+            ui.get_dock_left() * scale + pad + index as f32 * (tile + gap),
+            ui.get_dock_top() * scale + (ui.get_dock_h() * scale - tile) / 2.0,
+        )
+    };
     let active = ui.get_dock_active();
     let make = |glyph: glass::Glyph, tint: [u8; 3], index: i32| {
         let (tw, th, rgba) = glass::dock_tile(glass::Tile {
+            origin: tile_origin(index as usize),
             size_pt: tile_pt,
             scale,
             glyph,
@@ -77,6 +90,13 @@ fn main() {
         ui.set_dock_tile3(make(glass::Glyph::More, [0xBF, 0x5A, 0xF2], 3));
     }
     println!("плитки: {tile_pt:.2} pt, плотность {scale}");
+    println!(
+        "док: left {:.2} top {:.2} w {:.2} h {:.2} pt",
+        ui.get_dock_left(),
+        ui.get_dock_top(),
+        ui.get_dock_w(),
+        ui.get_dock_h()
+    );
     let mut buf = vec![Rgb8Pixel::default(); (w * h) as usize];
     let mut drawn = false;
     window.draw_if_needed(|renderer| {

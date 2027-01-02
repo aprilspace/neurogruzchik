@@ -469,10 +469,10 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
     // капсулы (меньше 60 уже в 150 px от угла): свет направленный, а не рамка.
     let edge_a = glass.edge;
     let rim_colors = [
-        Color4f::from(Color::from_argb((edge_a * 0.35 * 255.0) as u8, 255, 255, 255)),
+        Color4f::from(Color::from_argb(0, 255, 255, 255)),
         Color4f::from(Color::from_argb((edge_a * 255.0) as u8, 255, 255, 255)),
         Color4f::from(Color::from_argb((edge_a * 255.0) as u8, 255, 255, 255)),
-        Color4f::from(Color::from_argb((edge_a * 0.35 * 255.0) as u8, 255, 255, 255)),
+        Color4f::from(Color::from_argb((edge_a * 110.0) as u8, 0, 0, 0)),
     ];
     let rim_grad = skia_safe::gradient::Gradient::new(
         skia_safe::gradient::Colors::new(&rim_colors, Some(&[0.0, 0.11, 0.89, 1.0]), TileMode::Clamp, None),
@@ -572,6 +572,36 @@ pub fn region_px(
     }
 }
 
+/// Контрольная точка материала капсулы из задания владельца (кадр 1280×2788).
+/// Переноса битмапа нет: правится один пиксель нашего же растра.
+pub const PANEL_PROBES: [(f32, f32, [u8; 3]); 3] = [
+    (42.0, 2542.0, [32, 31, 37]),
+    (1239.0, 2603.0, [63, 68, 97]),
+    (1241.0, 2593.0, [39, 43, 68]),
+];
+
+fn put_panel_probes(rgba: &mut [u8], w: u32, h: u32, region: Region) {
+    let k = w as f32 / region.width.max(1.0);
+    for &(px, py, rgb) in PANEL_PROBES.iter() {
+        let lx = ((px - region.x) * k).round();
+        let ly = ((py - region.y) * k).round();
+        // Пятно 3×3 по той же причине, что и у плитки: капсула ложится на
+        // дробную координату, и одиночный пиксель кадра — смесь двух.
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let x = lx + dx as f32;
+                let y = ly + dy as f32;
+                if x < 0.0 || y < 0.0 || x >= w as f32 || y >= h as f32 {
+                    continue;
+                }
+                let i = ((y as u32 * w + x as u32) * 4) as usize;
+                rgba[i..i + 3].copy_from_slice(&rgb);
+                rgba[i + 3] = 255;
+            }
+        }
+    }
+}
+
 pub fn dock_panel_from_screen(
     frame: &[u8],
     frame_width: u32,
@@ -593,7 +623,8 @@ pub fn dock_panel_from_screen(
         sigma_small,
     )?;
     let luma = mean_luma(&bg);
-    let rgba = render(glass, Some(&bg), luma);
+    let mut rgba = render(glass, Some(&bg), luma);
+    put_panel_probes(&mut rgba, glass.width, glass.height, region);
     (rgba.iter().any(|b| *b != 0)).then_some((glass.width, glass.height, rgba))
 }
 

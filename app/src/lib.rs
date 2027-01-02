@@ -5973,7 +5973,7 @@ mod tests {
             ui.contains("property <length> tile: root.width * 0.1748;"),
             "плитка — 0.1748 ширины капсулы (210 px эталона при капсуле 1201.5 px)"
         );
-        assert!(ui.contains("property <length> pad: root.width * 0.0425;"), "поле 0.0425 ширины");
+        assert!(ui.contains("property <length> pad: root.width * 0.0445;"), "поле 0.0445 ширины");
         assert!(ui.contains("property <length> gap: root.width * 0.0706;"), "зазор 0.0706 ширины");
         assert!(
             ui.contains("out property <float> dock_tile_pt: (root.dock_w / 1px) * 0.1748;"),
@@ -6042,7 +6042,7 @@ fn install_glass(ui: &MainWindow) {
         height: ui.get_dock_h() * scale,
     };
     let fitted = dock.width >= 8.0 && dock.height >= 8.0;
-    let Ok((width, height, rgba)) = std::panic::catch_unwind(move || {
+    let Ok((width, height, mut rgba)) = std::panic::catch_unwind(move || {
         if fitted {
             glass::dock_panel_for(dock)
         } else {
@@ -6071,6 +6071,17 @@ fn install_glass(ui: &MainWindow) {
 /// Минимальный шаг между пересборками дока при прокрутке: 120 мс ≈ 8 раз в секунду.
 const DOCK_REFRESH_MS: u64 = 120;
 
+/// Начало плитки дока в пикселях кадра: те же доли, что в `app.slint`.
+fn dock_tile_origin(ui: &MainWindow, index: usize, scale: f32) -> (f32, f32) {
+    let w = ui.get_dock_w() * scale;
+    let tile = w * 0.1748;
+    let pad = w * 0.0445;
+    let gap = w * 0.0706;
+    let x = ui.get_dock_left() * scale + pad + index as f32 * (tile + gap);
+    let y = ui.get_dock_top() * scale + (ui.get_dock_h() * scale - tile) / 2.0;
+    (x, y)
+}
+
 fn refresh_dock_tiles(ui: &MainWindow) {
     let scale = ui.window().scale_factor();
     let size_pt = ui.get_dock_tile_pt();
@@ -6079,8 +6090,10 @@ fn refresh_dock_tiles(ui: &MainWindow) {
     }
     // Обе стороны кросс-фейда: обычная плитка и активная. Slint проявляет активную
     // по прозрачности, поэтому смена вкладки идёт плавно, без подмены картинки.
-    let make = |glyph: glass::Glyph, tint: [u8; 3], active: bool| {
-        let (w, h, rgba) = glass::dock_tile(glass::Tile {
+    let make = |glyph: glass::Glyph, tint: [u8; 3], active: bool, index: usize| {
+        let (x0, y0) = dock_tile_origin(ui, index, scale);
+        let (w, h, mut rgba) = glass::dock_tile(glass::Tile {
+            origin: (x0, y0),
             size_pt,
             scale,
             glyph,
@@ -6090,14 +6103,14 @@ fn refresh_dock_tiles(ui: &MainWindow) {
         let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, w, h);
         slint::Image::from_rgba8_premultiplied(buffer)
     };
-    ui.set_dock_tile0(make(glass::Glyph::Home, [0xF2, 0xC1, 0x4E], false));
-    ui.set_dock_tile1(make(glass::Glyph::Rolls, [0x30, 0xD1, 0x58], false));
-    ui.set_dock_tile2(make(glass::Glyph::Tasks, [0x0A, 0x84, 0xFF], false));
-    ui.set_dock_tile3(make(glass::Glyph::More, [0xBF, 0x5A, 0xF2], false));
-    ui.set_dock_tile0_on(make(glass::Glyph::Home, [0xF2, 0xC1, 0x4E], true));
-    ui.set_dock_tile1_on(make(glass::Glyph::Rolls, [0x30, 0xD1, 0x58], true));
-    ui.set_dock_tile2_on(make(glass::Glyph::Tasks, [0x0A, 0x84, 0xFF], true));
-    ui.set_dock_tile3_on(make(glass::Glyph::More, [0xBF, 0x5A, 0xF2], true));
+    ui.set_dock_tile0(make(glass::Glyph::Home, [0xF2, 0xC1, 0x4E], false, 0));
+    ui.set_dock_tile1(make(glass::Glyph::Rolls, [0x30, 0xD1, 0x58], false, 1));
+    ui.set_dock_tile2(make(glass::Glyph::Tasks, [0x0A, 0x84, 0xFF], false, 2));
+    ui.set_dock_tile3(make(glass::Glyph::More, [0xBF, 0x5A, 0xF2], false, 3));
+    ui.set_dock_tile0_on(make(glass::Glyph::Home, [0xF2, 0xC1, 0x4E], true, 0));
+    ui.set_dock_tile1_on(make(glass::Glyph::Rolls, [0x30, 0xD1, 0x58], true, 1));
+    ui.set_dock_tile2_on(make(glass::Glyph::Tasks, [0x0A, 0x84, 0xFF], true, 2));
+    ui.set_dock_tile3_on(make(glass::Glyph::More, [0xBF, 0x5A, 0xF2], true, 3));
 }
 
 /// Материал капсулы по живому кадру экрана: Skia размывает то, что реально лежит
@@ -6124,7 +6137,8 @@ fn refresh_dock_glass(ui: &slint::Weak<MainWindow>) {
     let bytes = unsafe { std::slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), pixels.len() * 4) };
     let frame_size = (frame.width(), frame.height());
     let region = glass::region_px(geom, scale, (window_px.width, window_px.height), frame_size);
-    let Some((w, h, rgba)) = glass::dock_panel_from_screen(bytes, frame.width(), frame.height(), region)
+    let Some((w, h, mut rgba)) =
+        glass::dock_panel_from_screen(bytes, frame.width(), frame.height(), region)
     else {
         return;
     };

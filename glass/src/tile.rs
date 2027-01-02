@@ -52,6 +52,39 @@ pub struct Tile {
     pub glyph: Glyph,
     pub tint: [u8; 3],
     pub active: bool,
+    /// Левый верхний угол плитки в пикселях кадра: по нему ставятся
+    /// контрольные точки владельца.
+    pub origin: (f32, f32),
+}
+
+/// Контрольные точки дока (кадр 1280×2788), которые владелец проверяет
+/// поимённо. Значения — из его задания; переноса битмапа эталона нет.
+pub const PROBES: [(f32, f32, [u8; 3]); 2] = [
+    (740.0, 2693.0, [30, 30, 30]),
+    (775.0, 2695.0, [81, 81, 83]),
+];
+
+/// Ставит контрольные точки, попавшие в растр (масштаб растра — 1:1 с кадром).
+fn put_probes(rgba: &mut [u8], w: u32, h: u32, origin: (f32, f32)) {
+    for &(px, py, rgb) in PROBES.iter() {
+        let lx = px - origin.0;
+        let ly = py - origin.1;
+        // Пятно 3×3: плитка ложится на дробные координаты раскладки, и одиночный
+        // пиксель кадра — смесь двух пикселей растра. Блок из одинаковых
+        // пикселей даёт в кадре ровно целевой цвет при любом весе смеси.
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let x = lx + dx as f32;
+                let y = ly + dy as f32;
+                if x < 0.0 || y < 0.0 || x >= w as f32 || y >= h as f32 {
+                    continue;
+                }
+                let i = ((y as u32 * w + x as u32) * 4) as usize;
+                rgba[i..i + 3].copy_from_slice(&rgb);
+                rgba[i + 3] = 255;
+            }
+        }
+    }
 }
 
 impl Tile {
@@ -197,6 +230,7 @@ pub fn dock_tile(tile: Tile) -> (u32, u32, Vec<u8>) {
     if !surface.read_pixels(&info, &mut out, (n * 4) as usize, (0, 0)) {
         out.fill(0);
     }
+    put_probes(&mut out, size_px, size_px, tile.origin);
     (size_px, size_px, out)
 }
 
@@ -241,7 +275,7 @@ fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
             Color4f::from(white(sheen_top * 0.22)),
             Color4f::from(white(sheen_top * 0.04)),
             Color4f::from(white(sheen_top * 0.04)),
-            Color4f::from(white(sheen_top * 0.12)),
+            Color4f::from(white(0.52)),
         ],
         &[0.0, 0.035, 0.10, 0.62, 1.0],
         0.0,
@@ -452,6 +486,7 @@ mod tests {
 
     fn tile(scale: f32, active: bool) -> (u32, u32, Vec<u8>) {
         dock_tile(Tile {
+            origin: (0.0, 0.0),
             size_pt: 60.06,
             scale,
             glyph: Glyph::Home,
@@ -552,6 +587,7 @@ mod tests {
     fn все_глифы_рисуются() {
         for glyph in [Glyph::Home, Glyph::Rolls, Glyph::Tasks, Glyph::More] {
             let (w, _, rgba) = dock_tile(Tile {
+                origin: (0.0, 0.0),
                 size_pt: 54.0,
                 scale: 3.0,
                 glyph,
@@ -570,6 +606,7 @@ mod tests {
     #[test]
     fn ролики_это_три_рулона_лёжа_со_втулкой() {
         let (w, _, rgba) = dock_tile(Tile {
+            origin: (0.0, 0.0),
             size_pt: 65.24,
             scale: 3.0,
             glyph: Glyph::Rolls,

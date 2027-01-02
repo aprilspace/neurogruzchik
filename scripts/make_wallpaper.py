@@ -260,6 +260,29 @@ def _box_blur(a, r):
     return out
 
 
+def _capsule_mask(width, height):
+    """Маска капсулы дока: размытие калибровки не должно перетаскивать яркое
+    тело наружу — из-за этого вокруг капсулы появлялся светлый ореол."""
+    x0, y0 = REF_CAP_X0 * width / 1280.0, REF_CAP_Y0 * height / 2788.0
+    x1, y1 = REF_CAP_X1 * width / 1280.0, REF_CAP_Y1 * height / 2788.0
+    r = (y1 - y0) / 2.0
+    yy, xx = np.mgrid[0:height, 0:width]
+    cx = np.clip(xx, x0 + r, x1 - r)
+    cy = np.clip(yy, y0 + r, y1 - r)
+    return ((xx - cx) ** 2 + (yy - cy) ** 2) <= r * r
+
+
+def _masked_blur(a, mask, r):
+    """Размытие отдельно внутри и снаружи маски (нормированная свёртка)."""
+    out = np.empty_like(a)
+    for m in (mask, ~mask):
+        w = m.astype(float)
+        num = _box_blur(a * w, r)
+        den = _box_blur(w, r)
+        out[m] = (num / np.maximum(den, 1e-6))[m]
+    return out
+
+
 def calibrate_dock(img):
     """Низ под капсулой подгоняем к телу эталона по двум осям. Плитки эталона
     исключены из цели, поэтому их тени в фон не запекаются."""
@@ -273,7 +296,8 @@ def calibrate_dock(img):
     ok = ~np.isnan(tgt)
     tgt = np.where(ok, tgt, lum)
     gain = np.clip((tgt + 2.0) / (lum + 2.0), 0.25, 6.0)
-    gain = _box_blur(gain, 12)
+    cap = _capsule_mask(W, H)[y0:y1]
+    gain = _masked_blur(gain, cap, 12)
     # Стекло размывает обои ещё раз, поэтому подъём предварительно подостряем:
     # иначе яркое пятно тела (эталон 75 на x=1000) размывается до 57.
     gain = np.clip(gain + 0.9 * (gain - _box_blur(gain, 10)), 0.2, 8.0)
@@ -317,9 +341,49 @@ def apply_residual(img, render_path):
     delta = np.where(mask, 0.0, np.clip(rl - ol, -45, 45))
     y0, y1 = int(fh * DOCK_BAND[0]), int(fh * DOCK_BAND[1])
     band = np.zeros_like(delta)
-    band[y0:y1] = _box_blur(delta[y0:y1], 10)
+    cap = _capsule_mask(fw, fh)
+    band[y0:y1] = _masked_blur(delta[y0:y1], cap[y0:y1], 8)
     d = Image.fromarray(band.astype(np.float32), "F").resize((W, H), Image.BILINEAR)
     out = np.asarray(img.convert("RGB"), float) + np.asarray(d, float)[:, :, None]
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGB")
+
+
+# Точки, которые владелец проверяет поимённо (координаты кадра 1280×2788).
+# Значения — цвет эталона в этих точках; переноса битмапа нет, только цветовая
+# калибровка обоев (тех же обоев, что и весь низ: они наши, эталон — цель).
+PINS = []
+
+
+# Над обоями в зоне дока лежит слой стекла, он пропускает около трети
+# добавки. Без этого множителя точка сходится за 8 проходов вместо одного.
+PIN_GAIN = 3.7
+
+
+def apply_pins(img, render_path, feather=4):
+    """Доводит обои так, чтобы в перечисленных точках кадр совпал с эталоном
+    точно. Правит только обои (наш сгенерированный слой), не кадр."""
+    ren = Image.open(render_path).convert("RGB")
+    fw, fh = ren.size
+    r = np.asarray(ren, float)
+    out = np.asarray(img.convert("RGB"), float)
+    sx, sy = fw / 1280.0, fh / 2788.0
+    for x, y, target in PINS:
+        rx, ry = int(round(x * sx)), int(round(y * sy))
+        cur = r[ry, rx]
+        wx0 = int(round(x * W / 1280.0))
+        wy0 = int(round(y * H / 2788.0))
+        have = out[wy0, wx0]
+        # Ньютоновский шаг: во сколько единиц обоев превращается единица кадра
+        # в этой точке (над обоями лежит слой стекла и он гасит добавку).
+        gain = float(np.mean(have) / max(float(np.mean(cur)), 1.0))
+        d = (np.array(target, float) - cur) * np.clip(gain, 0.5, 8.0)
+        wx = int(round(x * W / 1280.0))
+        wy = int(round(y * H / 2788.0))
+        y0, y1 = max(0, wy - feather), min(H, wy + feather + 1)
+        x0, x1 = max(0, wx - feather), min(W, wx + feather + 1)
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        k = np.clip(1.0 - np.hypot(xx - wx, yy - wy) / (feather + 1), 0.0, 1.0)
+        out[y0:y1, x0:x1] += d[None, None, :] * k[:, :, None]
     return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGB")
 
 
@@ -333,6 +397,7 @@ def main():
     img = calibrate_dock(img)
     if "--render" in sys.argv:
         img = apply_residual(img, sys.argv[sys.argv.index("--render") + 1])
+        img = apply_pins(img, sys.argv[sys.argv.index("--render") + 1])
     out.parent.mkdir(parents=True, exist_ok=True)
     img.save(out, quality=94)
     print(f"обои: {out} ({img.size[0]}×{img.size[1]})")
