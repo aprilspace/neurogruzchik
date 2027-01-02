@@ -611,7 +611,7 @@ component GlassDock inherits Rectangle {
     Rectangle {
         width: 100%;
         height: 100%;
-        border-radius: self.height * 0.353;
+        border-radius: self.height * 0.383;
         clip: true;
         if (root.material.width > 0) : Image {
             width: 100%;
@@ -628,19 +628,19 @@ component GlassDock inherits Rectangle {
     if (root.material.width == 0) : Rectangle {
         width: 100%;
         height: 100%;
-        border-radius: self.height * 0.353;
+        border-radius: self.height * 0.383;
         border-width: 1px;
         border-color: rgba(255, 255, 255, 0.16);
         background: transparent;
     }
 
-    // Всё внутри капсулы — от её ширины. Шаг глифов эталона 91.5 pt при капсуле
-    // 376.4 pt даёт плитку 65.3, зазор 26.2 и поле 18.3 pt — это 0.1732/0.0699/0.0487.
-    // Сумма 4·0.1732 + 3·0.0699 + 2·0.0487 = 1.0, ряд влезает точно.
+    // Доли сняты с эталона по краям плиток (`home-dark-1.jpg`, капсула 1201.5 px):
+    // плитка 190.5 px (0.1586), зазор 105.3 px (0.0876), поле 61.8 px (0.0514).
+    // Сумма 4·0.1586 + 3·0.0876 + 2·0.0514 = 1.0 — ряд влезает точно.
     property <float> s: root.width / 376.7px;
-    property <length> pad: root.width * 0.0487;
-    property <length> gap: root.width * 0.0699;
-    property <length> tile: root.width * 0.1732;
+    property <length> pad: root.width * 0.0514;
+    property <length> gap: root.width * 0.0876;
+    property <length> tile: root.width * 0.1586;
 
     HorizontalLayout {
         padding-left: root.pad;
@@ -740,7 +740,7 @@ export component MainWindow inherits Window {
     property <duration> tile_fade_ms: 200ms * root.anim;
     // Размер плитки в пунктах: Rust рисует растр ровно в этих пикселях, поэтому
     // иконка не зависит от плотности и от ширины экрана.
-    out property <float> dock_tile_pt: (root.dock_h / 1px) * 0.660;
+    out property <float> dock_tile_pt: (root.dock_w / 1px) * 0.1586;
     // Активная вкладка капсулы: её плитка рисуется светлее.
     out property <int> dock_active: root.screen == 1 ? 1 : (root.screen == 3 || root.screen == 4 ? 2 : (root.screen == 7 ? 3 : 0));
     // Подписи под иконками капсулы; значение хранит Rust (настройка «Ещё»).
@@ -752,10 +752,10 @@ export component MainWindow inherits Window {
     in-out property <bool> glass_probe: false;
     // Место капсулы: по этим числам Rust вырезает область из снимка экрана (S2).
     // Пропорции капсулы сняты с эталона (`docs/screens/ios27/home-dark-1.jpg`,
-    // замер в §19.1): ширина 0.937 экрана, высота 0.2626 ширины, плитка 0.666
+    // замер в §19.1): ширина 0.9387 экрана, высота 0.2605 ширины, плитка 0.1586
     // высоты, зазор 0.426 плитки, поле 0.245 плитки, низ 13.3 pt.
     in-out property <length> dock_w: min(376.7px, root.width - root.safe-area-insets.left - root.safe-area-insets.right - 26.6px);
-    in-out property <length> dock_h: self.dock_w * 0.2626;
+    in-out property <length> dock_h: self.dock_w * 0.2605;
     in-out property <length> dock_left: root.safe-area-insets.left + (root.width - root.safe-area-insets.left - root.safe-area-insets.right - self.dock_w) / 2;
     in-out property <length> dock_top: root.height - root.safe-area-insets.bottom - 13.3px - self.dock_h;
 

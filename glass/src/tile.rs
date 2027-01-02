@@ -125,20 +125,23 @@ pub fn dock_tile(tile: Tile) -> (u32, u32, Vec<u8>) {
 
     // Заливка плитки: тот же тёмный градиент, что был в Slint (#212121 → #0F0F0F).
     let mut fill = Paint::default();
+    // Значения подобраны по замеру готового кадра, а не по спеке: поверх плитки
+    // лежит блик капсулы, он добавляет ~11 единиц яркости. Цель — тело плитки
+    // 31 сверху и 15 снизу, как у эталона (home-dark-1.jpg).
     let base = if tile.active {
-        [0x2C, 0x2C, 0x2F]
+        [0x20, 0x20, 0x23]
     } else {
-        [0x1B, 0x1B, 0x1C]
+        [0x14, 0x14, 0x14]
     };
     let low = if tile.active {
-        [0x18, 0x18, 0x1A]
+        [0x0C, 0x0C, 0x0E]
     } else {
-        [0x0D, 0x0D, 0x0E]
+        [0x02, 0x02, 0x02]
     };
     let mid = if tile.active {
-        [0x22, 0x22, 0x25]
+        [0x16, 0x16, 0x19]
     } else {
-        [0x16, 0x16, 0x17]
+        [0x0C, 0x0C, 0x0D]
     };
     fill.set_shader(vertical(
         &[
@@ -199,11 +202,11 @@ fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
     canvas.draw_path(&squircle(size, -1.2 * px), &shade);
     canvas.restore();
 
-    // Кромка по замеру эталона: сверху узкая и яркая (пик 96 против тела 32 при
-    // плитке 208 px, 3–4 px шириной), по бокам её нет, снизу слабая (31 против 15).
+    // Кромка по замеру эталона: сверху узкая и яркая (пик 92 против тела 31 при
+    // плитке 192 px, 3–4 px шириной), по бокам её нет, снизу слабая (31 против 15).
     // Прежняя широкая линия 1.7 pt с размытием 1.3 pt давала плато 44–48 на 8 px —
     // кромка читалась лентой, а не бликом.
-    let sheen_top = if tile.active { 0.62 } else { 0.56 };
+    let sheen_top = if tile.active { 0.92 } else { 0.86 };
     let mut spec = Paint::default();
     spec.set_style(PaintStyle::Stroke);
     spec.set_stroke_width(1.15 * px);
@@ -233,6 +236,10 @@ fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
 
 /// Глиф в поле 30 pt: масштаб от плитки, единая толщина штриха, круглые концы.
 /// Три рулона лёжа (требование владельца 02.01.2027): длина, толщина и ряды.
+/// Поле глифа в долях плитки: рисунок внутри поля занимает ~0.85, то есть ~0.75
+/// стороны — по замеру эталонных значков дока (глиф 0.60…0.87 стороны плитки,
+/// среднее 0.74). Прежние 0.74 поля давали 0.60: иконки были мельче эталонных.
+const GLYPH_FIELD: f32 = 0.88;
 const ROLL_LEN: f32 = 23.4;
 const ROLL_D: f32 = 6.6;
 const ROLL_X0: f32 = 3.3;
@@ -240,10 +247,7 @@ const ROLL_Y: [f32; 3] = [4.7, 11.7, 18.7];
 
 fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
     let k = size_px / tile.size_pt;
-    // Поле глифа 0.74 плитки: рисунок внутри поля занимает ~0.8, то есть ~0.59
-    // стороны — по замеру эталонных значков дока (глиф 0.55…0.62 стороны плитки).
-    // Прежние 0.66 давали 0.50: иконки выглядели мельче эталонных.
-    let glyph_px = tile.size_pt * 0.74 * k;
+    let glyph_px = tile.size_pt * GLYPH_FIELD * k;
     let origin = (size_px - glyph_px) / 2.0;
     canvas.save();
     canvas.translate((origin, origin));
@@ -558,7 +562,7 @@ mod tests {
             "ряды рулонов слиплись: {blobs:?}"
         );
         // Втулка — у правого торца: тёмное пятно в 8.4 pt правее центра рулона.
-        let fac = w as f32 * 0.74 / 30.0;
+        let fac = w as f32 * GLYPH_FIELD / 30.0;
         let dx = (8.4 * fac) as u32;
         for (cx, cy) in blobs {
             let hole = px(&rgba, w, cx + dx, cy);

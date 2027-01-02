@@ -11,9 +11,9 @@ use std::path::PathBuf;
 const CAPSULE_PX: (f32, f32) = (1201.0, 315.0);
 const CAPSULE_PT: f32 = 376.7;
 /// Доли §23.2: поле, зазор и плитка в ширине капсулы.
-const PAD: f32 = 0.0487;
-const GAP: f32 = 0.0699;
-const TILE: f32 = 0.1732;
+const PAD: f32 = 0.0514;
+const GAP: f32 = 0.0876;
+const TILE: f32 = 0.1586;
 
 fn main() {
     let mut args = std::env::args().skip(1);

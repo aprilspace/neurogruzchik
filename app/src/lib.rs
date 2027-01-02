@@ -5958,13 +5958,13 @@ mod tests {
             "капсула должна считать масштаб от ширины"
         );
         assert!(
-            ui.contains("property <length> tile: root.width * 0.1732;"),
-            "плитка — 0.1732 ширины капсулы (шаг глифов эталона 91.5 pt)"
+            ui.contains("property <length> tile: root.width * 0.1586;"),
+            "плитка — 0.1586 ширины капсулы (190.5 px эталона при капсуле 1201.5 px)"
         );
-        assert!(ui.contains("property <length> pad: root.width * 0.0487;"), "поле 0.0487 ширины");
-        assert!(ui.contains("property <length> gap: root.width * 0.0699;"), "зазор 0.0699 ширины");
+        assert!(ui.contains("property <length> pad: root.width * 0.0514;"), "поле 0.0514 ширины");
+        assert!(ui.contains("property <length> gap: root.width * 0.0876;"), "зазор 0.0876 ширины");
         assert!(
-            ui.contains("out property <float> dock_tile_pt: (root.dock_h / 1px) * 0.660;"),
+            ui.contains("out property <float> dock_tile_pt: (root.dock_w / 1px) * 0.1586;"),
             "растр плитки — 0.66 высоты капсулы, как у эталона"
         );
     }
