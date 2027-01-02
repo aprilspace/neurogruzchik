@@ -89,7 +89,7 @@ impl Glass {
     /// Ширина капсулы кита (402-класс, §19.1) — от неё считаются пиксели рецепта.
     const KIT_WIDTH_PT: f32 = 368.0;
     /// Сигма блюра рецепта в пунктах кита: 24 px при 3x.
-    const BLUR_KIT_PT: f32 = 8.6;
+    const BLUR_KIT_PT: f32 = 4.2;
     /// Волосяная кромка §19.1 в пунктах кита: обводка 1.5 px и отступ 0.75 px при 3x.
     const RIM_KIT_PT: f32 = 0.54;
 
@@ -106,7 +106,7 @@ impl Glass {
             radius: height as f32 * DOCK_RADIUS_RATIO,
             blur: Self::BLUR_KIT_PT * (width as f32 / Self::KIT_WIDTH_PT),
             tone: 0.20,
-            alpha: 0.58,
+            alpha: 1.0,
             edge: 0.26,
         }
     }
@@ -217,11 +217,28 @@ fn backdrop_from_frame(
     let mut surface = surfaces::raster_n32_premul(small)?;
     let canvas = surface.canvas();
     canvas.clear(Color::TRANSPARENT);
-    let src = Rect::from_ltrb(x0, y0, x1, y1);
-    let dst = Rect::from_wh(small.0 as f32, small.1 as f32);
+    // Края области берём с запасом в три сигмы и рисуем их за пределами
+    // материала: иначе размытие втягивает прозрачность из-за края, и торцы
+    // капсулы выходят на 10…30 темнее обоев под ними.
+    let pad = (3.0 * sigma_small).ceil();
+    let kx = small.0 as f32 / (x1 - x0);
+    let ky = small.1 as f32 / (y1 - y0);
+    let px = (pad / kx).min(x0);
+    let py = (pad / ky).min(y0);
+    let px1 = (pad / kx).min(frame_width as f32 - x1);
+    let py1 = (pad / ky).min(frame_height as f32 - y1);
+    let src = Rect::from_ltrb(x0 - px, y0 - py, x1 + px1, y1 + py1);
+    let dst = Rect::from_ltrb(-px * kx, -py * ky, small.0 as f32 + px1 * kx, small.1 as f32 + py1 * ky);
     let mut paint = Paint::default();
     paint.set_anti_alias(true);
-    paint.set_image_filter(image_filters::blur((sigma_small, sigma_small), None, None, None));
+    // TileMode::Clamp: без него размытие втягивает прозрачность за краем области,
+    // и торцы капсулы выходили на 10…30 темнее обоев под ними.
+    paint.set_image_filter(image_filters::blur(
+        (sigma_small, sigma_small),
+        Some(TileMode::Clamp),
+        None,
+        None,
+    ));
     canvas.draw_image_rect(
         &image,
         Some((&src, skia_safe::canvas::SrcRectConstraint::Fast)),
@@ -296,7 +313,9 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
 
     let luma = luma.unwrap_or(0.16).clamp(0.0, 1.0);
     // Плотность: на светлой подложке стекло матовее, иначе белый текст проваливается.
-    let mut alpha = (glass.alpha + 0.40 * (luma - 0.16)).clamp(0.40, 0.88);
+    // Потолок 0.88 не давал стеклу быть прозрачным: у эталона тело капсулы
+    // равно фону под ней (14/48/53), а с потолком 0.88 выходило на 8…12 темнее.
+    let mut alpha = (glass.alpha + 0.40 * (luma - 0.16)).clamp(0.40, 1.0);
     // На тёмной подложке эталонное стекло темнее фона (28,26,37 против 31,33,46):
     // подложка должна просвечивать слабее. Без этого капсула выходила вдвое
     // светлее эталона (54,47,37 против 26,26,27 в зазоре между плитками).
@@ -304,7 +323,7 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
     // подложки (красный экран, luma 0.34) стекло обязано брать цвет, иначе
     // материал перестаёт быть стеклом.
     let dark_k = ((0.26 - luma) / 0.10).clamp(0.0, 1.0);
-    alpha *= 1.0 - 0.30 * dark_k;
+    alpha *= 1.0 - 0.05 * dark_k;
     // Тон: холодный белый на светлом фоне и **тёмный нейтральный** на тёмном.
     // Замер капсулы эталона (`home-dark-1.jpg`): стекло темнее подложки —
     // (28,26,37) против (31,33,46) над капсулой. Прежний белый тон на тёмном фоне
@@ -312,15 +331,16 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
     let dark = 1.0 - luma;
     let tint = if luma < 0.35 {
         Color::from_argb(
-            // Тон тёмной ветки: замер эталона — тело капсулы 14/48/53.
-            // Прозрачное стекло (alpha 0.90, тон 0x32) дало 25/34/37: тело
-            // повторяет наши обои, а у эталона за доком лепесток вдвое ярче.
-            // Плоский тон 0x5E при alpha 0.58 даёт 35/49/51 — середина и право
-            // сходятся, левый зазор остаётся светлее эталона на 21 из-за обоев.
-            ((glass.tone * 1.2 * dark + 0.05).clamp(0.0, 0.6) * 255.0) as u8,
-            0x5E,
-            0x5E,
-            0x60,
+            // Тон тёмной ветки почти нулевой: у эталона стекло прозрачное —
+            // тело капсулы в зазорах (14/48/53) равно фону под ней. Плоская
+            // подсветка (0x5E при alpha 0.58) давала 37/50/52 и не давала
+            // тёмного левого зазора ни при каком тоне, потому что добавка не
+            // зависит от подложки. Фон под капсулой теперь подгоняет
+            // scripts/make_wallpaper.py (calibrate_dock).
+            ((glass.tone * 0.30 * dark + 0.015).clamp(0.0, 0.25) * 255.0) as u8,
+            0x32,
+            0x32,
+            0x34,
         )
     } else {
         Color::from_argb(
@@ -346,7 +366,7 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
         paint.set_anti_alias(true);
         paint.set_image_filter(image_filters::blur(
             (glass.blur * 0.25, glass.blur * 0.25),
-            None,
+            Some(TileMode::Clamp),
             None,
             None,
         ));
@@ -476,11 +496,13 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
     // на 5–7: под нижней линией лежит тёмная часть стекла, и та же альфа читается
     // слабее. Второй проход той же геометрией с малой вертикальной добавкой к альфе
     // (0 до 72 % высоты, 9/255 к низу) поднимает только низ.
+    // Низ кромки у эталона 113…127, у нас после снятия широкой добавки 104…117:
+    // возвращаем небольшую добавку только в нижней трети.
     let lift_colors = [
         Color4f::from(Color::from_argb(0, 255, 255, 255)),
         Color4f::from(Color::from_argb(0, 255, 255, 255)),
-        Color4f::from(Color::from_argb(0, 255, 255, 255)),
-        Color4f::from(Color::from_argb(0, 255, 255, 255)),
+        Color4f::from(Color::from_argb(6, 255, 255, 255)),
+        Color4f::from(Color::from_argb(6, 255, 255, 255)),
     ];
     let lift = skia_safe::gradient::Gradient::new(
         skia_safe::gradient::Colors::new(&lift_colors, Some(&[0.0, 0.72, 0.92, 1.0]), TileMode::Clamp, None),

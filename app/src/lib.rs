@@ -4699,10 +4699,16 @@ mod tests {
             "нет анимируемой копии видимости: уход капсулы будет мгновенным"
         );
         assert!(
-            ui.contains("opacity: root.dock_fade_anim;")
-                && ui.contains("visible: root.dock_fade_anim > 0.002;")
+            ui.contains("opacity: root.glass_probe ? 0 : root.dock_fade_anim;")
+                && ui.contains("visible: !root.glass_probe && root.dock_fade_anim > 0.002;")
                 && ui.contains("y: root.dock_top + (1 - root.dock_fade_anim) * 14px;"),
             "прозрачность, видимость и сдвиг должны идти от анимируемой копии"
+        );
+        // На время снимка капсула обязана исчезать мгновенно: иначе она попадает
+        // в кадр запасной заливкой и стекло строится по затемнённому фону.
+        assert!(
+            ui.contains("visible: !root.glass_probe && root.dock_fade_anim > 0.002;"),
+            "снимок для стекла снова захватывает саму капсулу"
         );
         assert!(
             !ui.contains("opacity: root.dock_fade;"),

@@ -229,10 +229,10 @@ fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
     // плитке 192 px, 3–4 px шириной), по бокам её нет, снизу слабая (31 против 15).
     // Прежняя широкая линия 1.7 pt с размытием 1.3 pt давала плато 44–48 на 8 px —
     // кромка читалась лентой, а не бликом.
-    let sheen_top = if tile.active { 0.86 } else { 0.80 };
+    let sheen_top = if tile.active { 1.05 } else { 1.0 };
     let mut spec = Paint::default();
     spec.set_style(PaintStyle::Stroke);
-    spec.set_stroke_width(0.85 * px);
+    spec.set_stroke_width(0.60 * px);
     spec.set_anti_alias(true);
     spec.set_shader(vertical_stops(
         &[
@@ -248,7 +248,7 @@ fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
     ));
     spec.set_mask_filter(skia_safe::MaskFilter::blur(
         skia_safe::BlurStyle::Normal,
-        0.45 * px,
+        0.30 * px,
         None,
     ));
     canvas.save();
@@ -285,8 +285,8 @@ fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
     paint.set_stroke_cap(skia_safe::paint::Cap::Round);
     paint.set_stroke_join(skia_safe::paint::Join::Round);
     // Градиент глифа по замеру эталона: низ темнее верха (зелёный 223 → 168).
-    let top = tinted(muted(tile.tint), 1.04);
-    let low = tinted(muted(tile.tint), 0.76);
+    let top = tinted(muted(tile.tint), 1.14);
+    let low = tinted(muted(tile.tint), 0.66);
     paint.set_shader(vertical(
         &[Color4f::from(argb(1.0, top)), Color4f::from(argb(1.0, low))],
         3.0,
@@ -306,6 +306,21 @@ fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
         None,
     ));
     glyph_shapes(canvas, tile.glyph, &halo);
+    // Тень под знаком: эталонные иконки объёмные, знак приподнят над плиткой.
+    let mut shadow = Paint::default();
+    shadow.set_anti_alias(true);
+    shadow.set_color(argb(0.35, [0, 0, 0]));
+    shadow.set_stroke_cap(skia_safe::paint::Cap::Round);
+    shadow.set_stroke_join(skia_safe::paint::Join::Round);
+    shadow.set_mask_filter(skia_safe::MaskFilter::blur(
+        skia_safe::BlurStyle::Normal,
+        size_px * 0.012,
+        None,
+    ));
+    canvas.save();
+    canvas.translate((0.0, size_px * 0.014));
+    glyph_shapes(canvas, tile.glyph, &shadow);
+    canvas.restore();
     glyph_shapes(canvas, tile.glyph, &paint);
     glyph_details(canvas, tile);
     canvas.restore();

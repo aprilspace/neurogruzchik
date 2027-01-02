@@ -2451,8 +2451,12 @@ export component MainWindow inherits Window {
         y: root.dock_top + (1 - root.dock_fade_anim) * 14px;
         width: root.dock_w;
         height: root.dock_h;
-        opacity: root.dock_fade_anim;
-        visible: root.dock_fade_anim > 0.002;
+        // На время снимка для стекла капсула не рисуется вовсе: анимация
+        // непрозрачности идёт 500 мс, и в первом кадре снимка капсула попадала
+        // в него своей запасной заливкой — стекло строилось по уже затемнённому
+        // фону (46 → 33 вместо 46).
+        opacity: root.glass_probe ? 0 : root.dock_fade_anim;
+        visible: !root.glass_probe && root.dock_fade_anim > 0.002;
         fade_ms: root.tile_fade_ms;
         press_ms: root.press_ms;
         material: root.glass_nav;
