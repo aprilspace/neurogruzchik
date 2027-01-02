@@ -76,12 +76,33 @@ pub(crate) fn vertical(colors: &[Color4f], from: f32, to: f32) -> Option<skia_sa
     shaders::linear_gradient((Point::new(0.0, from), Point::new(0.0, to)), &grad, None)
 }
 
+pub(crate) fn diagonal(
+    colors: &[Color4f],
+    from: (f32, f32),
+    to: (f32, f32),
+) -> Option<skia_safe::Shader> {
+    let grad = gradient::Gradient::new(
+        gradient::Colors::new(colors, None, TileMode::Clamp, None),
+        gradient::Interpolation::default(),
+    );
+    shaders::linear_gradient((Point::new(from.0, from.1), Point::new(to.0, to.1)), &grad, None)
+}
+
 pub(crate) fn argb(alpha: f32, rgb: [u8; 3]) -> Color {
     Color::from_argb((alpha.clamp(0.0, 1.0) * 255.0) as u8, rgb[0], rgb[1], rgb[2])
 }
 
 pub(crate) fn white(alpha: f32) -> Color {
     argb(alpha, [255, 255, 255])
+}
+
+/// Цвет глифа с множителем яркости: градиент глифа по замеру эталона.
+fn tinted(rgb: [u8; 3], k: f32) -> [u8; 3] {
+    [
+        (rgb[0] as f32 * k).min(255.0) as u8,
+        (rgb[1] as f32 * k).min(255.0) as u8,
+        (rgb[2] as f32 * k).min(255.0) as u8,
+    ]
 }
 
 /// Плитка целиком: сквиркл-маска, стеклянная заливка, блик, кромка и глиф.
@@ -103,9 +124,9 @@ pub fn dock_tile(tile: Tile) -> (u32, u32, Vec<u8>) {
     // Заливка плитки: тот же тёмный градиент, что был в Slint (#212121 → #0F0F0F).
     let mut fill = Paint::default();
     let base = if tile.active {
-        [0x2B, 0x2B, 0x2E]
+        [0x28, 0x28, 0x2B]
     } else {
-        [0x1E, 0x1E, 0x1E]
+        [0x1A, 0x1A, 0x1A]
     };
     let low = if tile.active {
         [0x1A, 0x1A, 0x1C]
@@ -113,9 +134,9 @@ pub fn dock_tile(tile: Tile) -> (u32, u32, Vec<u8>) {
         [0x10, 0x10, 0x10]
     };
     let mid = if tile.active {
-        [0x23, 0x23, 0x26]
+        [0x20, 0x20, 0x23]
     } else {
-        [0x16, 0x16, 0x17]
+        [0x14, 0x14, 0x15]
     };
     fill.set_shader(vertical(
         &[
@@ -151,64 +172,68 @@ pub fn dock_tile(tile: Tile) -> (u32, u32, Vec<u8>) {
     (size_px, size_px, out)
 }
 
-/// Кромка плитки по замеру эталонного дока (home-dark-1.jpg):
-/// - сверху волосяной блик ~0.6 pt ярче фона на 60 единиц и спад к 18% высоты;
-/// - по бокам и снизу блика нет, наоборот край темнее тела на 10 единиц;
+/// Кромка плитки по замеру эталонного дока (`home-dark-1.jpg`, плитка 208 px):
+/// - сверху мягкий блик с размытием ~2 px, пик +22 единицы над телом, гаснет к 30%
+///   высоты и заворачивает за верхние углы;
+/// - по бокам и снизу блика нет: край темнее тела на 10–12 единиц;
 /// - внутрь от края тело темнеет на 20 единиц за ~2.5 pt.
-/// Поэтому светлого кольца по всему контуру не рисуем: на 3x оно читается наклейкой.
+/// Жёсткая линия по всему контуру (0.4 pt) читалась «наклейкой» — у эталона кромка
+/// размытая, поэтому контур рисуется только как мягкая тень, без резкой обводки.
 fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
+    let px = size / tile.size_pt;
     // Внутренняя тень: тело темнее у края.
-    let blur_pt = 2.4;
     let mut shade = Paint::default();
     shade.set_style(PaintStyle::Stroke);
     shade.set_anti_alias(true);
-    shade.set_stroke_width(blur_pt * tile.scale * 2.0);
+    shade.set_stroke_width(2.4 * px * 2.0);
     shade.set_color(Color::from_argb(70, 0, 0, 0));
     shade.set_mask_filter(skia_safe::MaskFilter::blur(
         skia_safe::BlurStyle::Normal,
-        blur_pt * tile.scale * 0.6,
+        2.4 * px * 0.6,
         None,
     ));
     canvas.save();
     canvas.clip_path(&squircle(size, 0.0), skia_safe::ClipOp::Intersect, true);
-    canvas.draw_path(&squircle(size, -blur_pt * tile.scale * 0.5), &shade);
+    canvas.draw_path(&squircle(size, -1.2 * px), &shade);
     canvas.restore();
 
-    // Тёмный контур: граница видна и на светлом стекле, и на светлых обоях.
-    let rim_w = (0.4 * tile.scale).max(1.0);
-    let mut contour = Paint::default();
-    contour.set_style(PaintStyle::Stroke);
-    contour.set_stroke_width(rim_w);
-    contour.set_anti_alias(true);
-    contour.set_color(Color::from_argb(60, 0, 0, 0));
-    canvas.draw_path(&squircle(size, rim_w / 2.0), &contour);
-
-    // Верхний блик: узкая полоса по контуру сверху, гаснет к 18% высоты.
-    let sheen_top = if tile.active { 0.40 } else { 0.32 };
+    // Стеклянная кромка: мягкая светлая линия по всему контуру (у эталона она
+    // видна и на боках, и снизу — при 8x это размытая полоса ~2 px, а не обводка).
+    // Сверху ярче, снизу слабее: свет падает сверху.
+    let sheen_top = if tile.active { 0.34 } else { 0.29 };
     let mut spec = Paint::default();
     spec.set_style(PaintStyle::Stroke);
-    spec.set_stroke_width(rim_w * 1.6);
+    spec.set_stroke_width(1.7 * px);
     spec.set_anti_alias(true);
-    spec.set_shader(vertical(
+    // Свет падает с верхнего правого угла: там кромка ярче всего, к нижнему левому
+    // гаснет. По кадру это видно как «перекат» по верхней и правой грани.
+    spec.set_shader(diagonal(
         &[
             Color4f::from(white(sheen_top)),
-            Color4f::from(white(sheen_top * 0.35)),
-            Color4f::from(white(0.0)),
+            Color4f::from(white(sheen_top * 0.42)),
+            Color4f::from(white(sheen_top * 0.12)),
         ],
-        0.0,
-        size * 0.18,
+        (size, 0.0),
+        (0.0, size),
+    ));
+    spec.set_mask_filter(skia_safe::MaskFilter::blur(
+        skia_safe::BlurStyle::Normal,
+        1.3 * px,
+        None,
     ));
     canvas.save();
-    canvas.clip_rect(Rect::from_wh(size, size * 0.18), skia_safe::ClipOp::Intersect, true);
-    canvas.draw_path(&squircle(size, rim_w / 2.0), &spec);
+    canvas.clip_path(&squircle(size, 0.0), skia_safe::ClipOp::Intersect, true);
+    canvas.draw_path(&squircle(size, 0.85 * px), &spec);
     canvas.restore();
 }
 
 /// Глиф в поле 30 pt: масштаб от плитки, единая толщина штриха, круглые концы.
 fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
     let k = size_px / tile.size_pt;
-    // Глиф занимает 0.58 плитки: у эталонных значков рисунок крупнее половины.
-    let glyph_px = tile.size_pt * 0.58 * k;
+    // Поле глифа 0.66 плитки: рисунок внутри поля занимает ~0.75, то есть ~0.50
+    // стороны — как у эталонных значков (замер: 0.55…0.72 по четырём иконкам,
+    // но у эталона это тонкие силуэты, а залитый «дом» при той же ширине тяжелее).
+    let glyph_px = tile.size_pt * 0.66 * k;
     let origin = (size_px - glyph_px) / 2.0;
     canvas.save();
     canvas.translate((origin, origin));
@@ -220,8 +245,35 @@ fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
     paint.set_color(ink);
     paint.set_stroke_cap(skia_safe::paint::Cap::Round);
     paint.set_stroke_join(skia_safe::paint::Join::Round);
+    // Градиент глифа по замеру эталона: низ темнее верха (зелёный 223 → 168).
+    let top = tinted(tile.tint, 1.04);
+    let low = tinted(tile.tint, 0.76);
+    paint.set_shader(vertical(
+        &[Color4f::from(argb(1.0, top)), Color4f::from(argb(1.0, low))],
+        3.0,
+        26.0,
+    ));
 
-    match tile.glyph {
+    // Свечение: эталонные значки подсвечены собственным цветом изнутри (замер:
+    // зелёный ореол читается на 8–10 px от глифа при плитке 208 px).
+    let mut halo = Paint::default();
+    halo.set_anti_alias(true);
+    halo.set_color(argb(0.22, tile.tint));
+    halo.set_stroke_cap(skia_safe::paint::Cap::Round);
+    halo.set_stroke_join(skia_safe::paint::Join::Round);
+    halo.set_mask_filter(skia_safe::MaskFilter::blur(
+        skia_safe::BlurStyle::Normal,
+        size_px * 0.035,
+        None,
+    ));
+    glyph_shapes(canvas, tile.glyph, &halo);
+    glyph_shapes(canvas, tile.glyph, &paint);
+    canvas.restore();
+}
+
+/// Фигуры глифов: одна и та же геометрия для свечения и для самого глифа.
+fn glyph_shapes(canvas: &skia_safe::Canvas, glyph: Glyph, paint: &Paint) {
+    match glyph {
         Glyph::Home => {
             let mut b = PathBuilder::new();
             b.move_to(Point::new(15.0, 3.2));
@@ -240,7 +292,7 @@ fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
             {
                 // Заливка + обводка тем же цветом: углы скруглены на 0.6 pt,
                 // как у `house.fill` в SF Symbols.
-                canvas.draw_path(&path, &paint);
+                canvas.draw_path(&path, paint);
                 let mut stroke = paint.clone();
                 stroke.set_style(PaintStyle::Stroke);
                 stroke.set_stroke_width(1.8);
@@ -248,17 +300,21 @@ fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
             }
         }
         Glyph::Rolls => {
-            for y in [4.2f32, 16.7] {
-                let mut b = PathBuilder::new();
-                b.set_fill_type(skia_safe::PathFillType::EvenOdd);
-                let dir = skia_safe::PathDirection::CW;
-                b.add_rrect(
-                    RRect::new_rect_xy(Rect::from_xywh(3.6, y, 22.8, 9.1), 4.55, 4.55),
-                    dir,
+            // Три рулона стоймя: цилиндр = вертикальная стойка плюс эллипс торца.
+            // Прежние две «таблетки» с отверстиями читались розеткой, а не рулонами.
+            for x in [3.4f32, 12.1, 20.8] {
+                let bar = RRect::new_rect_xy(Rect::from_xywh(x, 4.6, 5.4, 21.6), 2.7, 2.7);
+                canvas.draw_rrect(bar, paint);
+                let mut top = paint.clone();
+                top.set_mask_filter(skia_safe::MaskFilter::blur(
+                    skia_safe::BlurStyle::Normal,
+                    0.35,
                     None,
+                ));
+                canvas.draw_oval(
+                    Rect::from_xywh(x, 3.2, 5.4, 2.9),
+                    &top,
                 );
-                b.add_circle(Point::new(15.0, y + 4.55), 2.6, dir);
-                canvas.draw_path(&b.detach(), &paint);
             }
         }
         Glyph::Tasks => {
@@ -269,16 +325,15 @@ fn draw_glyph(canvas: &skia_safe::Canvas, tile: Tile, size_px: f32) {
                 ring.set_stroke_width(1.4);
                 canvas.draw_rrect(box_, &ring);
                 let bar = RRect::new_rect_xy(Rect::from_xywh(12.4, y + 2.2, 15.0, 2.2), 1.1, 1.1);
-                canvas.draw_rrect(bar, &paint);
+                canvas.draw_rrect(bar, paint);
             }
         }
         Glyph::More => {
             for x in [3.0f32, 12.3, 21.6] {
-                canvas.draw_circle(Point::new(x + 2.7, 15.7), 2.7, &paint);
+                canvas.draw_circle(Point::new(x + 2.7, 15.7), 2.7, paint);
             }
         }
     }
-    canvas.restore();
 }
 
 #[cfg(test)]

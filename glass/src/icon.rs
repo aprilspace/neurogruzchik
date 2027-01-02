@@ -113,129 +113,189 @@ fn glow(canvas: &skia_safe::Canvas, size: f32, strength: f32) {
     canvas.restore();
 }
 
-/// Кромка: внутренняя тень, тёмный контур и верхний блик — рецепт §23.8 для плиток.
+/// Кромка значка: стеклянная рамка по контуру. По эталонным значкам (`home-dark-1.jpg`)
+/// светлая линия вписана на ~1.2% внутрь, ярче сверху и гаснет к низу; у самого края
+/// лежит мягкая внутренняя тень. Резких обводок нет: на 48 px они читаются «наклейкой».
 fn edges(canvas: &skia_safe::Canvas, size: f32) {
+    let rim = (size / 200.0).max(1.0);
+
+    // Внутренняя тень: тело темнеет к краю, значок «вставлен» в стекло.
     let mut shade = Paint::default();
     shade.set_style(PaintStyle::Stroke);
     shade.set_anti_alias(true);
-    shade.set_stroke_width(size * 0.09);
+    shade.set_stroke_width(size * 0.075);
     shade.set_color(argb(0.55, [0, 0, 0]));
     shade.set_mask_filter(skia_safe::MaskFilter::blur(
         skia_safe::BlurStyle::Normal,
-        size * 0.022,
+        size * 0.020,
         None,
     ));
     canvas.save();
     canvas.clip_path(&squircle(size, 0.0), skia_safe::ClipOp::Intersect, true);
-    canvas.draw_path(&squircle(size, -size * 0.022), &shade);
+    canvas.draw_path(&squircle(size, -size * 0.020), &shade);
     canvas.restore();
 
-    let rim = (size / 200.0).max(1.0);
+    // Стеклянная рамка: светлая линия, вписанная внутрь, с размытием.
+    let inset = size * 0.012;
+    let mut glass = Paint::default();
+    glass.set_style(PaintStyle::Stroke);
+    glass.set_stroke_width(rim * 1.7);
+    glass.set_anti_alias(true);
+    glass.set_shader(vertical(
+        &[
+            Color4f::from(white(0.26)),
+            Color4f::from(white(0.08)),
+            Color4f::from(white(0.16)),
+        ],
+        0.0,
+        size,
+    ));
+    glass.set_mask_filter(skia_safe::MaskFilter::blur(
+        skia_safe::BlurStyle::Normal,
+        rim * 1.1,
+        None,
+    ));
+    canvas.save();
+    canvas.clip_path(&squircle(size, 0.0), skia_safe::ClipOp::Intersect, true);
+    canvas.draw_path(&squircle(size, inset), &glass);
+    canvas.restore();
+
+    // Тонкая тёмная граница: отделяет значок от любого фона.
     let mut contour = Paint::default();
     contour.set_style(PaintStyle::Stroke);
     contour.set_stroke_width(rim);
     contour.set_anti_alias(true);
-    contour.set_color(argb(0.45, [0, 0, 0]));
-    canvas.draw_path(&squircle(size, rim / 2.0), &contour);
-
-    let mut spec = Paint::default();
-    spec.set_style(PaintStyle::Stroke);
-    spec.set_stroke_width(rim * 1.6);
-    spec.set_anti_alias(true);
-    spec.set_shader(vertical(
-        &[
-            Color4f::from(white(0.32)),
-            Color4f::from(white(0.10)),
-            Color4f::from(white(0.0)),
-        ],
-        0.0,
-        size * 0.16,
+    contour.set_color(argb(0.40, [0, 0, 0]));
+    contour.set_mask_filter(skia_safe::MaskFilter::blur(
+        skia_safe::BlurStyle::Normal,
+        rim * 0.5,
+        None,
     ));
-    canvas.save();
-    canvas.clip_rect(
-        Rect::from_wh(size, size * 0.18),
-        skia_safe::ClipOp::Intersect,
-        true,
-    );
-    canvas.draw_path(&squircle(size, rim / 2.0), &spec);
-    canvas.restore();
+    canvas.draw_path(&squircle(size, rim / 2.0), &contour);
 }
 
-/// Глиф значка: два ящика на поддоне — «грузчик» читается и в 48 px.
-/// Раньше здесь был рулон в профиль: цилиндр с эллипсом торца на тёмном фоне
-/// читается как «червяк», а не как рулон, поэтому силуэт заменён на груз.
-fn glyph(canvas: &skia_safe::Canvas, cx: f32, cy: f32, box_px: f32, mono: bool) {
-    let s = box_px;
-    let pallet_y = cy + s * 0.30;
-    let pallet_h = s * 0.09;
-    let box_w = s * 0.30;
-    let box_h = s * 0.36;
-    let gap = s * 0.06;
-    let box_y = pallet_y - s * 0.05 - box_h;
-
+/// Глиф значка: ящик с «нейро»-искрой. Погрузчик в профиль на 48 px сливался в
+/// кашу (колёса и кабина не читались), ящики на поддоне читались «складом», рулон —
+/// «червяком». Ящик с искрой держит смысл «груз + нейро» двумя крупными формами.
+fn glyph(canvas: &skia_safe::Canvas, cx: f32, cy: f32, s: f32, mono: bool) {
     let mut paint = Paint::default();
     paint.set_anti_alias(true);
-    let fill = |paint: &mut Paint, rect: &Rect, top: [u8; 3], low: [u8; 3]| {
-        if mono {
-            paint.set_color(white(1.0));
-        } else {
-            paint.set_shader(vertical(
-                &[Color4f::from(argb(1.0, top)), Color4f::from(argb(1.0, low))],
-                rect.top(),
-                rect.bottom(),
-            ));
-        }
-    };
+    if mono {
+        paint.set_color(white(1.0));
+    }
 
-    // Поддон под ящиками.
-    let pallet = Rect::from_xywh(cx - s * 0.37, pallet_y, s * 0.74, pallet_h);
-    fill(&mut paint, &pallet, ACCENT, ACCENT_LO);
-    canvas.draw_rrect(
-        RRect::new_rect_xy(pallet, pallet_h * 0.45, pallet_h * 0.45),
-        &paint,
+    // Свечение: у эталонных значков глиф подсвечен своим цветом изнутри.
+    if !mono {
+        let mut halo = paint.clone();
+        halo.set_color(argb(0.45, ACCENT));
+        halo.set_mask_filter(skia_safe::MaskFilter::blur(
+            skia_safe::BlurStyle::Normal,
+            s * 0.055,
+            None,
+        ));
+        shapes(canvas, cx, cy, s, &halo, mono);
+    }
+    shapes(canvas, cx, cy, s, &paint, mono);
+}
+
+/// Геометрия глифа: одна и та же для свечения и для самого рисунка.
+fn shapes(canvas: &skia_safe::Canvas, cx: f32, cy: f32, s: f32, paint: &Paint, mono: bool) {
+    let mut body = paint.clone();
+    let mut spark = paint.clone();
+    if !mono {
+        body.set_shader(vertical(
+            &[
+                Color4f::from(argb(1.0, ACCENT)),
+                Color4f::from(argb(1.0, ACCENT_LO)),
+            ],
+            cy - s * 0.14,
+            cy + s * 0.34,
+        ));
+        spark.set_shader(vertical(
+            &[
+                Color4f::from(argb(1.0, [0xFF, 0xEC, 0xB8])),
+                Color4f::from(argb(1.0, ACCENT_HI)),
+            ],
+            cy - s * 0.42,
+            cy - s * 0.02,
+        ));
+    }
+
+    // Ящик: чуть шире, чем выше, — так он читается коробкой, а не плиткой.
+    let box_ = Rect::from_ltrb(
+        cx - s * 0.38,
+        cy - s * 0.16,
+        cx + s * 0.16,
+        cy + s * 0.34,
     );
+    let radius = s * 0.055;
+    let shape = RRect::new_rect_xy(box_, radius, radius);
+    canvas.draw_rrect(shape, &body);
 
-    // Два одинаковых ящика: пара читается грузом, одиночный блок — «плиткой».
-    for i in 0..2 {
-        let x = cx + (i as f32 * (box_w + gap)) - (box_w + gap / 2.0);
-        let rect = Rect::from_xywh(x, box_y, box_w, box_h);
-        let r = box_h * 0.20;
-        let shape = RRect::new_rect_xy(rect, r, r);
-        fill(&mut paint, &rect, ACCENT_HI, ACCENT);
-        canvas.draw_rrect(shape, &paint);
-        if mono {
-            continue;
-        }
-        // Крышка: светлая полоса в верхней четверти — ящик, а не брусок.
+    // Крышка светлее тела, шов — сквозная щель: силуэт цел и в монохроме.
+    if !mono {
         let mut lid = Paint::default();
         lid.set_anti_alias(true);
-        lid.set_color(white(0.22));
+        lid.set_color(white(0.10));
         canvas.save();
         canvas.clip_rrect(shape, skia_safe::ClipOp::Intersect, true);
         canvas.draw_rect(
-            Rect::from_xywh(rect.left(), rect.top(), rect.width(), rect.height() * 0.26),
+            Rect::from_ltrb(
+                box_.left(),
+                box_.top(),
+                box_.right(),
+                box_.top() + box_.height() * 0.26,
+            ),
             &lid,
         );
         canvas.restore();
     }
-
-    if mono {
-        return;
-    }
-
-    // Тень под ящиками: груз стоит на поддоне, а не парит.
-    let mut shadow = Paint::default();
-    shadow.set_anti_alias(true);
-    shadow.set_color(argb(0.40, [0x6A, 0x3A, 0x04]));
-    shadow.set_mask_filter(skia_safe::MaskFilter::blur(
-        skia_safe::BlurStyle::Normal,
-        s * 0.018,
-        None,
-    ));
-    canvas.draw_rect(
-        Rect::from_xywh(cx - s * 0.31, pallet_y - s * 0.028, s * 0.62, s * 0.05),
-        &shadow,
+    let seam = Rect::from_ltrb(
+        box_.left() + s * 0.02,
+        box_.top() + box_.height() * 0.26,
+        box_.right() - s * 0.02,
+        box_.top() + box_.height() * 0.26 + s * 0.022,
     );
+    let mut cut = Paint::default();
+    cut.set_anti_alias(true);
+    cut.set_blend_mode(skia_safe::BlendMode::Clear);
+    canvas.draw_rect(seam, &cut);
+
+    // Искра «нейро» в правом верхнем углу: четыре луча с вогнутыми боками.
+    canvas.draw_path(&spark_path(cx + s * 0.34, cy - s * 0.30, s * 0.19), &spark);
+}
+
+/// Четырёхлучевая искра: внешний радиус `r`, лучи с вогнутыми боками.
+fn spark_path(cx: f32, cy: f32, r: f32) -> skia_safe::Path {
+    let inner = r * 0.20;
+    let mut b = skia_safe::PathBuilder::new();
+    let dirs = [
+        (0.0f32, -1.0f32),
+        (1.0, 0.0),
+        (0.0, 1.0),
+        (-1.0, 0.0),
+    ];
+    for (i, (dx, dy)) in dirs.iter().enumerate() {
+        let tip = Point::new(cx + dx * r, cy + dy * r);
+        let (nx, ny) = dirs[(i + 1) % 4];
+        let next = Point::new(cx + nx * r, cy + ny * r);
+        let ctrl = Point::new(
+            cx + (dx + nx) * inner,
+            cy + (dy + ny) * inner,
+        );
+        if i == 0 {
+            b.move_to(tip);
+        } else {
+            b.quad_to(ctrl, tip);
+        }
+        let _ = next;
+    }
+    b.quad_to(
+        Point::new(cx + (dirs[0].0 - 1.0) * inner, cy + (dirs[0].1) * inner),
+        Point::new(cx, cy - r),
+    );
+    b.close();
+    b.detach()
 }
 
 #[cfg(test)]
@@ -275,12 +335,15 @@ mod tests {
     #[test]
     fn глиф_жёлтый_и_в_центре() {
         let raster = app_icon(256);
-        // Правая половина рулона — чистое тело без торца и отверстия.
-        let px = at(&raster, 176, 128);
+        // Тело ящика ниже шва крышки — акцентный жёлтый.
+        let px = at(&raster, 100, 150);
         assert!(px[0] > 200 && px[1] > 120 && px[2] < 140, "цвет {px:?}");
-        // Фон в четверти плитки — тёмный.
+        // Фон в четверти значка — тёмный.
         let bg = at(&raster, 40, 40);
         assert!(bg[0] < 70 && bg[1] < 70 && bg[2] < 70, "фон {bg:?}");
+        // Искра в правом верхнем углу светлее тела ящика.
+        let spark = at(&raster, 190, 90);
+        assert!(spark[0] > 240 && spark[1] > 210, "искра {spark:?}");
     }
 
     #[test]
@@ -303,13 +366,16 @@ mod tests {
     }
 
     #[test]
-    fn монохромный_слой_белый_с_просветом_между_ящиками() {
+    fn монохромный_слой_белый_со_швом_крышки() {
         let raster = app_icon_monochrome(216);
-        let body = at(&raster, 84, 117);
-        assert_eq!(body, [255, 255, 255, 255], "тело монохрома белое");
+        assert_eq!(
+            at(&raster, 70, 140),
+            [255, 255, 255, 255],
+            "тело монохрома белое"
+        );
         assert_eq!(alpha(&at(&raster, 4, 4)), 0, "фон прозрачный");
-        let gap = at(&raster, 108, 117);
-        assert!(gap[3] < 40, "просвет между ящиками прозрачный: {gap:?}");
+        let seam = at(&raster, 70, 105);
+        assert!(seam[3] < 40, "шов крышки прозрачный: {seam:?}");
     }
 
     #[test]
