@@ -206,7 +206,7 @@ fn tile_edge(canvas: &skia_safe::Canvas, tile: Tile, size: f32) {
     // плитке 192 px, 3–4 px шириной), по бокам её нет, снизу слабая (31 против 15).
     // Прежняя широкая линия 1.7 pt с размытием 1.3 pt давала плато 44–48 на 8 px —
     // кромка читалась лентой, а не бликом.
-    let sheen_top = if tile.active { 0.92 } else { 0.86 };
+    let sheen_top = if tile.active { 0.95 } else { 0.90 };
     let mut spec = Paint::default();
     spec.set_style(PaintStyle::Stroke);
     spec.set_stroke_width(1.15 * px);

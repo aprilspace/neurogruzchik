@@ -296,7 +296,15 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
 
     let luma = luma.unwrap_or(0.16).clamp(0.0, 1.0);
     // Плотность: на светлой подложке стекло матовее, иначе белый текст проваливается.
-    let alpha = (glass.alpha + 0.40 * (luma - 0.16)).clamp(0.40, 0.88);
+    let mut alpha = (glass.alpha + 0.40 * (luma - 0.16)).clamp(0.40, 0.88);
+    // На тёмной подложке эталонное стекло темнее фона (28,26,37 против 31,33,46):
+    // подложка должна просвечивать слабее. Без этого капсула выходила вдвое
+    // светлее эталона (54,47,37 против 26,26,27 в зазоре между плитками).
+    // Спад плавный и только для по-настоящему тёмного фона: у яркой насыщенной
+    // подложки (красный экран, luma 0.34) стекло обязано брать цвет, иначе
+    // материал перестаёт быть стеклом.
+    let dark_k = ((0.26 - luma) / 0.10).clamp(0.0, 1.0);
+    alpha *= 1.0 - 0.30 * dark_k;
     // Тон: холодный белый на светлом фоне и **тёмный нейтральный** на тёмном.
     // Замер капсулы эталона (`home-dark-1.jpg`): стекло темнее подложки —
     // (28,26,37) против (31,33,46) над капсулой. Прежний белый тон на тёмном фоне
@@ -305,9 +313,9 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
     let tint = if luma < 0.35 {
         Color::from_argb(
             ((glass.tone * 1.2 * dark + 0.05).clamp(0.0, 0.6) * 255.0) as u8,
-            0x59,
-            0x2A,
-            0x30,
+            0x32,
+            0x32,
+            0x34,
         )
     } else {
         Color::from_argb(
@@ -458,6 +466,34 @@ pub fn render(glass: Glass, backdrop: Option<&Image>, luma: Option<f32>) -> Vec<
         tile::MASK_N,
     );
     canvas.draw_path(&rim_shape.with_offset(Vector::new(inset, inset)), &rim);
+
+    // Низ кромки у эталона всего на 3 единицы тусклее верха (129 против 132), у нас
+    // на 5–7: под нижней линией лежит тёмная часть стекла, и та же альфа читается
+    // слабее. Второй проход той же геометрией с малой вертикальной добавкой к альфе
+    // (0 до 72 % высоты, 9/255 к низу) поднимает только низ.
+    let lift_colors = [
+        Color4f::from(Color::from_argb(0, 255, 255, 255)),
+        Color4f::from(Color::from_argb(0, 255, 255, 255)),
+        Color4f::from(Color::from_argb(9, 255, 255, 255)),
+        Color4f::from(Color::from_argb(9, 255, 255, 255)),
+    ];
+    let lift = skia_safe::gradient::Gradient::new(
+        skia_safe::gradient::Colors::new(&lift_colors, Some(&[0.0, 0.72, 0.92, 1.0]), TileMode::Clamp, None),
+        skia_safe::gradient::Interpolation::default(),
+    );
+    let mut bottom = Paint::default();
+    bottom.set_style(PaintStyle::Stroke);
+    bottom.set_stroke_width(rim_w * 1.05);
+    bottom.set_anti_alias(true);
+    bottom.set_shader(
+        skia_safe::gradient::shaders::linear_gradient(
+            (Point::new(0.0, 0.0), Point::new(0.0, h as f32)),
+            &lift,
+            None,
+        )
+        .expect("кромка: шейдер добавки"),
+    );
+    canvas.draw_path(&rim_shape.with_offset(Vector::new(inset, inset)), &bottom);
 
     canvas.restore();
 
@@ -613,8 +649,11 @@ mod tests {
             dock_panel_from_screen(&f, fw, fh, region).expect("материал из кадра");
         let c = px(&rgba, w, w / 2, 138);
         let blue = c[2] as i32 - c[0] as i32;
+        // Порог 12, а не 8: у эталона стекло в зазоре дока само чуть синее
+        // (28,28,37 — синий выше красного на 9). Подложка при этом гасится
+        // с 52 до единиц: синева уходит, но не в ноль.
         assert!(
-            blue < 8,
+            blue < 12,
             "стекло должно быть почти нейтральным, а оно синее на {blue}: {c:?}"
         );
         assert!(c[1] as i32 + 20 >= c[0] as i32, "зелёный канал не проваливается: {c:?}");
