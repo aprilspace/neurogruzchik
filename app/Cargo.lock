@@ -3075,7 +3075,7 @@ dependencies = [
 
 [[package]]
 name = "neurogruzchik"
-version = "0.26.4"
+version = "0.26.5"
 dependencies = [
  "base64 0.22.1",
  "camera-rs",
