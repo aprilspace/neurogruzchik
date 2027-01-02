@@ -44,6 +44,12 @@ fi
 # Без интерактивных запросов пароля: при отсутствии учётных данных git должен
 # падать сразу с понятной ошибкой, а не ждать ввода (сессия агента неинтерактивна).
 export GIT_TERMINAL_PROMPT=0
+# Ответ на запрос пароля — не ввод, а текст с командой публикации: иначе агент
+# читает зависание/403 как «токен потерял права» и уходит за read-only $GITHUB_TOKEN.
+if [ -x "$_dev_dir/git_askpass.sh" ]; then
+  export GIT_ASKPASS="$_dev_dir/git_askpass.sh"
+  git -C "$_repo_root" config --local core.askPass "$_dev_dir/git_askpass.sh" 2>/dev/null || true
+fi
 
 # Хуки репозитория: .githooks/pre-push — вторая сеть после проверки helper.
 if [ -d "$_repo_root/.githooks" ]; then
